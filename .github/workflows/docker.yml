@@ -6,24 +6,51 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
   docker-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Build image
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/dremous/miyoqian-captcha-server
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push image
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: false
-          load: true
-          tags: miyoqian-captcha-server:ci
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Container startup check (mock mode)
         run: |
-          docker run -d --name captcha-ci -p 8000:8000 -e MOCK_MODE=1 miyoqian-captcha-server:ci
+          set -e
+          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            docker pull "$IMAGE"
+          fi
+          docker run -d --name captcha-ci -p 8000:8000 -e MOCK_MODE=1 "$IMAGE"
           for i in $(seq 1 30); do
             if curl -sf "http://127.0.0.1:8000/?gt=g&challenge=c" | grep -q '"code":0'; then
               echo "container startup check: OK"
