@@ -1,0 +1,175 @@
+"""MiyoQian 自定义打码接口适配服务。
+
+按 MiyoQian《自定义打码接口规范》(miyouqian/webui/custom-captcha-api.md) 实现：
+同一地址同时支持极验三代 (v3) 与四代 (v4)，通过 version 参数分流，缺省按 3 处理。
+
+识别内核：
+- v3: gtlv          (Client.solve(gt, challenge) -> challenge / validate)
+- v4: wulu-geetest-bypass (Geetest(...).resolve() -> 五字段)
+
+环境变量见 README.md。MOCK_MODE=1 时不加载内核、不发起外部请求，仅用于冒烟测试。
+"""
+
+import asyncio
+import logging
+import math
+import os
+import time
+import uuid
+from collections import deque
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+# ---------------- 配置 ----------------
+API_KEY = os.getenv("API_KEY", "")                      # 为空则不校验 X-API-Key
+MAX_CONCURRENCY = int(os.getenv("MAX_CONCURRENCY", "2"))
+QUEUE_TIMEOUT = float(os.getenv("QUEUE_TIMEOUT", "10"))  # 排队等待秒数；0 = 不排队
+SOLVE_TIMEOUT = float(os.getenv("SOLVE_TIMEOUT", "100")) # 单次识别预算，需 < 客户端 120s
+RETRY_AFTER = int(os.getenv("RETRY_AFTER", "5"))
+RATE_LIMIT_RPM = int(os.getenv("RATE_LIMIT_RPM", "0"))   # 每来源每分钟请求上限；0 = 关闭
+MOCK_MODE = os.getenv("MOCK_MODE", "0") == "1"
+MOCK_DELAY = float(os.getenv("MOCK_DELAY", "0"))
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("captcha-server")
+
+app = FastAPI(title="miyoqian-captcha-server")
+_semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
+_hits: dict[str, deque] = {}
+
+# ---------------- 响应信封 ----------------
+
+def envelope(code: int, message: str, request_id: str, data=None,
+             http_status: int = 200, retry_after: int | None = None) -> JSONResponse:
+    headers = {}
+    if code in (42901, 50301, 50302):
+        headers["Retry-After"] = str(RETRY_AFTER if retry_after is None else retry_after)
+    return JSONResponse(
+        status_code=http_status,
+        content={"code": code, "message": message, "request_id": request_id, "data": data},
+        headers=headers,
+    )
+
+
+# ---------------- 识别内核 ----------------
+
+async def solve_v3(gt: str, challenge: str) -> dict:
+    if MOCK_MODE:
+        await asyncio.sleep(MOCK_DELAY)
+        if gt == "fail":
+            raise RuntimeError("mock 识别失败")
+        if gt == "slow":
+            await asyncio.sleep(SOLVE_TIMEOUT + 5)
+        return {"challenge": challenge, "validate": "mockvalidate" + uuid.uuid4().hex[:22]}
+    from gtlv import Client
+    async with Client(max_attempts=3) as client:
+        result = await client.solve(gt, challenge)
+    # 滑动流程会换发新 challenge，必须返回 result.challenge 而非请求原值
+    return {"challenge": result.challenge, "validate": result.validate}
+
+
+async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None) -> dict:
+    if MOCK_MODE:
+        await asyncio.sleep(MOCK_DELAY)
+        if captcha_id == "fail":
+            raise RuntimeError("mock 识别失败")
+        return {
+            "captcha_id": captcha_id,
+            "lot_number": uuid.uuid4().hex,
+            "captcha_output": "mockOutput" + uuid.uuid4().hex[:16] + "==",
+            "pass_token": uuid.uuid4().hex,
+            "gen_time": str(int(time.time())),
+        }
+    from wulu_geetest_bypass import Geetest
+    kwargs = {"captcha_id": captcha_id}
+    # risk_type 可能是带签名串（icon|ts|nonce|hmac），必须原样透传，不截断不校验枚举
+    if risk_type is not None:
+        kwargs["risk_type"] = risk_type
+    if user_info is not None:
+        kwargs["user_info"] = user_info
+    sec = await Geetest(**kwargs).resolve(retry=3)
+    return {
+        "captcha_id": sec.captcha_id or captcha_id,
+        "lot_number": sec.lot_number,
+        "captcha_output": sec.captcha_output,  # 原样返回，不做 URL 编码
+        "pass_token": sec.pass_token,
+        "gen_time": sec.gen_time,
+    }
+
+
+# ---------------- 限流 ----------------
+
+def rate_limited(source: str) -> int | None:
+    """返回 None 表示放行；否则返回建议的 Retry-After 秒数。"""
+    if RATE_LIMIT_RPM <= 0:
+        return None
+    now = time.monotonic()
+    window = _hits.setdefault(source, deque())
+    while window and now - window[0] >= 60:
+        window.popleft()
+    if len(window) >= RATE_LIMIT_RPM:
+        return max(1, math.ceil(60 - (now - window[0])))
+    window.append(now)
+    return None
+
+
+# ---------------- 主入口 ----------------
+# 路径不限：客户端按填写的完整地址原样请求，因此根路径与任意子路径都受理。
+
+@app.get("/")
+@app.get("/{path:path}")
+async def solve(request: Request, path: str = ""):
+    rid = uuid.uuid4().hex[:16]
+    q = request.query_params
+    client_ip = request.client.host if request.client else "unknown"
+
+    if API_KEY and request.headers.get("X-API-Key") != API_KEY:
+        log.warning("[%s] 鉴权失败 ip=%s", rid, client_ip)
+        return envelope(40101, "invalid api key", rid, http_status=401)
+
+    retry = rate_limited(client_ip)
+    if retry is not None:
+        log.warning("[%s] 触发限流 ip=%s", rid, client_ip)
+        return envelope(42901, "rate limited", rid, http_status=429, retry_after=retry)
+
+    version = q.get("version", "3")  # 旧版客户端不发送 version，缺省按 3 处理
+    if version not in ("3", "4"):
+        return envelope(40002, f"unsupported version {version}", rid, http_status=400)
+
+    if version == "3":
+        gt, challenge = q.get("gt"), q.get("challenge")
+        if not gt or not challenge:
+            return envelope(40001, "missing gt or challenge", rid, http_status=400)
+        task = lambda: solve_v3(gt, challenge)
+    else:
+        captcha_id = q.get("captcha_id")
+        if not captcha_id:
+            return envelope(40001, "missing captcha_id", rid, http_status=400)
+        task = lambda: solve_v4(captcha_id, q.get("risk_type"), q.get("user_info"))
+
+    # 排队 / 并发控制：还没开始识别就拒绝时，才返回 42901/50301/50302 让客户端等待重试
+    if QUEUE_TIMEOUT <= 0:
+        if _semaphore.locked():
+            return envelope(50301, "service busy", rid, http_status=503)
+        await _semaphore.acquire()
+    else:
+        try:
+            await asyncio.wait_for(_semaphore.acquire(), timeout=QUEUE_TIMEOUT)
+        except asyncio.TimeoutError:
+            return envelope(50302, "queue timeout", rid, http_status=503)
+
+    log.info("[%s] 开始识别 version=%s ip=%s", rid, version, client_ip)
+    try:
+        data = await asyncio.wait_for(task(), timeout=SOLVE_TIMEOUT)
+    except asyncio.TimeoutError:
+        log.error("[%s] 识别超时", rid)
+        return envelope(50001, "solve timeout", rid, http_status=504)
+    except Exception as exc:  # 识别失败一律普通非 0 码，客户端不会原样重发
+        log.error("[%s] 识别失败: %s", rid, exc)
+        return envelope(50001, f"solve failed: {exc}", rid, http_status=500)
+    finally:
+        _semaphore.release()
+
+    log.info("[%s] 识别成功 version=%s", rid, version)
+    return envelope(0, "ok", rid, data)

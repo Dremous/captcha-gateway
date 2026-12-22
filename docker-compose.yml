@@ -1,0 +1,15 @@
+services:
+  captcha-server:
+    build: .
+    container_name: miyoqian-captcha-server
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # 与米游签「自定义接口」里填写的 API Key 保持一致；留空则不校验
+      API_KEY: "${API_KEY:-}"
+      MAX_CONCURRENCY: "2"
+      QUEUE_TIMEOUT: "10"
+      SOLVE_TIMEOUT: "100"
+      RETRY_AFTER: "5"
+      RATE_LIMIT_RPM: "0"
