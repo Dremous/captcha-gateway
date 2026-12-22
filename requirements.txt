@@ -1,4 +1,4 @@
 fastapi>=0.110
 uvicorn>=0.29
 gtlv
-wulu-geetest-bypass[all]>=0.5.0
+wulu-geetest-bypass[all]>=0.5.0,<0.6.0

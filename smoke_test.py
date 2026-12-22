@@ -122,6 +122,45 @@ async def main():
         r = await c.get("/custom/solve", params={"gt": "g", "challenge": "c"}, headers=H)
         check("任意路径受理", r.json()["code"] == 0)
 
+    # 10. 查询参数原样透传到 v4 识别函数（签名 risk_type / JSON user_info），缺省为空
+    import main as m
+    orig_v4 = m.solve_v4
+    captured = {}
+
+    async def fake_v4(captcha_id, risk_type, user_info):
+        captured.update(captcha_id=captcha_id, risk_type=risk_type, user_info=user_info)
+        return {"captcha_id": captcha_id, "lot_number": "l", "captcha_output": "o",
+                "pass_token": "p", "gen_time": "1"}
+
+    m.solve_v4 = fake_v4
+    try:
+        async with client_for("10.0.0.10") as c:
+            signed = "icon|1700000000|nonce|hmacsig"
+            info = '{"session_id":"abc"}'
+            await c.get("/", params={"version": "4", "captcha_id": "cid", "risk_type": signed,
+                                     "user_info": info}, headers=H)
+            check("risk_type 签名串原样透传",
+                  captured.get("risk_type") == signed, repr(captured.get("risk_type")))
+            check("user_info JSON 原样透传",
+                  captured.get("user_info") == info, repr(captured.get("user_info")))
+            captured.clear()
+            await c.get("/", params={"version": "4", "captcha_id": "cid"}, headers=H)
+            check("缺省 risk_type/user_info 传 None",
+                  captured.get("risk_type") is None and captured.get("user_info") is None, str(captured))
+    finally:
+        m.solve_v4 = orig_v4
+
+    # 11. 非 GET 方法也返回 JSON 信封
+    async with client_for("10.0.0.11") as c:
+        r = await c.post("/", headers=H)
+        j = r.json()
+        check("405 返回 JSON 信封 code=40500", r.status_code == 405 and j.get("code") == 40500, str(j))
+
+    # 12. 参数缺失的请求不消耗限流额度、也不返回可重试码
+    async with client_for("10.0.0.7") as c:
+        r = await c.get("/", params={"version": "3", "gt": "g"}, headers=H)
+        check("限流耗尽后缺参请求仍返回 40001 而非 42901", r.json()["code"] == 40001, str(r.json()))
+
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")
     sys.exit(1 if FAIL else 0)
 

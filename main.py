@@ -20,6 +20,7 @@ from collections import deque
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 # ---------------- 配置 ----------------
 API_KEY = os.getenv("API_KEY", "")                      # 为空则不校验 X-API-Key
@@ -37,6 +38,23 @@ log = logging.getLogger("captcha-server")
 app = FastAPI(title="miyoqian-captcha-server")
 _semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
 _hits: dict[str, deque] = {}
+_GEETEST_V4_CLASS = None
+
+
+# ---------------- 统一异常：任何失败都返回 JSON 信封 ----------------
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    rid = uuid.uuid4().hex[:16]
+    code = 40400 if exc.status_code == 404 else 40500 if exc.status_code == 405 else 50000
+    return envelope(code, str(exc.detail), rid, http_status=exc.status_code)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    rid = uuid.uuid4().hex[:16]
+    log.exception("[%s] 未处理异常", rid)
+    return envelope(50000, f"internal error: {exc}", rid, http_status=500)
 
 # ---------------- 响应信封 ----------------
 
@@ -65,8 +83,37 @@ async def solve_v3(gt: str, challenge: str) -> dict:
     from gtlv import Client
     async with Client(max_attempts=3) as client:
         result = await client.solve(gt, challenge)
+    if not result.validate:
+        raise RuntimeError("kernel returned empty validate")
     # 滑动流程会换发新 challenge，必须返回 result.challenge 而非请求原值
-    return {"challenge": result.challenge, "validate": result.validate}
+    return {"challenge": result.challenge or challenge, "validate": result.validate}
+
+
+def _geetest_v4_class():
+    """返回补齐了规范差异的 v4 内核类（惰性导入，MOCK_MODE 下不加载）。
+
+    wulu-geetest-bypass 0.5.x 与规范的差异：
+    1. 请求未带 risk_type 时，原库默认发送 risk_type=ai；规范要求“没有时不发送”。
+    2. user_info 仅在类型定义中声明，原库 load 并未实际发送；规范要求 load 原样带上。
+    """
+    global _GEETEST_V4_CLASS
+    if _GEETEST_V4_CLASS is None:
+        from wulu_geetest_bypass import Geetest
+
+        class GeetestV4Compat(Geetest):
+            def __init__(self, *, captcha_id, risk_type=None, user_info=None, **kwargs):
+                # risk_type=None 会覆盖原库默认值 'ai'，由 _get_jsonp 过滤掉空值
+                super().__init__(captcha_id=captcha_id, risk_type=risk_type, **kwargs)
+                self._user_info = user_info
+
+            async def _get_jsonp(self, path, query, what):
+                query = {k: v for k, v in query.items() if v is not None}
+                if path == "/load" and self._user_info is not None:
+                    query["user_info"] = self._user_info
+                return await super()._get_jsonp(path, query, what)
+
+        _GEETEST_V4_CLASS = GeetestV4Compat
+    return _GEETEST_V4_CLASS
 
 
 async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None) -> dict:
@@ -81,21 +128,20 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
             "pass_token": uuid.uuid4().hex,
             "gen_time": str(int(time.time())),
         }
-    from wulu_geetest_bypass import Geetest
-    kwargs = {"captcha_id": captcha_id}
-    # risk_type 可能是带签名串（icon|ts|nonce|hmac），必须原样透传，不截断不校验枚举
-    if risk_type is not None:
-        kwargs["risk_type"] = risk_type
-    if user_info is not None:
-        kwargs["user_info"] = user_info
-    sec = await Geetest(**kwargs).resolve(retry=3)
-    return {
+    # risk_type 可能是带签名串（icon|ts|nonce|hmac），原样透传，不截断不校验枚举
+    kernel = _geetest_v4_class()(captcha_id=captcha_id, risk_type=risk_type, user_info=user_info)
+    sec = await kernel.resolve(retry=3)
+    data = {
         "captcha_id": sec.captcha_id or captcha_id,
         "lot_number": sec.lot_number,
         "captcha_output": sec.captcha_output,  # 原样返回，不做 URL 编码
         "pass_token": sec.pass_token,
         "gen_time": sec.gen_time,
     }
+    for key in ("lot_number", "captcha_output", "pass_token", "gen_time"):
+        if data[key] in (None, ""):
+            raise RuntimeError(f"kernel returned empty {key}")
+    return data
 
 
 # ---------------- 限流 ----------------
@@ -128,11 +174,6 @@ async def solve(request: Request, path: str = ""):
         log.warning("[%s] 鉴权失败 ip=%s", rid, client_ip)
         return envelope(40101, "invalid api key", rid, http_status=401)
 
-    retry = rate_limited(client_ip)
-    if retry is not None:
-        log.warning("[%s] 触发限流 ip=%s", rid, client_ip)
-        return envelope(42901, "rate limited", rid, http_status=429, retry_after=retry)
-
     version = q.get("version", "3")  # 旧版客户端不发送 version，缺省按 3 处理
     if version not in ("3", "4"):
         return envelope(40002, f"unsupported version {version}", rid, http_status=400)
@@ -146,7 +187,14 @@ async def solve(request: Request, path: str = ""):
         captcha_id = q.get("captcha_id")
         if not captcha_id:
             return envelope(40001, "missing captcha_id", rid, http_status=400)
-        task = lambda: solve_v4(captcha_id, q.get("risk_type"), q.get("user_info"))
+        # 空字符串等同未发送；有值时原样透传，不做 any 处理（risk_type 可能是带签名的串）
+        task = lambda: solve_v4(captcha_id, q.get("risk_type") or None, q.get("user_info") or None)
+
+    # 参数校验通过后才计限流，避免无效请求拿到会被客户端重试的 42901
+    retry = rate_limited(client_ip)
+    if retry is not None:
+        log.warning("[%s] 触发限流 ip=%s", rid, client_ip)
+        return envelope(42901, "rate limited", rid, http_status=429, retry_after=retry)
 
     # 排队 / 并发控制：还没开始识别就拒绝时，才返回 42901/50301/50302 让客户端等待重试
     if QUEUE_TIMEOUT <= 0:

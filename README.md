@@ -60,9 +60,10 @@ captcha:
 ## 协议行为对照
 
 - `GET {url}?version=3&gt=...&challenge=...` / `GET {url}?version=4&captcha_id=...&risk_type=...&user_info=...`；`version` 缺省按 `3` 处理
-- `risk_type`（含 `icon|<ts>|<nonce>|<hmac>` 签名串）与 `user_info` 原样透传给内核 `load`，不截断、不校验枚举
-- 成功：`code=0` + `data`（v3 返回 `challenge/validate`，其中 challenge 为内核最终使用值；v4 返回 `captcha_id/lot_number/captcha_output/pass_token/gen_time`，`captcha_output` 不做 URL 编码）
-- 失败：非 `0` `code` + `message` + `request_id`，`data=null`，并返回对应 4xx/5xx
+- `risk_type` 有值时（含 `icon|<ts>|<nonce>|<hmac>` 签名串）原样发送，不截断、不校验枚举；请求未带时不发送（兼容层覆盖了 wulu-geetest-bypass 默认填 `ai` 的行为）
+- `user_info` 有值时在 `load` 中原样作为查询参数带上，请求未带时不发送（wulu-geetest-bypass 0.5.x 未实现该参数，由 `GeetestV4Compat` 兼容层补齐）
+- 成功：`code=0` + `data`（v3 返回 `challenge/validate`，其中 challenge 为内核最终使用值；v4 返回 `captcha_id/lot_number/captcha_output/pass_token/gen_time`，`captcha_output` 不做 URL 编码）；必填字段为空视为识别失败
+- 失败：非 `0` `code` + `message` + `request_id`，`data=null`，并返回对应 4xx/5xx；未匹配路由 / 非 GET 方法等框架错误也转为同一 JSON 信封
 - 只有**尚未开始识别**就拒绝（限流 `42901`、繁忙 `50301`、排队超时 `50302`）才带 `Retry-After` 让客户端原参重试；识别失败 / 超时一律 `50001`，由客户端换新验证码后重新调用
 - 内核内部重试各 3 次（v3 换图 / 换 challenge，v4 `resolve(retry=3)`）
 
@@ -83,6 +84,13 @@ captcha:
 ```bash
 pip install fastapi uvicorn httpx
 python smoke_test.py
+```
+
+v4 内核兼容层回归测试（验证 `risk_type` / `user_info` 的 `load` / `verify` 查询参数，不发网络请求）：
+
+```bash
+pip install wulu-geetest-bypass
+python test_v4_compat.py
 ```
 
 ## 已知限制

@@ -16,3 +16,7 @@ jobs:
         run: pip install fastapi uvicorn httpx
       - name: Run protocol smoke test (mock mode)
         run: python smoke_test.py
+      - name: Install v4 kernel
+        run: pip install wulu-geetest-bypass
+      - name: Run v4 kernel params compat test
+        run: python test_v4_compat.py
