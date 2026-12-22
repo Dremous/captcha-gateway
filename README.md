@@ -22,6 +22,14 @@ API_KEY=你的密钥 docker compose up -d --build
 
 首次构建需下载识别依赖（onnxruntime、opencv 等），镜像较大属正常现象。识别模型在首次使用时自动下载（v4 内核模型托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）。
 
+也可以直接使用 GitHub Actions 推送到 GHCR 的镜像（`main` 更新自动构建，标签 `latest` / `main` / `sha-<短提交>`）：
+
+```bash
+docker run -d --name miyoqian-captcha-server --restart unless-stopped \
+  -p 8000:8000 -e API_KEY=你的密钥 \
+  ghcr.io/dremous/miyoqian-captcha-server:latest
+```
+
 ### 手动
 
 ```bash
