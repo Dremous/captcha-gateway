@@ -116,6 +116,26 @@ def _geetest_v4_class():
     return _GEETEST_V4_CLASS
 
 
+def _v4_client_options() -> dict | None:
+    """可选：使用自定义 CA（TLS_CA_CERT，未设时回退 SSL_CERT_FILE）。
+
+    用于公司代理 / 沙箱 HTTPS 拦截等 wreq 内置根证书不信任的场景。
+    """
+    ca = os.getenv("TLS_CA_CERT") or os.getenv("SSL_CERT_FILE")
+    if ca and os.path.isfile(ca):
+        from pathlib import Path
+
+        return {"tls_verify": Path(ca)}
+    return None
+
+
+def _kernel_field(sec, key: str):
+    """兼容内核返回 dict（0.5.x 实际行为）或带属性的数据对象。"""
+    if isinstance(sec, dict):
+        return sec.get(key)
+    return getattr(sec, key, None)
+
+
 async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None) -> dict:
     if MOCK_MODE:
         await asyncio.sleep(MOCK_DELAY)
@@ -129,14 +149,20 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
             "gen_time": str(int(time.time())),
         }
     # risk_type 可能是带签名串（icon|ts|nonce|hmac），原样透传，不截断不校验枚举
-    kernel = _geetest_v4_class()(captcha_id=captcha_id, risk_type=risk_type, user_info=user_info)
+    extra = {}
+    client_options = _v4_client_options()
+    if client_options:
+        extra["client_options"] = client_options
+    kernel = _geetest_v4_class()(
+        captcha_id=captcha_id, risk_type=risk_type, user_info=user_info, **extra
+    )
     sec = await kernel.resolve(retry=3)
     data = {
-        "captcha_id": sec.captcha_id or captcha_id,
-        "lot_number": sec.lot_number,
-        "captcha_output": sec.captcha_output,  # 原样返回，不做 URL 编码
-        "pass_token": sec.pass_token,
-        "gen_time": sec.gen_time,
+        "captcha_id": _kernel_field(sec, "captcha_id") or captcha_id,
+        "lot_number": _kernel_field(sec, "lot_number"),
+        "captcha_output": _kernel_field(sec, "captcha_output"),  # 原样返回，不做 URL 编码
+        "pass_token": _kernel_field(sec, "pass_token"),
+        "gen_time": _kernel_field(sec, "gen_time"),
     }
     for key in ("lot_number", "captcha_output", "pass_token", "gen_time"):
         if data[key] in (None, ""):

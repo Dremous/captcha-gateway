@@ -61,6 +61,39 @@ async def run():
     check("缺省 risk_type 在 verify 也不发送", "risk_type" not in captured["/verify"],
           repr(captured["/verify"]))
 
+    # solve_v4 字段提取：内核 resolve() 0.5.x 实际返回 dict（文档写的是数据对象）
+    orig_cls, orig_mock = m._geetest_v4_class, m.MOCK_MODE
+
+    class FakeDictKernel:
+        def __init__(self, **kwargs):
+            pass
+
+        async def resolve(self, retry=3):
+            return {"captcha_id": "cid-d", "lot_number": "ln", "captcha_output": "out==",
+                    "pass_token": "pt", "gen_time": "1700000000"}
+
+    class FakeObjKernel:
+        def __init__(self, **kwargs):
+            pass
+
+        async def resolve(self, retry=3):
+            return type("Sec", (), {"lot_number": "ln", "captcha_output": "out==",
+                                    "pass_token": "pt", "gen_time": 1700000000})()
+
+    m.MOCK_MODE = False
+    try:
+        m._geetest_v4_class = lambda: FakeDictKernel
+        d = await m.solve_v4("cid-req", None, None)
+        check("resolve 返回 dict 时字段正确提取",
+              d["captcha_id"] == "cid-d" and d["lot_number"] == "ln" and d["captcha_output"] == "out=="
+              and d["pass_token"] == "pt" and d["gen_time"] == "1700000000", str(d))
+        m._geetest_v4_class = lambda: FakeObjKernel
+        d2 = await m.solve_v4("cid-req", None, None)
+        check("resolve 返回对象时字段正确提取且 captcha_id 回退请求值",
+              d2["captcha_id"] == "cid-req" and d2["gen_time"] == 1700000000, str(d2))
+    finally:
+        m._geetest_v4_class, m.MOCK_MODE = orig_cls, orig_mock
+
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")
     sys.exit(1 if FAIL else 0)
 

@@ -64,6 +64,7 @@ captcha:
 | `RETRY_AFTER` | `5` | `42901/50301/50302` 响应的 `Retry-After` 头（秒） |
 | `RATE_LIMIT_RPM` | `0` | 每来源 IP 每分钟请求上限，超出返回 `42901`；`0` 关闭 |
 | `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测 |
+| `TLS_CA_CERT` | 未设时回退 `SSL_CERT_FILE` | 自定义 CA PEM 文件路径，用于 HTTPS 被代理拦截等 wreq 内置根证书不信任的环境 |
 
 ## 协议行为对照
 
@@ -85,21 +86,52 @@ captcha:
 | `50301` / `50302` | 服务繁忙 / 排队超时（带 Retry-After） | 503 |
 | `50001` | 识别失败或超时 | 500 / 504 |
 
-## 自测
+## 实际测试
 
-不依赖识别内核、不发起外部请求，验证协议信封 / 鉴权 / 错误码 / 排队行为：
+### 1. 协议自测（不触网、无需识别内核）
+
+验证协议信封 / 鉴权 / 错误码 / 排队行为：
 
 ```bash
 pip install fastapi uvicorn httpx
 python smoke_test.py
 ```
 
-v4 内核兼容层回归测试（验证 `risk_type` / `user_info` 的 `load` / `verify` 查询参数，不发网络请求）：
+v4 内核兼容层回归测试（验证 `risk_type` / `user_info` 查询参数与 `resolve()` 返回字段提取，不发网络请求）：
 
 ```bash
 pip install wulu-geetest-bypass
 python test_v4_compat.py
 ```
+
+### 2. 本地起服务测真实 v4 识别
+
+```bash
+docker run -d --name captcha-test -p 8000:8000 -e API_KEY=test \
+  ghcr.io/dremous/miyoqian-captcha-server:latest
+```
+
+用极验官方 v4 演示（<https://gt4.geetest.com/demov4/slide-float-en.html>）的 `captcha_id` 做一次真实滑动识别：
+
+```bash
+curl -H "X-API-Key: test" \
+  "http://127.0.0.1:8000/?version=4&captcha_id=54088bb07d2df3c46b79f80300b0abbe&risk_type=slide"
+```
+
+期望返回 `"code":0` 且 `data` 内含 `lot_number / captcha_output / pass_token / gen_time` 等五字段（通常 1–5 秒）。演示 `captcha_id` 若失效，从演示页 F12 的 `/load` 请求里重新取。顺带可验证错误路径：去掉或改错 `X-API-Key` 应得 `40101`，把 `version` 改成 `9` 应得 `40002`。
+
+> 只做联调时可加 `-e MOCK_MODE=1`：服务返回模拟成功结果，用来确认米游签是否按规范调通并解析响应；模拟值过不了米游社的真实验证，不能替代真实识别。
+
+### 3. 接入米游签做端到端测试
+
+1. 把服务部署到米游签能访问的地址（同机 Docker 直接用 `http://宿主机IP:8000/`）
+2. 米游签 Web 控制台勾选「自定义接口」：地址填 `http://<IP>:8000/`，API Key 与服务端 `API_KEY` 一致
+3. 触发一次会出验证码的任务（游戏签到、米游币任务等返回 `1034` 时）；服务端日志出现 `[request_id] 开始识别 version=3/4` 即说明米游签已按规范调到本服务，随后看识别成功日志及米游签任务结果
+4. 米游社不一定每次下发验证码；没触发时只能验证到前两步
+
+### 4. 看 GitHub Actions
+
+仓库的 `smoke-test` 与 `docker` 两个工作流在每次推送时自动跑协议测试、镜像构建推送和容器启动检查，可在 Actions 页面直接查看结果。
 
 ## 已知限制
 
