@@ -11,12 +11,15 @@
 """
 
 import asyncio
+import json
 import logging
 import math
 import os
+import re
 import time
 import uuid
 from collections import deque
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -31,6 +34,7 @@ RETRY_AFTER = int(os.getenv("RETRY_AFTER", "5"))
 RATE_LIMIT_RPM = int(os.getenv("RATE_LIMIT_RPM", "0"))   # 每来源每分钟请求上限；0 = 关闭
 MOCK_MODE = os.getenv("MOCK_MODE", "0") == "1"
 MOCK_DELAY = float(os.getenv("MOCK_DELAY", "0"))
+CAPTURE_DIR = os.getenv("CAPTURE_DIR", "").strip()        # 临时调试：保存 v3 验证码样本；留空关闭
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("captcha-server")
@@ -72,7 +76,148 @@ def envelope(code: int, message: str, request_id: str, data=None,
 
 # ---------------- 识别内核 ----------------
 
-async def solve_v3(gt: str, challenge: str) -> dict:
+def _image_ext(image: bytes) -> str:
+    if image.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if image.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if image.startswith(b"RIFF") and image[8:12] == b"WEBP":
+        return ".webp"
+    return ".bin"
+
+
+def _make_capture_dir(rid: str, gt: str, challenge: str) -> Path | None:
+    """为本次 v3 请求创建样本目录；失败只告警，不影响识别。"""
+    if not CAPTURE_DIR:
+        return None
+    safe_gt = re.sub(r"[^A-Za-z0-9_.-]", "_", gt)[:32] or "gt"
+    tag = rid[:8] or uuid.uuid4().hex[:8]
+    target = Path(CAPTURE_DIR) / f"{time.strftime('%Y%m%d-%H%M%S')}_{tag}_{safe_gt}"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "meta.json").write_text(
+            json.dumps(
+                {
+                    "request_id": rid,
+                    "gt": gt,
+                    "challenge": challenge,
+                    "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        log.warning("创建样本目录失败 dir=%s err=%s", target, exc)
+        return None
+    log.info("[%s] 已开启 v3 样本保存 dir=%s", rid, target)
+    return target
+
+
+def _write_outcome(capture_dir: Path | None, payload: dict) -> None:
+    if capture_dir is None:
+        return
+    try:
+        (capture_dir / "outcome.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except OSError as exc:
+        log.warning("写入样本结果失败 dir=%s err=%s", capture_dir, exc)
+
+
+class _CapturingClickSolver:
+    """临时调试：保存实际送进 gtlv 点选模型的验证码图片及每次求解结果。"""
+
+    def __init__(self, capture_dir: Path):
+        self._dir = capture_dir
+        self._solver = None
+        self._attempt = 0
+
+    def _save(self, path: Path, data: bytes) -> None:
+        try:
+            path.write_bytes(data)
+        except OSError as exc:
+            log.warning("保存样本图片失败 path=%s err=%s", path, exc)
+
+    def _write_record(self, n: int, record: dict) -> None:
+        try:
+            (self._dir / f"click_{n:02d}.json").write_text(
+                json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except OSError as exc:
+            log.warning("保存点选结果失败 dir=%s err=%s", self._dir, exc)
+
+    def solve(self, image: bytes):
+        if self._solver is None:
+            from gtlv import Solver
+
+            self._solver = Solver()
+        self._attempt += 1
+        n = self._attempt
+        image_name = f"click_{n:02d}{_image_ext(image)}"
+        self._save(self._dir / image_name, image)
+        record = {"attempt": n, "image": image_name}
+        try:
+            result = self._solver.solve(image)
+        except Exception as exc:
+            record["error"] = f"{type(exc).__name__}: {exc}"
+            self._write_record(n, record)
+            raise
+        margin = getattr(result, "margin", None)
+        record.update(
+            {
+                "coords": [[float(x), float(y)] for x, y in result.coords],
+                "confidences": [float(c) for c in result.confidences],
+                "k": int(result.k),
+                "m": int(result.m),
+                "margin": float(margin)
+                if margin is not None and math.isfinite(margin)
+                else None,
+            }
+        )
+        self._write_record(n, record)
+        return result
+
+
+_CAPTURING_CLIENT_CLASS = None
+
+
+def _capturing_client_class():
+    """返回会保存所有下载图片的 gtlv Client 子类（滑动/点选原图都保留）。"""
+    global _CAPTURING_CLIENT_CLASS
+    if _CAPTURING_CLIENT_CLASS is None:
+        from gtlv import Client
+
+        class CapturingClient(Client):
+            def __init__(self, *args, capture_dir: Path, **kwargs):
+                super().__init__(*args, **kwargs)
+                self._capture_dir = capture_dir
+                self._download_index = 0
+
+            async def _download(self, url: str) -> bytes:
+                data = await super()._download(url)
+                if self._capture_dir is not None:
+                    self._download_index += 1
+                    name = f"download_{self._download_index:02d}{_image_ext(data)}"
+                    try:
+                        (self._capture_dir / name).write_bytes(data)
+                        with (self._capture_dir / "downloads.jsonl").open(
+                            "a", encoding="utf-8"
+                        ) as fh:
+                            fh.write(
+                                json.dumps({"file": name, "url": url}, ensure_ascii=False)
+                                + "\n"
+                            )
+                    except OSError as exc:
+                        log.warning("保存下载样本失败 dir=%s err=%s", self._capture_dir, exc)
+                return data
+
+        _CAPTURING_CLIENT_CLASS = CapturingClient
+    return _CAPTURING_CLIENT_CLASS
+
+
+async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
     if MOCK_MODE:
         await asyncio.sleep(MOCK_DELAY)
         if gt == "fail":
@@ -81,10 +226,34 @@ async def solve_v3(gt: str, challenge: str) -> dict:
             await asyncio.sleep(SOLVE_TIMEOUT + 5)
         return {"challenge": challenge, "validate": "mockvalidate" + uuid.uuid4().hex[:22]}
     from gtlv import Client
-    async with Client(max_attempts=3) as client:
-        result = await client.solve(gt, challenge)
+
+    capture_dir = _make_capture_dir(rid, gt, challenge)
+    kwargs: dict = {"max_attempts": 3}
+    client_cls = Client
+    if capture_dir is not None:
+        client_cls = _capturing_client_class()
+        kwargs["capture_dir"] = capture_dir
+        kwargs["click_solver"] = _CapturingClickSolver(capture_dir)
+    try:
+        async with client_cls(**kwargs) as client:
+            result = await client.solve(gt, challenge)
+    except Exception as exc:
+        _write_outcome(
+            capture_dir, {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        )
+        raise
     if not result.validate:
+        _write_outcome(capture_dir, {"ok": False, "error": "kernel returned empty validate"})
         raise RuntimeError("kernel returned empty validate")
+    _write_outcome(
+        capture_dir,
+        {
+            "ok": True,
+            "captcha_type": getattr(result, "captcha_type", None),
+            "challenge": result.challenge or challenge,
+            "validate": result.validate,
+        },
+    )
     # 滑动流程会换发新 challenge，必须返回 result.challenge 而非请求原值
     return {"challenge": result.challenge or challenge, "validate": result.validate}
 
@@ -208,7 +377,7 @@ async def solve(request: Request, path: str = ""):
         gt, challenge = q.get("gt"), q.get("challenge")
         if not gt or not challenge:
             return envelope(40001, "missing gt or challenge", rid, http_status=400)
-        task = lambda: solve_v3(gt, challenge)
+        task = lambda: solve_v3(gt, challenge, rid)
     else:
         captcha_id = q.get("captcha_id")
         if not captcha_id:

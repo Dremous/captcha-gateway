@@ -65,6 +65,21 @@ captcha:
 | `RATE_LIMIT_RPM` | `0` | 每来源 IP 每分钟请求上限，超出返回 `42901`；`0` 关闭 |
 | `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测 |
 | `TLS_CA_CERT` | 未设时回退 `SSL_CERT_FILE` | 自定义 CA PEM 文件路径，用于 HTTPS 被代理拦截等 wreq 内置根证书不信任的环境 |
+| `CAPTURE_DIR` | 空 | 临时调试用：设置后在容器内该目录保存 v3 请求的原始下载图、送入点选模型的图片和每次求解结果/错误；留空关闭 |
+
+### 临时保存 v3 验证码样本
+
+排查真实 v3 点选识别失败时，可挂载一个目录并设置 `CAPTURE_DIR`：
+
+```bash
+docker run -d --name miyoqian-captcha-server --restart unless-stopped \
+  --network miyoqian-net -p 8000:8000 \
+  -e API_KEY=你的密钥 -e CAPTURE_DIR=/captures \
+  -v /root/captcha-samples:/captures \
+  ghcr.io/dremous/miyoqian-captcha-server:latest
+```
+
+每个 v3 请求会生成一个子目录，包含 `meta.json`、`download_XX.*`（gtlv 下载原图）、`click_XX.*`（实际送入点选模型的图）、`click_XX.json`（检测/指派结果）、`outcome.json`（最终成功或失败原因）。调试完成后去掉 `CAPTURE_DIR` 即可关闭。
 
 ## 协议行为对照
 
