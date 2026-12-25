@@ -577,52 +577,36 @@ async def health():
         v3_client = True
         v3_grid = True
         v4_available = True
-        playwright_package = False
-        playwright_ready = False
     else:
         v3_client = _module_available("gtlv")
         grid_model = Path(GRID_MODEL_DIR) / "vision_model.onnx"
         v3_grid = bool(GRID_SOLVER_ENABLED and grid_model.is_file())
         v4_available = _module_available("wulu_geetest_bypass")
-        try:
-            import slide_browser
 
-            playwright_package = slide_browser.is_playwright_available()
-            playwright_ready = bool(
-                slide_browser.slide_fallback_enabled()
-                and slide_browser.playwright_ready()
-            )
-        except Exception:
-            playwright_package = False
-            playwright_ready = False
-
+    playwright_package = False
     fallback_enabled = False
+    playwright_ready = False
     try:
         import slide_browser
 
+        playwright_package = slide_browser.is_playwright_available()
         fallback_enabled = slide_browser.slide_fallback_enabled()
-        if MOCK_MODE:
-            playwright_ready = bool(
-                fallback_enabled and slide_browser.playwright_ready()
-            )
+        playwright_ready = bool(
+            playwright_package
+            and fallback_enabled
+            and slide_browser.playwright_ready()
+        )
     except Exception:
-        fallback_enabled = False
-        playwright_ready = False
+        pass
 
     v3_slide = bool(v3_client or playwright_ready)
     grid_degraded = bool(GRID_SOLVER_ENABLED and not v3_grid)
-    if MOCK_MODE:
-        status = "ok"
-    elif database_ok and v3_client and v4_available and not grid_degraded:
-        status = "ok"
-    elif database_ok and (v3_client or v4_available):
-        status = "degraded"
-    elif database_ok:
-        status = "degraded"
-    else:
-        status = "unavailable"
     if not database_ok:
         status = "unavailable"
+    elif MOCK_MODE or (v3_client and v4_available and not grid_degraded):
+        status = "ok"
+    else:
+        status = "degraded"
     payload = {
         "ok": status in ("ok", "degraded"),
         "status": status,
@@ -640,7 +624,6 @@ async def health():
         "timestamp": int(time.time()),
     }
     return JSONResponse(payload, status_code=200 if database_ok else 503)
-
 
 
 WEBUI_DIST = Path(os.getenv("WEBUI_DIST", str(Path(__file__).resolve().parent / "webui_dist")))

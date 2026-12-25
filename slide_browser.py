@@ -1,7 +1,8 @@
 """可选的 Playwright 滑块兜底求解器。
 
-默认不安装、不启用。仅在 SLIDE_PLAYWRIGHT_FALLBACK=1 且 Playwright 可用时，
-由浏览器加载极验官方 JS 生成 w 参数，再用 canvas 像素差和拟人拖动完成验证。
+默认启用（SLIDE_PLAYWRIGHT_FALLBACK=1），默认镜像已安装 Playwright 与 Chromium。
+仅在 v3 滑块协议求解失败或返回空 validate 时，由浏览器加载极验官方 JS
+生成 w 参数，再用 canvas 像素差和拟人拖动完成验证。
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ UA = (
 
 _playwright_available = None
 _sync_playwright = None
+_playwright_ready_cache = None
 
 
 def _env_flag(name: str, default: str = "0") -> bool:
@@ -30,7 +32,7 @@ def _env_flag(name: str, default: str = "0") -> bool:
 
 
 def slide_fallback_enabled() -> bool:
-    return _env_flag("SLIDE_PLAYWRIGHT_FALLBACK", "0")
+    return _env_flag("SLIDE_PLAYWRIGHT_FALLBACK", "1")
 
 
 def script_config() -> dict[str, str]:
@@ -73,17 +75,22 @@ def is_playwright_available() -> bool:
 
 
 def playwright_ready() -> bool:
-    """检查 Playwright 包和 Chromium 是否就绪（不启动浏览器页面）。"""
+    """检查 Playwright 包和 Chromium 是否就绪（不启动浏览器页面，结果缓存）。"""
+    global _playwright_ready_cache
+    if _playwright_ready_cache is not None:
+        return _playwright_ready_cache
     if not is_playwright_available():
         return False
     if _find_chrome():
+        _playwright_ready_cache = True
         return True
     try:
         with _sync_playwright() as p:
             executable = getattr(p.chromium, "executable_path", "")
-            return bool(executable and os.path.exists(executable))
+            _playwright_ready_cache = bool(executable and os.path.exists(executable))
     except Exception:
-        return False
+        _playwright_ready_cache = False
+    return _playwright_ready_cache
 
 
 def _js_string(value: str) -> str:

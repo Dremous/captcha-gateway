@@ -232,13 +232,13 @@ captcha:
   "v3_grid": true,
   "v3_slide": true,
   "v4": true,
-  "playwright_fallback": {"enabled": false, "available": false, "ready": false},
+  "playwright_fallback": {"enabled": true, "available": true, "ready": true},
   "timestamp": 1760000000
 }
 ```
 
 - `status`：`ok` 全部主要能力可用；`degraded` 部分能力不可用（例如九宫格模型缺失但 gtlv 可用）；`unavailable` 数据库异常，此时 HTTP 状态码为 `503`
-- 健康检查不会加载 ONNX 模型，也不会启动 Playwright 浏览器
+- 健康检查不会加载 ONNX 模型，也不会启动 Playwright 浏览器页面；Chromium 就绪检查结果会缓存
 - `Dockerfile` 和两个 Compose 文件都已内置 `HEALTHCHECK`/`healthcheck`，默认每 30 秒访问一次 `/health`
 
 ## 环境变量
@@ -281,7 +281,7 @@ captcha:
 | `GRID_SCORE_THRESHOLD` | `0.25` | 阈值；`relative_max` 下为最高分比例，`absolute` 下为绝对分数 |
 | `GRID_MAX_MATCHES` | `5` | 单张九宫格最多点击格数；阈值筛不出时至少点最高分 1 格 |
 | `GRID_ORT_THREADS` | `2` | ONNX Runtime 推理线程数 |
-| `SLIDE_PLAYWRIGHT_FALLBACK` | `0` | `1` 开启 v3 滑块 Playwright 浏览器兜底（gtlv 协议失败或返回空 validate 时触发）；默认镜像未安装 Playwright |
+| `SLIDE_PLAYWRIGHT_FALLBACK` | `1` | v3 滑块 Playwright 浏览器兜底开关，默认开启；`0` 关闭。默认镜像已安装 Playwright/Chromium；gtlv 协议失败或返回空 validate 时触发 |
 | `PLAYWRIGHT_HEADLESS` | `1` | Playwright 浏览器是否无头运行；`1` 无头，`0` 显示窗口（仅调试） |
 | `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 滑块单次兜底超时（秒） |
 | `PLAYWRIGHT_CHROMIUM_PATH` | 空 | 自定义 Chromium/Chrome 可执行文件路径；留空自动探测 |
@@ -375,28 +375,29 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 
 调试完成后去掉 `CAPTURE_DIR` 即可关闭。
 
-## 可选：Playwright 滑块兜底
+## Playwright 滑块兜底
 
-默认关闭，且默认镜像不安装 Playwright/Chromium。需要时用以下方式构建镜像：
-
-```bash
-docker build --build-arg INSTALL_PLAYWRIGHT=1 -t captcha-gateway:playwright .
-```
-
-启动时启用兜底：
+默认开启（`SLIDE_PLAYWRIGHT_FALLBACK=1`），默认镜像已安装 Playwright 与 Chromium。默认启动即可使用：
 
 ```bash
 docker run -d --name captcha-gateway -p 8000:8000 \
-  -e SLIDE_PLAYWRIGHT_FALLBACK=1 \
-  -e PLAYWRIGHT_API_SERVER=apiv6.geetest.com \
-  captcha-gateway:playwright
+  ghcr.io/dremous/captcha-gateway:latest
+```
+
+需要不含浏览器的轻量镜像时显式关闭安装：
+
+```bash
+docker build --build-arg INSTALL_PLAYWRIGHT=0 -t captcha-gateway:slim .
+docker run -d --name captcha-gateway -p 8000:8000 \
+  -e SLIDE_PLAYWRIGHT_FALLBACK=0 \
+  captcha-gateway:slim
 ```
 
 - 仅在 v3 题型为 `slide`、且 `gtlv` 协议求解失败或返回空 `validate` 时触发
 - 浏览器加载极验官方 JS 生成 `w`，通过 canvas 像素差定位缺口并模拟拖动，读取 `getValidate()`
 - `PLAYWRIGHT_LOADER_JS`、`PLAYWRIGHT_CORE_JS`、`PLAYWRIGHT_API_SERVER` 可配置；极验 JS 地址和 `api_server` 与具体站点相关，接入前请用真实滑块验证
 - 兜底也失败时，`/solve` 返回 `50001`，`error_stage`、`captcha_type=slide`、`challenge_expired`、`solver=playwright` 会标明失败阶段
-- Compose 默认未列出上述 Playwright 变量；需要时自行加入 `environment`
+- 可设置 `SLIDE_PLAYWRIGHT_FALLBACK=0` 关闭兜底；Compose 默认未列出上述 Playwright 变量，需要在 Compose 中关闭或调整时自行加入 `environment`
 
 ## 已知限制
 

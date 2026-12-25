@@ -20,8 +20,8 @@ os.environ.update(
     RATE_LIMIT_RPM="0",
     AUTH_FAIL_MAX="0",
     SELF_SERVICE_ENABLED="0",
-    SLIDE_PLAYWRIGHT_FALLBACK="0",
 )
+os.environ.pop("SLIDE_PLAYWRIGHT_FALLBACK", None)
 
 import httpx  # noqa: E402
 import main as m  # noqa: E402
@@ -83,8 +83,9 @@ async def test_health_and_api():
             str(j),
         )
         check(
-            "默认 Playwright 兜底关闭",
-            j["playwright_fallback"].get("enabled") is False
+            "默认启用 Playwright 兜底；未安装时为 available=false/ready=false",
+            j["playwright_fallback"].get("enabled") is True
+            and j["playwright_fallback"].get("available") is False
             and j["playwright_fallback"].get("ready") is False,
             str(j.get("playwright_fallback")),
         )
@@ -293,8 +294,10 @@ def test_slide_fallback_helpers():
         "PLAYWRIGHT_API_SERVER",
     )}
     try:
+        os.environ.pop("SLIDE_PLAYWRIGHT_FALLBACK", None)
+        check("兜底默认开启", slide_browser.slide_fallback_enabled() is True)
         os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "0"
-        check("兜底默认关闭", slide_browser.slide_fallback_enabled() is False)
+        check("SLIDE_PLAYWRIGHT_FALLBACK=0 关闭兜底", slide_browser.slide_fallback_enabled() is False)
         os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "1"
         check("SLIDE_PLAYWRIGHT_FALLBACK=1 开启兜底", slide_browser.slide_fallback_enabled() is True)
         os.environ["PLAYWRIGHT_LOADER_JS"] = "https://example.test/loader.js"

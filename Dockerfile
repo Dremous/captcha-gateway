@@ -14,8 +14,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 默认镜像不安装 Playwright；需要滑块浏览器兜底时加 --build-arg INSTALL_PLAYWRIGHT=1
-ARG INSTALL_PLAYWRIGHT=0
+# 默认镜像安装 Playwright 与 Chromium；构建轻量版可传 --build-arg INSTALL_PLAYWRIGHT=0
+ARG INSTALL_PLAYWRIGHT=1
 RUN if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
       pip install --no-cache-dir playwright && \
       playwright install --with-deps chromium; \
@@ -40,6 +40,7 @@ ENV MAX_CONCURRENCY=2 \
     GRID_SOLVER_ENABLED=1 \
     GRID_MODEL_NAME=clip-vit-base-patch32 \
     GRID_MODEL_DIR=/app/models/clip-vit-base-patch32 \
+    SLIDE_PLAYWRIGHT_FALLBACK=1 \
     WEBUI_DIST=/app/webui_dist \
     DATA_DIR=/app/data \
     ADMIN_USERNAME=admin \
