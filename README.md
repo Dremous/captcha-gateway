@@ -252,7 +252,7 @@ X-API-Key: <你的Key>
 <a id="webui"></a>
 ## WebUI 管理后台
 
-访问 `http://<服务器IP>:8000/admin`，使用环境变量 `ADMIN_PASSWORD` 登录（`ADMIN_USERNAME` 默认 `admin`；未设置 `ADMIN_PASSWORD` 时管理后台禁用）。
+访问 `http://<服务器IP>:8000/admin`，使用环境变量 `ADMIN_PASSWORD` 登录（`ADMIN_USERNAME` 默认 `admin`，仅用于后台右上角显示，不参与登录校验；未设置 `ADMIN_PASSWORD` 时管理后台禁用）。
 
 | 页面 | 功能 |
 | --- | --- |
@@ -360,7 +360,7 @@ X-API-Key: <你的Key>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `ADMIN_USERNAME` | `admin` | 管理后台登录用户名 |
+| `ADMIN_USERNAME` | `admin` | 管理后台显示名称，仅用于界面展示，不参与登录校验；登录只校验 `ADMIN_PASSWORD` |
 | `ADMIN_PASSWORD` | 空 | 管理后台登录密码；留空则管理后台禁用 |
 | `ADMIN_SESSION_HOURS` | `24` | 管理后台会话有效期（小时） |
 | `ADMIN_LOGIN_MAX_FAILURES` | `10` | 同一来源 IP 在时间窗内允许的管理登录失败次数；`0` 关闭登录限流 |
