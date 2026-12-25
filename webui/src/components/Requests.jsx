@@ -72,7 +72,7 @@ export default function Requests() {
         <div className="panel-head">
           <div>
             <h2>打码记录</h2>
-            <p>共 {total} 条记录，可按版本、结果与 API Key 筛选</p>
+            <p>共 {total} 条记录，含鉴权/参数错误等全部调用；仪表盘仅统计已进入识别流程的记录</p>
           </div>
           <button
             type="button"

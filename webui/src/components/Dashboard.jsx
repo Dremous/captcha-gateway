@@ -104,7 +104,7 @@ export default function Dashboard() {
         <StatCard
           label="今日打码成功率"
           value={formatPercent(today.success_rate)}
-          foot={`成功 ${today.success ?? 0} · 失败 ${today.failed ?? 0}`}
+          foot={`成功 ${today.success ?? 0} · 失败 ${today.failed ?? 0} · 仅统计已进入识别`}
           tone="green"
           icon="check"
         />

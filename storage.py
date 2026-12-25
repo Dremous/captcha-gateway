@@ -79,6 +79,7 @@ def _ensure_db() -> None:
                     code INTEGER,
                     http_status INTEGER,
                     success INTEGER NOT NULL DEFAULT 0,
+                    attempted INTEGER NOT NULL DEFAULT 0,
                     latency_ms REAL NOT NULL DEFAULT 0,
                     ip TEXT,
                     error TEXT,
@@ -98,6 +99,11 @@ def _ensure_db() -> None:
             _ensure_column(conn, "api_keys", "source", "TEXT NOT NULL DEFAULT 'admin'")
             _ensure_column(conn, "api_keys", "purpose", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "api_keys", "created_ip", "TEXT")
+            _ensure_column(conn, "request_logs", "attempted", "INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                "UPDATE request_logs SET attempted = 1 "
+                "WHERE attempted = 0 AND code IN (0, 50001)"
+            )
         _INITIALIZED = True
 
 
@@ -287,6 +293,7 @@ def record_request(
     latency_ms: float,
     ip: str | None,
     error: str | None,
+    attempted: bool = False,
 ) -> None:
     _ensure_db()
     now = time.time()
@@ -294,7 +301,7 @@ def record_request(
         conn.execute(
             "INSERT INTO request_logs "
             "(request_id, key_id, key_name, version, code, http_status, success, "
-            " latency_ms, ip, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " attempted, latency_ms, ip, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 request_id,
                 key_id,
@@ -303,6 +310,7 @@ def record_request(
                 code,
                 http_status,
                 1 if success else 0,
+                1 if attempted else 0,
                 float(latency_ms),
                 ip,
                 error,
@@ -324,8 +332,12 @@ def _today_start() -> float:
 
 
 def _period_stats(conn: sqlite3.Connection, since: float | None = None) -> dict[str, Any]:
-    where = " WHERE created_at >= ?" if since is not None else ""
-    params: tuple[Any, ...] = (since,) if since is not None else ()
+    clauses = ["attempted = 1"]
+    params: list[Any] = []
+    if since is not None:
+        clauses.append("created_at >= ?")
+        params.append(since)
+    where = " WHERE " + " AND ".join(clauses)
     row = conn.execute(
         "SELECT COUNT(*) AS total, COALESCE(SUM(success), 0) AS success, "
         "COALESCE(AVG(latency_ms), 0) AS avg_latency FROM request_logs" + where,
@@ -352,6 +364,7 @@ def _log_row(row: sqlite3.Row) -> dict[str, Any]:
         "code": row["code"],
         "http_status": row["http_status"],
         "success": bool(row["success"]),
+        "attempted": bool(row["attempted"]),
         "latency_ms": round(float(row["latency_ms"] or 0), 1),
         "ip": row["ip"],
         "error": row["error"],
@@ -369,7 +382,7 @@ def overview() -> dict[str, Any]:
             row["version"] or "unknown": int(row["count"])
             for row in conn.execute(
                 "SELECT version, COUNT(*) AS count FROM request_logs "
-                "WHERE created_at >= ? GROUP BY version ORDER BY count DESC",
+                "WHERE attempted = 1 AND created_at >= ? GROUP BY version ORDER BY count DESC",
                 (today,),
             ).fetchall()
         }
@@ -381,7 +394,7 @@ def overview() -> dict[str, Any]:
             }
             for row in conn.execute(
                 "SELECT code, success, COUNT(*) AS count FROM request_logs "
-                "WHERE created_at >= ? GROUP BY code, success ORDER BY count DESC",
+                "WHERE attempted = 1 AND created_at >= ? GROUP BY code, success ORDER BY count DESC",
                 (today,),
             ).fetchall()
         ]
@@ -391,7 +404,7 @@ def overview() -> dict[str, Any]:
         recent = [
             _log_row(row)
             for row in conn.execute(
-                "SELECT * FROM request_logs ORDER BY id DESC LIMIT 8"
+                "SELECT * FROM request_logs WHERE attempted = 1 ORDER BY id DESC LIMIT 8"
             ).fetchall()
         ]
     return {
@@ -436,7 +449,7 @@ def timeseries(range_name: str = "24h") -> dict[str, Any]:
     with _DB_LOCK, _db() as conn:
         rows = conn.execute(
             "SELECT created_at, success, latency_ms FROM request_logs "
-            "WHERE created_at >= ? AND created_at < ?",
+            "WHERE attempted = 1 AND created_at >= ? AND created_at < ?",
             (start, end),
         ).fetchall()
     for row in rows:

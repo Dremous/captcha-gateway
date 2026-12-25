@@ -484,6 +484,7 @@ async def solve(request: Request, path: str = ""):
     client_ip = request.client.host if request.client else "unknown"
     requested_version = q.get("version", "3")
 
+    attempted = False
     bypass_reason = auth_bypass_reason(client_ip)
     if bypass_reason:
         auth_ok, key_info, _ = True, {"id": None, "name": bypass_reason}, False
@@ -513,6 +514,7 @@ async def solve(request: Request, path: str = ""):
                 latency_ms=(time.monotonic() - started) * 1000,
                 ip=client_ip,
                 error=error or (message if code else None),
+                attempted=attempted,
             )
         except Exception:
             log.exception("[%s] 写入请求日志失败", rid)
@@ -562,6 +564,7 @@ async def solve(request: Request, path: str = ""):
             return finish(50302, "queue timeout", http_status=503, version=version)
 
     log.info("[%s] 开始识别 version=%s ip=%s", rid, version, client_ip)
+    attempted = True
     try:
         data = await asyncio.wait_for(task(), timeout=SOLVE_TIMEOUT)
     except asyncio.TimeoutError:

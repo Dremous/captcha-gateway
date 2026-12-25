@@ -127,16 +127,26 @@ async def run():
         r = await admin.get("/api/admin/stats/overview")
         j = r.json()
         check(
-            "仪表盘今日统计包含请求",
-            r.status_code == 200 and j["today"]["total"] >= 4 and j["today"]["success"] >= 1,
+            "仪表盘今日统计仅包含进入识别的请求",
+            r.status_code == 200
+            and j["today"]["total"] == 1
+            and j["today"]["success"] == 1
+            and j["today"]["failed"] == 0
+            and j["today"]["success_rate"] == 1.0,
             str(j.get("today")),
         )
         check(
             "仪表盘统计版本与启用 Key 数",
-            j["versions"].get("3", 0) >= 1 and j["keys"]["enabled"] == 1,
+            j["versions"].get("3", 0) == 1 and j["keys"]["enabled"] == 1,
             str(j.get("versions")),
         )
-        check("仪表盘返回最近请求", len(j["recent"]) >= 1 and j["recent"][0]["request_id"])
+        check(
+            "仪表盘返回最近识别记录",
+            len(j["recent"]) == 1
+            and j["recent"][0]["request_id"]
+            and j["recent"][0]["attempted"] is True,
+            str(j.get("recent")),
+        )
 
         r = await admin.get("/api/admin/keys")
         rec = r.json()["keys"][0]
@@ -149,10 +159,10 @@ async def run():
         r = await admin.get("/api/admin/stats/timeseries", params={"range": "24h"})
         j = r.json()
         check(
-            "24h 趋势返回 24 个桶并包含请求",
+            "24h 趋势返回 24 个桶并仅统计识别请求",
             r.status_code == 200
             and len(j["buckets"]) == 24
-            and sum(bucket["total"] for bucket in j["buckets"]) >= 1,
+            and sum(bucket["total"] for bucket in j["buckets"]) == 1,
             str(j)[:200],
         )
         r = await admin.get("/api/admin/stats/timeseries", params={"range": "7d"})
@@ -168,6 +178,14 @@ async def run():
             "请求日志分页返回",
             r.status_code == 200 and j["total"] >= 4 and len(j["items"]) == 2,
             str({k: j.get(k) for k in ("total", "limit", "offset")}),
+        )
+        r = await admin.get("/api/admin/requests", params={"limit": 100})
+        all_items = r.json().get("items", [])
+        check(
+            "请求日志保留鉴权/参数错误并标记未进入识别",
+            any(item["attempted"] is False for item in all_items)
+            and any(item["attempted"] is True for item in all_items),
+            str([(item["code"], item["attempted"]) for item in all_items]),
         )
         r = await admin.get("/api/admin/requests", params={"status": "success"})
         j = r.json()
