@@ -192,6 +192,8 @@ async def run():
         check("被停用的自助 Key 返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
 
     async with client_for("10.9.0.9") as admin:
+        r = await admin.post("/api/admin/login", json={"password": "admin-test-pass"})
+        check("管理员重新登录成功", r.status_code == 200 and r.json().get("ok") is True)
         r = await admin.delete(f"/api/admin/keys/{record2['id']}")
         check("管理员可以撤销自助 Key", r.status_code == 200 and r.json().get("ok") is True)
 
