@@ -7,7 +7,7 @@
 1. 从图片中识别 3x3 网格与左下角提示图标；
 2. 用 ONNX CLIP 把提示图标和 9 个格子映射到物体标签词表；
 3. 对提示图标和 9 个格子的 CLIP 标签概率分布做点积（dot，默认）打分；
-4. 按当前图最高分的相对比例阈值选出匹配格子并返回 gtlv 的 ClickResult 坐标。
+4. 按当前图最高分的相对比例阈值选出匹配格子并返回点击结果（含 0 基格子索引）。
 
 模型文件在 Docker 构建阶段下载并打包，运行时不访问外网。
 """
@@ -407,8 +407,20 @@ def select_matches(
     return sorted(selected)
 
 
+@dataclass
+class GridClickResult:
+    """九宫格点选结果：兼容 gtlv.ClickResult 字段并携带 0 基格子索引。"""
+
+    coords: list[tuple[float, float]]
+    confidences: list[float]
+    k: int
+    m: int
+    margin: float
+    grid_indices: list[int]
+
+
 class GridSolver:
-    """九宫格点选求解器，输出 gtlv.ClickResult。"""
+    """九宫格点选求解器，输出 GridClickResult。"""
 
     def __init__(
         self,
@@ -590,18 +602,15 @@ class GridSolver:
                 for i in range(len(scores))
             ],
         }
-        from gtlv import ClickResult
-
-        result = ClickResult(
+        # nine 题型的 a 参数需要 1 基 col_row，保留 0 基格子索引供协议层编码。
+        return GridClickResult(
             coords=coords,
             confidences=confidences,
             k=len(selected),
             m=len(scores),
             margin=float(margin),
+            grid_indices=list(selected),
         )
-        # nine 题型的 a 参数需要 1 基 col_row，保留 0 基格子索引供协议层编码。
-        result.grid_indices = list(selected)
-        return result
 
 
 class HybridClickSolver:
