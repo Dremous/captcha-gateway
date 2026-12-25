@@ -10,6 +10,11 @@ on:
         type: choice
         options:
           - clip-vit-base-patch32
+      extra_args:
+        description: "额外传给 eval_grid.py 的参数"
+        required: false
+        default: ""
+        type: string
 
 jobs:
   eval-grid:
@@ -27,4 +32,4 @@ jobs:
           path: ~/.cache/grid-models
           key: grid-model-${{ inputs.model }}
       - name: Evaluate on real Miyoushe samples
-        run: python eval_grid.py --model "${{ inputs.model }}"
+        run: python eval_grid.py --model "${{ inputs.model }}" ${{ inputs.extra_args }}

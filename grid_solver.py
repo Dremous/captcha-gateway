@@ -483,6 +483,8 @@ class GridSolver:
             "prompt_cos": prompt_cos,
             "cell_cos": cell_cos,
             "direct": direct,
+            "vis_prompt": vis_prompt,
+            "vis_cells": vis_cells,
         }
 
     def scores_from_encoded(

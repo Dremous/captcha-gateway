@@ -168,12 +168,78 @@ def gap_metrics(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
     return {"threshold": None, "exact": exact, "precision": precision, "recall": recall, "f1": f1, "predicted": predicted_sets}
 
 
+
+def template_experiment(solver: GridSolver, samples: list[dict], encoded_list: list[dict]) -> None:
+    """比较不同提示图标文本模板对零样本分类/匹配效果的影响。"""
+    templates = [
+        ("line_icon", "a black and white line drawing icon of a {}."),
+        ("line_drawing", "a black and white line drawing of a {}."),
+        ("simple_line", "a simple line drawing of a {}."),
+        ("simple_icon", "a simple black and white icon of a {}."),
+        ("photo", "a photo of a {}."),
+        ("clipart", "a clipart of a {}."),
+    ]
+    embeds = []
+    for name, tpl in templates:
+        if tpl == solver.backbone.spec["icon_template"]:
+            emb = solver._text_icon
+        else:
+            print(f"编码模板 {name}: {tpl!r} ...", flush=True)
+            emb = solver.backbone.embed_texts([tpl.format(x) for x in solver.labels])
+        embeds.append((name, emb))
+        # 看 prompt 的 top5 标签是否包含人工目标词
+        hit = 0
+        for sample, enc in zip(samples, encoded_list):
+            probs = _softmax((emb @ enc["vis_prompt"]) * 100.0)
+            top = [solver.labels[j].lower() for j in np.argsort(-probs)[:5]]
+            target = sample["prompt"].lower()
+            hit += int(any(target in x or x in target for x in top))
+        print(f"  {name} prompt top5 命中目标词: {hit}/{len(samples)}")
+        for sample, enc in zip(samples, encoded_list):
+            probs = _softmax((emb @ enc["vis_prompt"]) * 100.0)
+            top = [solver.labels[j] for j in np.argsort(-probs)[:5]]
+            print(f"    {sample['file']} ({sample['prompt']}): {', '.join(top)}")
+        sl = []
+        for enc in encoded_list:
+            prompt_cos = emb @ enc["vis_prompt"]
+            prompt_p = _softmax(prompt_cos * 100.0)
+            cell_p = _softmax(enc["cell_cos"] * 100.0, axis=1)
+            sl.append(cell_p @ prompt_p)
+        print("    dot T=100 固定相对阈值 exact: " + " ".join(
+            f"{r}:{relative_threshold_metrics(samples, sl, r)['exact']}/9"
+            for r in (0.1, 0.2, 0.3, 0.4, 0.5)
+        ))
+        best_rel = sweep_relative(samples, sl)
+        best_abs = sweep_threshold(samples, sl)
+        print(f"    best rel exact={best_rel['exact']}/9@{best_rel['threshold']} F1={best_rel['f1']:.3f}; abs exact={best_abs['exact']}/9@{best_abs['threshold']} F1={best_abs['f1']:.3f}")
+
+    # 平均全部/部分模板再匹配
+    for subset in (("line_icon", "line_drawing", "simple_line", "simple_icon", "photo", "clipart"),
+                   ("line_icon", "simple_line", "photo"),
+                   ("line_icon", "line_drawing", "photo")):
+        arr = np.stack([dict(embeds)[n] for n in subset]).mean(axis=0)
+        arr = arr / np.maximum(np.linalg.norm(arr, axis=1, keepdims=True), 1e-12)
+        sl = []
+        for enc in encoded_list:
+            prompt_cos = arr @ enc["vis_prompt"]
+            prompt_p = _softmax(prompt_cos * 100.0)
+            cell_p = _softmax(enc["cell_cos"] * 100.0, axis=1)
+            sl.append(cell_p @ prompt_p)
+        print(f"\n平均模板 {subset} dot T=100 固定相对阈值 exact: " + " ".join(
+            f"{r}:{relative_threshold_metrics(samples, sl, r)['exact']}/9"
+            for r in (0.1, 0.2, 0.3, 0.4, 0.5)
+        ))
+        rel = sweep_relative(samples, sl)
+        print(f"  best rel exact={rel['exact']}/9@{rel['threshold']} F1={rel['f1']:.3f}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="clip-vit-base-patch32", choices=sorted(MODEL_SPECS))
     parser.add_argument("--model-dir", default=None)
     parser.add_argument("--data-dir", default=str(DATA_DIR))
     parser.add_argument("--single", default="", help="只评测指定分数方法，例如 hist:50")
+    parser.add_argument("--template-exp", action="store_true", help="比较提示图标文本模板")
     args = parser.parse_args()
 
     model_dir = args.model_dir or str(Path.home() / ".cache" / "grid-models" / args.model)
@@ -193,6 +259,10 @@ def main() -> int:
             print(f"!! 解析失败 {sample['file']}: {type(exc).__name__}: {exc}")
             raise
         encoded_list.append(enc)
+
+    if args.template_exp:
+        template_experiment(solver, samples, encoded_list)
+        return 0
 
     # 展示提示图标和每个格子的 Top-5 标签，便于排查语义误判
     for sample, enc in zip(samples, encoded_list):
