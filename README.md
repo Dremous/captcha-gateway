@@ -1,10 +1,40 @@
+<div align="center">
+
 # captcha-gateway
 
-基于「自定义打码接口规范」的开源验证码适配服务：同一个接口同时支持极验三代（v3）与四代（v4），按 `version` 参数分流，可直接接入兼容该规范的上游业务系统。
+[![smoke-test](https://github.com/Dremous/captcha-gateway/actions/workflows/smoke-test.yml/badge.svg?branch=main)](https://github.com/Dremous/captcha-gateway/actions/workflows/smoke-test.yml)
+[![docker](https://github.com/Dremous/captcha-gateway/actions/workflows/docker.yml/badge.svg?branch=main)](https://github.com/Dremous/captcha-gateway/actions/workflows/docker.yml)
+[![GHCR](https://img.shields.io/badge/GHCR-ghcr.io%2Fdremous%2Fcaptcha--gateway-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/Dremous/captcha-gateway/pkgs/container/captcha-gateway)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![React](https://img.shields.io/badge/React%2018%20%2B%20Vite-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 
+**基于「自定义打码接口规范」的开源验证码适配服务**
+
+同一个 `GET /solve` 接口同时支持极验三代（v3）与四代（v4），按 `version` 参数分流，并内置 WebUI 管理后台、API Key 分发和自助申请。
+
+</div>
+
+> [!WARNING]
 > 仅供学习交流。请遵守极验及相关服务条款，勿用于商业用途。
 
+## 目录
+
+| 快速上手 | 配置与参考 |
+| --- | --- |
+| [功能与入口](#features)<br>[架构与流程](#architecture)<br>[快速开始](#quick-start)<br>[接入说明](#integration)<br>[WebUI 管理后台](#webui)<br>[健康检查](#health) | [环境变量](#env)<br>[测试与验证](#testing)<br>[调试保存验证码样本](#debug-capture)<br>[Playwright 滑块兜底](#playwright)<br>[已知限制](#limits) |
+
+<a id="features"></a>
 ## 功能与入口
+
+- **统一接口**：`GET /solve` 兼容 v3/v4，支持 `X-API-Key`、本机免鉴权、IP 子网白名单和无效 Key 限流。
+- **多内核求解**：v3 由 `gtlv` + 自建 CLIP 九宫格求解器 + Playwright 滑块兜底组成；v4 使用 `wulu-geetest-bypass`。
+- **管理后台**：React 18 + Vite，提供仪表盘、API Key 管理、打码记录、错误日志和系统设置。
+- **自助申请**：可选开放 `/apply`，访客可自助领取 `cgw_` API Key。
+- **可观测性**：`/health` 健康检查、失败阶段字段、SQLite 持久化与自动日志清理。
+- **开箱即用**：GitHub Actions 自动测试并构建 GHCR 镜像，内置 Docker Compose 与健康检查。
+
+### 入口速览
 
 | 入口 | 地址 | 说明 |
 | --- | --- | --- |
@@ -14,39 +44,68 @@
 | 自助申请 | `http://<服务器IP>:8000/apply` | 公开申请 API Key（需开启自助申请） |
 | 打码接口 | `http://<服务器IP>:8000/solve` | 唯一打码接口地址，兼容 `/solve/` |
 
-识别内核：
+### 识别内核
 
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
-| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 经典点选/滑动走 gtlv；3×3 实景图片九宫格（`pic_type=nine`）由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案并携带 `pic` 校验，非九宫格自动回退 gtlv |
-| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python，slide / icon / word / phrase / match / winlinze / voice 等 10 类求解器 |
+| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 经典点选/滑动走 `gtlv`；3×3 实景图片九宫格（`pic_type=nine`）由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案并携带 `pic` 校验，非九宫格自动回退 `gtlv` |
+| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python，`slide` / `icon` / `word` / `phrase` / `match` / `winlinze` / `voice` 等 10 类求解器 |
 
+<a id="architecture"></a>
+## 架构与流程
+
+```mermaid
+flowchart LR
+    Client["上游业务系统"] -->|"GET /solve<br/>X-API-Key"| Gateway["captcha-gateway<br/>FastAPI"]
+    Browser["浏览器"] -->|"/ · /admin · /apply"| Web["React WebUI<br/>Vite 构建产物"]
+    Web -->|"/api/admin<br/>/api/public"| Gateway
+    Gateway --> Auth["鉴权 / 限流 / 排队"]
+    Auth --> V3["v3 适配层"]
+    Auth --> V4["v4 适配层"]
+    V3 --> GTLV["gtlv<br/>经典点选 / 滑块"]
+    V3 --> Grid["CLIP 九宫格求解器<br/>本地 ONNX"]
+    V3 --> PW["Playwright<br/>滑块兜底"]
+    V4 --> Wulu["wulu-geetest-bypass"]
+    Gateway --> SQLite[("SQLite<br/>Key / 记录 / 设置")]
+    Gateway --> Health["/health"]
+    Gateway --> Pages["/ · /admin · /apply"]
+```
+
+- **v3 调用链**：`gtlv` 负责协议与经典题型；遇到九宫格交给本地 CLIP 求解器；滑块在 `gtlv` 失败或返回空 `validate` 时由 Playwright 兜底。
+- **v4 调用链**：由 `wulu-geetest-bypass` 统一求解，首次使用时会自动下载所需模型（国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）。
+- **数据面**：API Key、打码记录、错误日志和系统设置保存在 SQLite；管理后台通过 `/api/admin/*` 访问，自助申请走 `/api/public/*`。
+
+<a id="quick-start"></a>
 ## 快速开始
 
 ### Docker Compose（推荐）
 
-本地构建：
+**方式 A：直接使用 GHCR 镜像**（启动时自动拉取 `latest`）
+
+```bash
+cd captcha-gateway
+ADMIN_PASSWORD=你的管理密码 API_KEY=你的密钥 \
+  docker compose -f docker-compose.image.yml up -d
+```
+
+**方式 B：本地构建**
 
 ```bash
 cd captcha-gateway
 ADMIN_PASSWORD=你的管理密码 API_KEY=你的密钥 docker compose up -d --build
 ```
 
-直接使用 GHCR 镜像（启动时自动拉取 `latest`）：
+需要固定版本时，把 `docker-compose.image.yml` 中的镜像改为：
 
-```bash
-ADMIN_PASSWORD=你的管理密码 API_KEY=你的密钥 \
-  docker compose -f docker-compose.image.yml up -d
+```text
+ghcr.io/dremous/captcha-gateway:sha-<短提交>
 ```
 
-需要固定版本时，把 `docker-compose.image.yml` 中的镜像改为 `ghcr.io/dremous/captcha-gateway:sha-<短提交>`。
-
-说明：
-
-- 首次本地构建会下载识别依赖（onnxruntime、opencv 等）和九宫格 CLIP 量化 ONNX 模型（约 154MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1921 个物体标签的文本向量），镜像较大属正常现象。
-- v4 内核模型首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）。
-- 九宫格模型已打包进镜像，运行时无需联网。
-- 不设置 `API_KEY` 时，可在管理后台下发持久化 API Key；`API_KEY` 与 WebUI Key 同时生效。
+> [!NOTE]
+> - 首次本地构建会下载识别依赖（`onnxruntime`、`opencv` 等）和九宫格 CLIP 量化 ONNX 模型（约 154 MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1921 个物体标签的文本向量），镜像较大属正常现象。
+> - v4 内核模型首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）。
+> - 九宫格模型已打包进镜像，运行时无需联网。
+> - 不设置 `API_KEY` 时，可在管理后台下发持久化 API Key；`API_KEY` 与 WebUI Key 同时生效。
 
 ### Docker 直接运行
 
@@ -54,6 +113,7 @@ ADMIN_PASSWORD=你的管理密码 API_KEY=你的密钥 \
 
 ```bash
 docker volume create captcha-gateway-data
+
 docker run -d --name captcha-gateway --restart unless-stopped \
   -p 8000:8000 \
   -e API_KEY=你的密钥 \
@@ -81,7 +141,8 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 rm -rf webui_dist && cp -r webui/dist webui_dist
 
-# 可选但推荐：提前下载九宫格模型并预计算文本向量；不执行会回退 gtlv 经典点选
+# 可选但推荐：提前下载九宫格模型并预计算文本向量；
+# 不执行会回退 gtlv 经典点选
 python grid_solver.py --prepare \
   --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
 
@@ -91,9 +152,16 @@ ADMIN_PASSWORD=你的管理密码 \
   uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-前端热更新开发：后端保持运行在 `8000`，另开终端执行 `cd webui && npm run dev`，访问 `http://127.0.0.1:5173/admin/`（Vite 已将 `/api` 代理到 `http://127.0.0.1:8000`）。
+前端热更新开发：后端保持运行在 `8000`，另开终端执行：
 
-## 接入配置
+```bash
+cd webui && npm run dev
+```
+
+访问 `http://127.0.0.1:5173/admin/`（Vite 已将 `/api` 代理到 `http://127.0.0.1:8000`）。
+
+<a id="integration"></a>
+## 接入说明
 
 在上游业务系统中选择「自定义接口」，接口地址填写：
 
@@ -114,36 +182,57 @@ captcha:
       timeout: 120
 ```
 
+> [!IMPORTANT]
 > 根路径 `/` 只用于导航，不再受理打码请求；旧配置里的 `http://<IP>:8000/` 需要改成 `/solve`。
 
 ### 接口参数
 
-- v3：`GET /solve?version=3&gt=...&challenge=...`
-- v4：`GET /solve?version=4&captcha_id=...&risk_type=...&user_info=...`
-- `version` 缺省按 `3` 处理。
-- 请求头使用 `X-API-Key: <你的Key>`。
-- `risk_type` 有值时原样发送（包括 `icon|<ts>|<nonce>|<hmac>` 签名串），不做截断和枚举校验；未传时不发送。
-- `user_info` 有值时在 v4 `load` 请求中原样作为查询参数带上；未传时不发送（兼容层补齐了 `wulu-geetest-bypass` 0.5.x 未实现该参数的问题）。
+| 参数 | 版本 | 说明 |
+| --- | --- | --- |
+| `version` | v3 / v4 | 缺省按 `3` 处理 |
+| `gt`、`challenge` | v3 | 极验三代验证参数，例如 `GET /solve?version=3&gt=...&challenge=...` |
+| `captcha_id`、`risk_type`、`user_info` | v4 | 极验四代验证参数，例如 `GET /solve?version=4&captcha_id=...&risk_type=...&user_info=...` |
+| `risk_type` | v4 | 有值时原样发送，不做截断和枚举校验；未传时不发送（签名串格式见下方说明） |
+| `user_info` | v4 | 有值时在 v4 `load` 请求中原样作为查询参数带上；未传时不发送（兼容层补齐了 `wulu-geetest-bypass` 0.5.x 未实现该参数的问题） |
+
+`risk_type` 的签名串形如 `icon|<ts>|<nonce>|<hmac>`，会原样发送。
+
+请求头使用：
+
+```http
+X-API-Key: <你的Key>
+```
 
 ### 响应与错误码
 
-统一返回 JSON 信封：`{"code":0,"message":"ok","request_id":"...","data":{...}}`
+统一返回 JSON 信封：
 
-- 成功：`code=0`
+```json
+{"code": 0, "message": "ok", "request_id": "...", "data": {}}
+```
+
+- **成功**：`code=0`
   - v3：`data` 包含 `challenge`、`validate`
   - v4：`data` 包含 `captcha_id`、`lot_number`、`captcha_output`、`pass_token`、`gen_time`
   - 必填字段为空视为识别失败
-- 失败：非 `0` 的 `code` + `message` + `request_id`，`data=null`，返回对应 4xx/5xx；未知路由和非 GET 方法也转换为相同 JSON 信封
+- **失败**：非 `0` 的 `code` + `message` + `request_id`，`data=null`，返回对应 4xx/5xx；未知路由和非 GET 方法也转换为相同 JSON 信封
 - 只有未进入识别就拒绝的限流/繁忙/排队超时错误带 `Retry-After`；识别失败或超时统一返回 `50001`，客户端应重新获取验证码后再请求
-- `50001` 在原有信封顶层额外附带失败阶段字段（其他错误码不带）：
-  - `error_stage`：`load` 取图/初始化、`recognize` 本地识别、`verify` 向极验提交校验、`timeout` 总超时、`unsupported` 不支持的题型、`unknown` 未知
-  - `captcha_type`：`click` 点选、`nine` 九宫格、`slide` 滑块、`v4` 极验四代、`space` 3D 空间点选等
-  - `challenge_expired`：本次失败是否可能已消耗 challenge，`true` 时客户端必须重新获取验证码
-  - `solver`：本次使用的求解器，如 `grid`、`gtlv`、`playwright`、`wulu`、`mock`
-  - 这些字段同时写入打码记录，可在管理后台「打码记录」中查看
+- **`50001` 失败阶段字段**（在原有信封顶层额外附带，其他错误码不带）：
+
+  | 字段 | 说明 |
+  | --- | --- |
+  | `error_stage` | `load` 取图/初始化、`recognize` 本地识别、`verify` 向极验提交校验、`timeout` 总超时、`unsupported` 不支持的题型、`unknown` 未知 |
+  | `captcha_type` | `click` 点选、`nine` 九宫格、`slide` 滑块、`v4` 极验四代、`space` 3D 空间点选等 |
+  | `challenge_expired` | 本次失败是否可能已消耗 challenge，`true` 时客户端必须重新获取验证码 |
+  | `solver` | 本次使用的求解器，如 `grid`、`gtlv`、`playwright`、`wulu`、`mock` |
+
+  这些字段同时写入打码记录，可在管理后台「打码记录」中查看。
 - 同一来源 IP 在时间窗内连续提交无效 API Key 超过阈值后，接口返回 `429 / 42901` 和 `Retry-After`；被前置限流的请求不再写入错误日志
 - 管理后台登录接口连续输错密码超过阈值后返回 `429` 和 `Retry-After`，按 IP 独立计数，登录成功后清空失败计数
 - 内核内部重试次数：v3 换图/换 challenge 3 次，v4 `resolve(retry=3)`
+
+<details>
+<summary><b>展开查看完整错误码表（10 项）</b></summary>
 
 | code | 含义 | HTTP |
 | --- | --- | --- |
@@ -158,17 +247,20 @@ captcha:
 | `50301` / `50302` | 服务繁忙 / 排队超时（带 `Retry-After`） | 503 |
 | `50001` | 识别失败或超时 | 500 / 504 |
 
+</details>
+
+<a id="webui"></a>
 ## WebUI 管理后台
 
 访问 `http://<服务器IP>:8000/admin`，使用环境变量 `ADMIN_PASSWORD` 登录（`ADMIN_USERNAME` 默认 `admin`；未设置 `ADMIN_PASSWORD` 时管理后台禁用）。
 
-包含以下页面：
-
-- **仪表盘**：今日打码数、今日打码成功率、平均耗时、启用 Key 数；24 小时 / 7 天打码趋势；v3/v4 版本分布、结果码分布和最近打码记录。仪表盘只统计真正进入识别流程的请求。
-- **API Key**：下发、启停和撤销 API Key；完整 Key 只在创建时显示一次，数据库仅保存 SHA-256 哈希和前缀；列表展示累计调用、打码成功率、来源、用途与申请 IP。
-- **打码记录**：只显示已进入识别流程的记录，可按版本、结果、API Key 筛选。
-- **错误日志**：单独显示未进入识别的调用，例如 `40101` 鉴权失败、`40001` 缺少参数、限流、排队失败。
-- **系统设置**：配置接口访问域名、本机免鉴权开关和 IP 子网白名单。
+| 页面 | 功能 |
+| --- | --- |
+| **仪表盘** | 今日打码数、今日打码成功率、平均耗时、启用 Key 数；24 小时 / 7 天打码趋势；v3/v4 版本分布、结果码分布和最近打码记录。只统计真正进入识别流程的请求 |
+| **API Key** | 下发、启停和撤销 API Key；完整 Key 只在创建时显示一次，数据库仅保存 SHA-256 哈希和前缀；列表展示累计调用、打码成功率、来源、用途与申请 IP |
+| **打码记录** | 只显示已进入识别流程的记录，可按版本、结果、API Key 筛选 |
+| **错误日志** | 单独显示未进入识别的调用，例如 `40101` 鉴权失败、`40001` 缺少参数、限流、排队失败 |
+| **系统设置** | 配置接口访问域名、本机免鉴权开关和 IP 子网白名单 |
 
 后台数据保存在 SQLite（默认 `/app/data/captcha-gateway.db`），Docker 部署请挂载 `/app/data` 持久化。打码记录和错误日志默认保留 30 天、最多 20000 条，自动清理。
 
@@ -208,16 +300,16 @@ captcha:
 - **本机免鉴权**：默认开启。来源为 `127.0.0.0/8`、`::1` 或 IPv4 映射回环地址的请求免 Key。
 - **IP 子网白名单**：支持多行 IPv4/IPv6 CIDR 或单个 IP，也支持逗号分隔，例如 `192.168.0.0/24`、`10.0.0.0/8`、`fd00::/8`；留空表示关闭。单个 IP 自动规范化为 `/32` 或 `/128`，非法 CIDR 会拒绝保存且不会部分更新。
 
-说明与注意事项：
-
-- 免鉴权只作用于 `/solve`（含 `/solve/`）；`/`、`/admin` 和 `/api/admin` 始终不受免鉴权影响。
-- 只按实际 TCP 连接来源 IP 判断，不读取可伪造的 `X-Forwarded-For`。放在反向代理后时看到的是代理地址，应把代理地址/子网加入白名单或让代理透传连接信息。
-- 命中免鉴权的请求在记录中 Key 名称显示为「本机免鉴权」或「IP 白名单免鉴权」，不占用 API Key 计数。
-- Docker 默认 `-p 8000:8000` 映射下，宿主机访问容器端口通常显示为 Docker 网桥网关 IP（如 `172.17.0.1`），不会被识别为回环地址。需要本机免鉴权时可用 `--network host`，或把 Docker 子网加入白名单；只应放行可信子网。
-- 旧的 `AUTH_BYPASS_LOCALHOST`、`AUTH_BYPASS_CIDRS` 环境变量已移除，不再读取。
+> [!IMPORTANT]
+> - 免鉴权只作用于 `/solve`（含 `/solve/`）；`/`、`/admin` 和 `/api/admin` 始终不受免鉴权影响。
+> - 只按实际 TCP 连接来源 IP 判断，不读取可伪造的 `X-Forwarded-For`。放在反向代理后时看到的是代理地址，应把代理地址/子网加入白名单或让代理透传连接信息。
+> - 命中免鉴权的请求在记录中 Key 名称显示为「本机免鉴权」或「IP 白名单免鉴权」，不占用 API Key 计数。
+> - Docker 默认 `-p 8000:8000` 映射下，宿主机访问容器端口通常显示为 Docker 网桥网关 IP（如 `172.17.0.1`），不会被识别为回环地址。需要本机免鉴权时可用 `--network host`，或把 Docker 子网加入白名单；只应放行可信子网。
+> - 旧的 `AUTH_BYPASS_LOCALHOST`、`AUTH_BYPASS_CIDRS` 环境变量已移除，不再读取。
 
 管理接口：`GET /api/admin/settings`、`PUT /api/admin/settings`（需要管理员登录），以及公开的 `GET /api/public/status`（返回自助申请状态、`public_base_url`、`api_url`）。
 
+<a id="health"></a>
 ## 健康检查
 
 `GET /health` 返回示例：
@@ -237,16 +329,37 @@ captcha:
 }
 ```
 
-- `status`：`ok` 全部主要能力可用；`degraded` 部分能力不可用（例如九宫格模型缺失但 gtlv 可用）；`unavailable` 数据库异常，此时 HTTP 状态码为 `503`
+- `status`：`ok` 全部主要能力可用；`degraded` 部分能力不可用（例如九宫格模型缺失但 `gtlv` 可用）；`unavailable` 数据库异常，此时 HTTP 状态码为 `503`
 - 健康检查不会加载 ONNX 模型，也不会启动 Playwright 浏览器页面；Chromium 就绪检查结果会缓存
-- `Dockerfile` 和两个 Compose 文件都已内置 `HEALTHCHECK`/`healthcheck`，默认每 30 秒访问一次 `/health`（启动后 40 秒内不将失败计入重试）
+- `Dockerfile` 和两个 Compose 文件都已内置 `HEALTHCHECK` / `healthcheck`，默认每 30 秒访问一次 `/health`（启动后 40 秒内不将失败计入重试）
 
+<a id="env"></a>
 ## 环境变量
+
+以下变量均可在 Docker Compose 的 `environment` 或 `docker run -e` 中覆盖，点击分组展开查看完整说明。
+
+<details open>
+<summary><b>基础运行与并发</b>（9 项）</summary>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `API_KEY` | 空 | 固定调用 Key，设置后校验请求头 `X-API-Key`，不匹配返回 `40101`；与 WebUI Key 同时生效 |
 | `TZ` | `Asia/Shanghai`（Compose） | 容器时区 |
+| `DATA_DIR` | 项目目录下 `data`（镜像内 `/app/data`） | SQLite 数据目录 |
+| `DB_PATH` | `<DATA_DIR>/captcha-gateway.db` | 数据库文件路径，设置后覆盖默认值 |
+| `WEBUI_DIST` | 项目目录下 `webui_dist`（镜像内 `/app/webui_dist`） | 管理后台前端构建产物目录 |
+| `MAX_CONCURRENCY` | `2` | 同时识别的最大请求数 |
+| `QUEUE_TIMEOUT` | `10` | 并发满时排队秒数，超时返回 `50302`；`0` 表示不排队，直接返回 `50301` |
+| `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须小于客户端 120 秒超时 |
+| `RETRY_AFTER` | `5` | `42901` / `50301` / `50302` 响应的 `Retry-After`（秒） |
+
+</details>
+
+<details>
+<summary><b>管理后台与自助申请</b>（8 项）</summary>
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
 | `ADMIN_USERNAME` | `admin` | 管理后台登录用户名 |
 | `ADMIN_PASSWORD` | 空 | 管理后台登录密码；留空则管理后台禁用 |
 | `ADMIN_SESSION_HOURS` | `24` | 管理后台会话有效期（小时） |
@@ -255,33 +368,45 @@ captcha:
 | `COOKIE_SECURE` | `0` | `1` 时会话 Cookie 仅通过 HTTPS 发送；纯 HTTP 部署保持 `0` |
 | `SELF_SERVICE_ENABLED` | `0` | `1` 开启公开申请页 `/apply` 和 `POST /api/public/keys` |
 | `SELF_SERVICE_IP_DAILY_LIMIT` | `1` | 每个来源 IP 每 24 小时最多自助申请的 Key 数量 |
-| `DATA_DIR` | 项目目录下 `data`（镜像内 `/app/data`） | SQLite 数据目录 |
-| `DB_PATH` | `<DATA_DIR>/captcha-gateway.db` | 数据库文件路径，设置后覆盖默认值 |
-| `WEBUI_DIST` | 项目目录下 `webui_dist`（镜像内 `/app/webui_dist`） | 管理后台前端构建产物目录 |
-| `LOG_RETENTION_DAYS` | `30` | 打码记录保留天数，`0` 表示不按时间清理 |
-| `LOG_MAX_ROWS` | `20000` | 打码记录最大保留条数，`0` 表示不限制 |
-| `MAX_CONCURRENCY` | `2` | 同时识别的最大请求数 |
-| `QUEUE_TIMEOUT` | `10` | 并发满时排队秒数，超时返回 `50302`；`0` 表示不排队，直接返回 `50301` |
-| `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须小于客户端 120 秒超时 |
-| `RETRY_AFTER` | `5` | `42901/50301/50302` 响应的 `Retry-After`（秒） |
+
+</details>
+
+<details>
+<summary><b>限流与日志</b>（5 项）</summary>
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
 | `RATE_LIMIT_RPM` | `0` | 每来源 IP 每分钟请求上限，超出返回 `42901`；`0` 关闭 |
 | `AUTH_FAIL_MAX` | `60` | 同一来源 IP 在时间窗内允许的无效 API Key 次数，超出返回 `42901` 且不写日志；`0` 关闭 |
 | `AUTH_FAIL_WINDOW` | `60` | 无效 API Key 限流统计窗口（秒） |
-| `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测和联调 |
-| `MOCK_DELAY` | `0` | Mock 模式下每次识别延迟（秒） |
-| `TLS_CA_CERT` | 未设时回退 `SSL_CERT_FILE` | 自定义 CA PEM 文件路径，用于代理拦截 HTTPS 等环境 |
-| `SSL_CERT_FILE` | 空 | 标准 CA 证书环境变量，作为 `TLS_CA_CERT` 的回退 |
-| `CAPTURE_DIR` | 空 | 临时调试：保存 v3 请求样本和求解结果；留空关闭 |
-| `GRID_SOLVER_ENABLED` | `1` | `0` 关闭九宫格求解器，v3 全部走 gtlv 经典点选 |
+| `LOG_RETENTION_DAYS` | `30` | 打码记录保留天数，`0` 表示不按时间清理 |
+| `LOG_MAX_ROWS` | `20000` | 打码记录最大保留条数，`0` 表示不限制 |
+
+</details>
+
+<details>
+<summary><b>九宫格求解器</b>（9 项）</summary>
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `GRID_SOLVER_ENABLED` | `1` | `0` 关闭九宫格求解器，v3 全部走 `gtlv` 经典点选 |
 | `GRID_MODEL_NAME` | `clip-vit-base-patch32` | 九宫格 CLIP 模型规格名 |
-| `GRID_MODEL_DIR` | `/app/models/<模型名>` | 九宫格 ONNX 模型与文本向量缓存目录；缺失时回退 gtlv |
+| `GRID_MODEL_DIR` | `/app/models/<模型名>` | 九宫格 ONNX 模型与文本向量缓存目录；缺失时回退 `gtlv` |
 | `GRID_SCORE_METHOD` | `dot` | 打分方式：`dot`（标签分布点积，推荐）、`hist`（直方图交集）、`direct`（图像向量直接相似度） |
 | `GRID_SCORE_TEMPERATURE` | `100` | softmax 温度；`dot` 推荐 100 |
 | `GRID_SCORE_THRESHOLD_MODE` | `relative_max` | 选格阈值模式：`relative_max`（最高分相对比例，推荐）或 `absolute` |
 | `GRID_SCORE_THRESHOLD` | `0.25` | 阈值；`relative_max` 下为最高分比例，`absolute` 下为绝对分数 |
 | `GRID_MAX_MATCHES` | `5` | 单张九宫格最多点击格数；阈值筛不出时至少点最高分 1 格 |
 | `GRID_ORT_THREADS` | `2` | ONNX Runtime 推理线程数 |
-| `SLIDE_PLAYWRIGHT_FALLBACK` | `1` | v3 滑块 Playwright 浏览器兜底开关，默认开启；`0` 关闭。默认镜像已安装 Playwright/Chromium；gtlv 协议失败或返回空 validate 时触发 |
+
+</details>
+
+<details>
+<summary><b>Playwright 滑块兜底</b>（7 项）</summary>
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `SLIDE_PLAYWRIGHT_FALLBACK` | `1` | v3 滑块 Playwright 浏览器兜底开关，默认开启；`0` 关闭。默认镜像已安装 Playwright/Chromium；`gtlv` 协议失败或返回空 validate 时触发 |
 | `PLAYWRIGHT_HEADLESS` | `1` | Playwright 浏览器是否无头运行；`1` 无头，`0` 显示窗口（仅调试） |
 | `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 滑块单次兜底超时（秒） |
 | `PLAYWRIGHT_CHROMIUM_PATH` | 空 | 自定义 Chromium/Chrome 可执行文件路径；留空自动探测 |
@@ -289,6 +414,22 @@ captcha:
 | `PLAYWRIGHT_CORE_JS` | `https://static.geetest.com/static/js/geetest.6.0.9.js` | 浏览器兜底加载的极验核心 JS 地址 |
 | `PLAYWRIGHT_API_SERVER` | `apiv6.geetest.com` | 浏览器初始化极验组件时使用的 `api_server`；不同站点/版本可能不同 |
 
+</details>
+
+<details>
+<summary><b>网络、Mock 与调试</b>（5 项）</summary>
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `TLS_CA_CERT` | 未设时回退 `SSL_CERT_FILE` | 自定义 CA PEM 文件路径，用于代理拦截 HTTPS 等环境 |
+| `SSL_CERT_FILE` | 空 | 标准 CA 证书环境变量，作为 `TLS_CA_CERT` 的回退 |
+| `CAPTURE_DIR` | 空 | 临时调试：保存 v3 请求样本和求解结果；留空关闭 |
+| `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测和联调 |
+| `MOCK_DELAY` | `0` | Mock 模式下每次识别延迟（秒） |
+
+</details>
+
+<a id="testing"></a>
 ## 测试与验证
 
 ### 1. 协议与接口自测（Mock 模式，不触网）
@@ -300,14 +441,16 @@ python test_admin.py
 python test_auth_bypass.py
 python test_self_service.py
 python test_capture.py
+python test_v3_direct_pass.py
 python test_grid_layout.py
+python test_health_stage.py
 
 # v4 内核参数兼容回归
 pip install wulu-geetest-bypass
 python test_v4_compat.py
 ```
 
-也可直接在 GitHub Actions 查看 `smoke-test` 工作流结果；提交代码前建议本地跑一遍上述脚本。
+也可以直接在 GitHub Actions 查看 `smoke-test` 工作流结果；提交代码前建议在 Actions 或本地跑一遍上述脚本。
 
 ### 2. 本地测真实 v4 识别
 
@@ -325,6 +468,7 @@ curl -H "X-API-Key: test" \
 
 期望返回 `"code":0`，`data` 内含 `lot_number / captcha_output / pass_token / gen_time` 等字段（通常 1–5 秒）。演示 `captcha_id` 失效时，从演示页 F12 的 `/load` 请求中重新获取。可顺带验证：去掉或改错 Key 返回 `40101`，`version=9` 返回 `40002`。
 
+> [!TIP]
 > 联调阶段可加 `-e MOCK_MODE=1` 返回模拟成功结果，用来确认上游系统能按规范解析响应；模拟结果不能通过真实校验。
 
 ### 3. 接入上游系统做端到端测试
@@ -348,16 +492,20 @@ python eval_grid.py \
 
 ### 5. GitHub Actions
 
-- `smoke-test`：构建 React WebUI，运行协议、管理后台、免鉴权、自助申请、v3 样本保存、九宫格几何、v4 兼容及健康检查/失败阶段测试
-- `eval-grid`：九宫格离线评测
-- `docker`：构建并推送 GHCR 镜像，启动容器检查 `/health` 和 Mock 识别
+| 工作流 | 触发 | 内容 |
+| --- | --- | --- |
+| `smoke-test` | push / PR | 构建 React WebUI，运行协议、管理后台、免鉴权、自助申请、v3 样本保存、v3 直通、九宫格几何、v4 兼容及健康检查/失败阶段测试 |
+| `eval-grid` | 手动触发 | 九宫格离线评测 |
+| `docker` | push main / 手动触发 | 构建并推送 GHCR 镜像，启动容器检查 `/health` 和 Mock 识别 |
 
-## 调试：保存 v3 验证码样本
+<a id="debug-capture"></a>
+## 调试保存验证码样本
 
 排查真实 v3 点选失败时，可挂载目录并设置 `CAPTURE_DIR`：
 
 ```bash
 docker network create captcha-gateway-net 2>/dev/null || true
+
 docker run -d --name captcha-gateway --restart unless-stopped \
   --network captcha-gateway-net -p 8000:8000 \
   -e API_KEY=你的密钥 -e CAPTURE_DIR=/captures \
@@ -367,14 +515,17 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 
 每个 v3 请求生成一个子目录，包含：
 
-- `meta.json`
-- `download_XX.*`：gtlv 下载原图
-- `click_XX.*`：实际送入点选模型的图片
-- `click_XX.json`：检测/指派结果
-- `outcome.json`：最终成功或失败原因
+| 文件 | 说明 |
+| --- | --- |
+| `meta.json` | 请求元信息 |
+| `download_XX.*` | `gtlv` 下载原图 |
+| `click_XX.*` | 实际送入点选模型的图片 |
+| `click_XX.json` | 检测/指派结果 |
+| `outcome.json` | 最终成功或失败原因 |
 
 调试完成后去掉 `CAPTURE_DIR` 即可关闭。
 
+<a id="playwright"></a>
 ## Playwright 滑块兜底
 
 默认开启（`SLIDE_PLAYWRIGHT_FALLBACK=1`），默认镜像已安装 Playwright 与 Chromium。默认启动即可使用：
@@ -388,6 +539,7 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 
 ```bash
 docker build --build-arg INSTALL_PLAYWRIGHT=0 -t captcha-gateway:slim .
+
 docker run -d --name captcha-gateway -p 8000:8000 \
   -e SLIDE_PLAYWRIGHT_FALLBACK=0 \
   captcha-gateway:slim
@@ -399,8 +551,13 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 - 兜底也失败时，`/solve` 返回 `50001`，`error_stage`、`captcha_type=slide`、`challenge_expired`、`solver=playwright` 会标明失败阶段
 - 可设置 `SLIDE_PLAYWRIGHT_FALLBACK=0` 关闭兜底；Compose 默认未列出上述 Playwright 变量，需要在 Compose 中关闭或调整时自行加入 `environment`
 
+<a id="limits"></a>
 ## 已知限制
 
 - 真实识别成功率取决于极验风控、出口 IP 质量和验证码类型，不作保证；v4 的 `pencil/space` 等类型内核暂不支持，会返回 `50001`。
-- v3 的 nine 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；icon/icon1/文字点选仍沿用 gtlv 的 `x_y` 编码。验证失败会如实返回非 0 码。
+- v3 的 `nine` 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；`icon` / `icon1` / 文字点选仍沿用 `gtlv` 的 `x_y` 编码。验证失败会如实返回非 0 码。
 - 单机内存有限时请调低 `MAX_CONCURRENCY`。
+
+---
+
+如果这个项目对你有帮助，欢迎点个 Star 或在 Issue 中反馈问题。
