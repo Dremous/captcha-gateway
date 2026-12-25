@@ -14,6 +14,10 @@ os.environ.update(
     MOCK_MODE="1",
     API_KEY="",
     ADMIN_PASSWORD="admin-test-pass",
+    ADMIN_LOGIN_MAX_FAILURES="5",
+    ADMIN_LOGIN_WINDOW="60",
+    AUTH_FAIL_MAX="5",
+    AUTH_FAIL_WINDOW="60",
     DATA_DIR=_TMP.name,
     MAX_CONCURRENCY="2",
     QUEUE_TIMEOUT="0.1",
@@ -254,7 +258,68 @@ async def run():
             )
             check("开放模式下请求可正常识别", r.status_code == 200 and r.json()["code"] == 0)
 
-        # 7. 退出登录
+        # 7. 无效 API Key 前置限流：只限制错误尝试，不影响同 IP 正确 Key
+        r = await admin.post("/api/admin/keys", json={"name": "限流测试 Key"})
+        limited_key = r.json().get("key", "")
+        base_total = (await admin.get("/api/admin/requests")).json()["total"]
+        async with client_for("10.8.1.1") as attacker:
+            codes = []
+            for _ in range(5):
+                r = await attacker.get(
+                    "/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": "wrong"}
+                )
+                codes.append(r.json().get("code"))
+            check("连续 5 次错误 Key 均返回 40101", codes == [40101] * 5, str(codes))
+            mid_total = (await admin.get("/api/admin/requests")).json()["total"]
+            check("前 5 次错误 Key 正常记入错误日志", mid_total == base_total + 5, f"{base_total}->{mid_total}")
+            r = await attacker.get(
+                "/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": "wrong"}
+            )
+            check(
+                "超过阈值后错误 Key 返回 42901 且带 Retry-After",
+                r.status_code == 429
+                and r.json().get("code") == 42901
+                and "retry-after" in r.headers,
+                str(r.text),
+            )
+            blocked_total = (await admin.get("/api/admin/requests")).json()["total"]
+            check("被前置限流拦截的请求不写入数据库", blocked_total == mid_total, f"{mid_total}->{blocked_total}")
+            r = await attacker.get(
+                "/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": limited_key}
+            )
+            check(
+                "同 IP 限流期间携带正确 Key 仍可识别",
+                r.status_code == 200 and r.json().get("code") == 0,
+                str(r.text),
+            )
+
+        # 8. 管理后台登录失败限流
+        async with client_for("10.8.2.1") as brute:
+            statuses = []
+            for _ in range(5):
+                r = await brute.post("/api/admin/login", json={"password": "wrong"})
+                statuses.append(r.status_code)
+            check("连续 5 次错误密码均返回 401", statuses == [401] * 5, str(statuses))
+            r = await brute.post("/api/admin/login", json={"password": "admin-test-pass"})
+            check(
+                "登录限流触发后返回 429 且带 Retry-After",
+                r.status_code == 429 and r.json().get("ok") is False and "retry-after" in r.headers,
+                str(r.text),
+            )
+        async with client_for("10.8.2.2") as other_admin:
+            r = await other_admin.post("/api/admin/login", json={"password": "admin-test-pass"})
+            check("登录限流按 IP 隔离，其他 IP 仍可登录", r.status_code == 200, str(r.text))
+        async with client_for("10.8.2.3") as reset_admin:
+            for _ in range(4):
+                await reset_admin.post("/api/admin/login", json={"password": "wrong"})
+            r = await reset_admin.post("/api/admin/login", json={"password": "admin-test-pass"})
+            check("未达阈值时正确密码可登录并清空失败计数", r.status_code == 200)
+            for _ in range(4):
+                await reset_admin.post("/api/admin/login", json={"password": "wrong"})
+            r = await reset_admin.post("/api/admin/login", json={"password": "admin-test-pass"})
+            check("登录成功后失败计数已重置", r.status_code == 200, str(r.text))
+
+        # 9. 退出登录
         r = await admin.post("/api/admin/logout")
         check("退出登录成功", r.status_code == 200 and r.json()["ok"] is True)
         r = await admin.get("/api/admin/me")

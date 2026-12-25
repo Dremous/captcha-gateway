@@ -134,6 +134,8 @@ captcha:
   - 必填字段为空视为识别失败
 - 失败：非 `0` 的 `code` + `message` + `request_id`，`data=null`，返回对应 4xx/5xx；未知路由和非 GET 方法也转换为相同 JSON 信封
 - 只有未进入识别就拒绝的限流/繁忙/排队超时错误带 `Retry-After`；识别失败或超时统一返回 `50001`，客户端应重新获取验证码后再请求
+- 同一来源 IP 在时间窗内连续提交无效 API Key 超过阈值后，接口返回 `429 / 42901` 和 `Retry-After`；被前置限流的请求不再写入错误日志
+- 管理后台登录接口连续输错密码超过阈值后返回 `429` 和 `Retry-After`，按 IP 独立计数，登录成功后清空失败计数
 - 内核内部重试次数：v3 换图/换 challenge 3 次，v4 `resolve(retry=3)`
 
 | code | 含义 | HTTP |
@@ -145,7 +147,7 @@ captcha:
 | `40400` | 路由不存在 | 404 |
 | `40500` | 请求方法不允许 | 405 |
 | `50000` | 未处理异常 | 500 |
-| `42901` | 频率超限（带 `Retry-After`） | 429 |
+| `42901` | 频率超限或无效 API Key 次数过多（带 `Retry-After`） | 429 |
 | `50301` / `50302` | 服务繁忙 / 排队超时（带 `Retry-After`） | 503 |
 | `50001` | 识别失败或超时 | 500 / 504 |
 
@@ -165,9 +167,10 @@ captcha:
 
 ### API Key 与调用鉴权
 
-- 调用方把 Key 放到请求头 `X-API-Key: cgw_...`。
+- 调用方把 Key 放到请求头 `X-API-Key: cgw_...`，不要放进 URL 查询参数（避免被访问日志记录下来）。
 - 环境变量 `API_KEY` 作为固定 Key 继续兼容。
 - `API_KEY` 为空且数据库里没有任何 WebUI Key 时，服务进入开放模式，不校验调用方 Key；如果需要严格控制访问，请保留至少一个可用 Key 或设置 `API_KEY`。
+- 每个来源 IP 默认在 60 秒内最多产生 60 次无效 Key 尝试，超过后临时返回 `42901`；可用 `AUTH_FAIL_MAX`、`AUTH_FAIL_WINDOW` 调整或关闭。
 
 ### 自助申请 API Key
 
@@ -216,6 +219,8 @@ captcha:
 | `ADMIN_USERNAME` | `admin` | 管理后台登录用户名 |
 | `ADMIN_PASSWORD` | 空 | 管理后台登录密码；留空则管理后台禁用 |
 | `ADMIN_SESSION_HOURS` | `24` | 管理后台会话有效期（小时） |
+| `ADMIN_LOGIN_MAX_FAILURES` | `10` | 同一来源 IP 在时间窗内允许的管理登录失败次数；`0` 关闭登录限流 |
+| `ADMIN_LOGIN_WINDOW` | `300` | 管理登录失败计数窗口（秒） |
 | `COOKIE_SECURE` | `0` | `1` 时会话 Cookie 仅通过 HTTPS 发送；纯 HTTP 部署保持 `0` |
 | `SELF_SERVICE_ENABLED` | `0` | `1` 开启公开申请页 `/apply` 和 `POST /api/public/keys` |
 | `SELF_SERVICE_IP_DAILY_LIMIT` | `1` | 每个来源 IP 每 24 小时最多自助申请的 Key 数量 |
@@ -229,6 +234,8 @@ captcha:
 | `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须小于客户端 120 秒超时 |
 | `RETRY_AFTER` | `5` | `42901/50301/50302` 响应的 `Retry-After`（秒） |
 | `RATE_LIMIT_RPM` | `0` | 每来源 IP 每分钟请求上限，超出返回 `42901`；`0` 关闭 |
+| `AUTH_FAIL_MAX` | `60` | 同一来源 IP 在时间窗内允许的无效 API Key 次数，超出返回 `42901` 且不写日志；`0` 关闭 |
+| `AUTH_FAIL_WINDOW` | `60` | 无效 API Key 限流统计窗口（秒） |
 | `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测和联调 |
 | `TLS_CA_CERT` | 未设时回退 `SSL_CERT_FILE` | 自定义 CA PEM 文件路径，用于代理拦截 HTTPS 等环境 |
 | `CAPTURE_DIR` | 空 | 临时调试：保存 v3 请求样本和求解结果；留空关闭 |

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import deque
+import math
 import os
 import secrets
 import threading
@@ -19,11 +21,60 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 ADMIN_SESSION_HOURS = float(os.getenv("ADMIN_SESSION_HOURS", "24"))
 COOKIE_NAME = "cgw_admin"
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0") == "1"
+LOGIN_MAX_FAILURES = max(0, int(os.getenv("ADMIN_LOGIN_MAX_FAILURES", "10")))
+LOGIN_WINDOW_SECONDS = max(1, int(os.getenv("ADMIN_LOGIN_WINDOW", "300")))
 
 router = APIRouter(prefix="/api/admin")
 
 _sessions: dict[str, float] = {}
 _session_lock = threading.Lock()
+_login_failures: dict[str, deque[float]] = {}
+_login_lock = threading.Lock()
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _login_retry_after(client_ip: str) -> int | None:
+    if LOGIN_MAX_FAILURES <= 0:
+        return None
+    now = time.monotonic()
+    with _login_lock:
+        failures = _login_failures.get(client_ip)
+        if not failures:
+            return None
+        while failures and now - failures[0] >= LOGIN_WINDOW_SECONDS:
+            failures.popleft()
+        if not failures:
+            _login_failures.pop(client_ip, None)
+            return None
+        if len(failures) >= LOGIN_MAX_FAILURES:
+            return max(1, math.ceil(LOGIN_WINDOW_SECONDS - (now - failures[0])))
+    return None
+
+
+def _record_login_failure(client_ip: str) -> None:
+    if LOGIN_MAX_FAILURES <= 0:
+        return
+    now = time.monotonic()
+    with _login_lock:
+        failures = _login_failures.setdefault(client_ip, deque())
+        while failures and now - failures[0] >= LOGIN_WINDOW_SECONDS:
+            failures.popleft()
+        failures.append(now)
+        if len(_login_failures) > 2048:
+            for key in list(_login_failures):
+                dq = _login_failures[key]
+                while dq and now - dq[0] >= LOGIN_WINDOW_SECONDS:
+                    dq.popleft()
+                if not dq:
+                    _login_failures.pop(key, None)
+
+
+def _clear_login_failures(client_ip: str) -> None:
+    with _login_lock:
+        _login_failures.pop(client_ip, None)
 
 
 def _admin_configured() -> bool:
@@ -80,10 +131,18 @@ async def _json_body(request: Request) -> dict[str, Any] | None:
 async def login(request: Request):
     if not _admin_configured():
         return _error("服务端未配置 ADMIN_PASSWORD，管理后台已禁用", 503)
+    client_ip = _client_ip(request)
+    retry_after = _login_retry_after(client_ip)
+    if retry_after is not None:
+        response = _error("登录尝试过于频繁，请稍后重试", 429)
+        response.headers["Retry-After"] = str(retry_after)
+        return response
     body = await _json_body(request)
     password = str((body or {}).get("password") or "")
     if len(password) > 512 or not secrets.compare_digest(password, ADMIN_PASSWORD):
+        _record_login_failure(client_ip)
         return _error("密码错误", 401)
+    _clear_login_failures(client_ip)
     token = _create_session()
     response = JSONResponse({"ok": True, "username": ADMIN_USERNAME})
     response.set_cookie(

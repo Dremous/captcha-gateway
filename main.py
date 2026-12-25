@@ -42,6 +42,8 @@ QUEUE_TIMEOUT = float(os.getenv("QUEUE_TIMEOUT", "10"))  # 排队等待秒数；
 SOLVE_TIMEOUT = float(os.getenv("SOLVE_TIMEOUT", "100")) # 单次识别预算，需 < 客户端 120s
 RETRY_AFTER = int(os.getenv("RETRY_AFTER", "5"))
 RATE_LIMIT_RPM = int(os.getenv("RATE_LIMIT_RPM", "0"))   # 每来源每分钟请求上限；0 = 关闭
+AUTH_FAIL_MAX = max(0, int(os.getenv("AUTH_FAIL_MAX", "60")))       # 每来源时间窗内最多无效 Key 次数；0 = 关闭
+AUTH_FAIL_WINDOW = max(1, int(os.getenv("AUTH_FAIL_WINDOW", "60")))  # 无效 Key 统计窗口（秒）
 MOCK_MODE = os.getenv("MOCK_MODE", "0") == "1"
 MOCK_DELAY = float(os.getenv("MOCK_DELAY", "0"))
 CAPTURE_DIR = os.getenv("CAPTURE_DIR", "").strip()        # 临时调试：保存 v3 验证码样本；留空关闭
@@ -58,6 +60,8 @@ log = logging.getLogger("captcha-server")
 app = FastAPI(title="captcha-gateway")
 _semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
 _hits: dict[str, deque] = {}
+_auth_fail_hits: dict[str, deque] = {}
+_auth_fail_lock = threading.Lock()
 _GEETEST_V4_CLASS = None
 _GRID_SOLVER = None
 _GRID_SOLVER_LOCK = threading.Lock()
@@ -424,6 +428,44 @@ def rate_limited(source: str) -> int | None:
     return None
 
 
+def auth_fail_retry_after(source: str) -> int | None:
+    """检查来源 IP 是否因连续无效 API Key 被临时限流。"""
+    if AUTH_FAIL_MAX <= 0:
+        return None
+    now = time.monotonic()
+    with _auth_fail_lock:
+        failures = _auth_fail_hits.get(source)
+        if not failures:
+            return None
+        while failures and now - failures[0] >= AUTH_FAIL_WINDOW:
+            failures.popleft()
+        if not failures:
+            _auth_fail_hits.pop(source, None)
+            return None
+        if len(failures) >= AUTH_FAIL_MAX:
+            return max(1, math.ceil(AUTH_FAIL_WINDOW - (now - failures[0])))
+    return None
+
+
+def record_auth_failure(source: str) -> None:
+    """记录一次无效 API Key 尝试；仅用于防止暴力枚举和无效请求刷日志。"""
+    if AUTH_FAIL_MAX <= 0:
+        return
+    now = time.monotonic()
+    with _auth_fail_lock:
+        failures = _auth_fail_hits.setdefault(source, deque())
+        while failures and now - failures[0] >= AUTH_FAIL_WINDOW:
+            failures.popleft()
+        failures.append(now)
+        if len(_auth_fail_hits) > 2048:
+            for key in list(_auth_fail_hits):
+                dq = _auth_fail_hits[key]
+                while dq and now - dq[0] >= AUTH_FAIL_WINDOW:
+                    dq.popleft()
+                if not dq:
+                    _auth_fail_hits.pop(key, None)
+
+
 # ---------------- 管理后台路由与前端静态资源 ----------------
 
 app.include_router(admin_router)
@@ -501,6 +543,19 @@ async def solve(request: Request):
         auth_ok, key_info, _ = True, {"id": None, "name": bypass_reason}, False
     else:
         auth_ok, key_info, _ = _authenticate_api_key(request.headers.get("X-API-Key"))
+        if not auth_ok:
+            retry_auth = auth_fail_retry_after(client_ip)
+            if retry_auth is not None:
+                log.warning("[%s] 无效 Key 尝试过多，已临时限流 ip=%s", rid, client_ip)
+                # 前置限流直接返回，不写数据库，避免无效请求刷爆错误日志
+                return envelope(
+                    42901,
+                    "too many invalid api keys",
+                    rid,
+                    http_status=429,
+                    retry_after=retry_auth,
+                )
+            record_auth_failure(client_ip)
 
     def finish(
         code: int,
