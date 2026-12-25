@@ -11,7 +11,6 @@
 """
 
 import asyncio
-import ipaddress
 import json
 import logging
 import math
@@ -31,14 +30,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from admin import router as admin_router
 from public import router as public_router
+import access
 import storage
 
 # ---------------- 配置 ----------------
 API_KEY = os.getenv("API_KEY", "")                      # 为空则不校验 X-API-Key
-AUTH_BYPASS_LOCALHOST = os.getenv("AUTH_BYPASS_LOCALHOST", "1").strip().lower() not in (
-    "0", "false", "no", "off",
-)
-AUTH_BYPASS_CIDRS_RAW = os.getenv("AUTH_BYPASS_CIDRS", "")
 MAX_CONCURRENCY = int(os.getenv("MAX_CONCURRENCY", "2"))
 QUEUE_TIMEOUT = float(os.getenv("QUEUE_TIMEOUT", "10"))  # 排队等待秒数；0 = 不排队
 SOLVE_TIMEOUT = float(os.getenv("SOLVE_TIMEOUT", "100")) # 单次识别预算，需 < 客户端 120s
@@ -56,21 +52,6 @@ GRID_MODEL_DIR = os.getenv("GRID_MODEL_DIR", f"/app/models/{GRID_MODEL_NAME}")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("captcha-server")
 
-
-def parse_bypass_cidrs(raw: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
-    """解析 AUTH_BYPASS_CIDRS：支持逗号/空白分隔的 CIDR 或单个 IP，非法项告警并忽略。"""
-    networks = []
-    for item in re.split(r"[,\s]+", raw.strip()):
-        if not item:
-            continue
-        try:
-            networks.append(ipaddress.ip_network(item, strict=False))
-        except ValueError as exc:
-            log.warning("忽略非法 AUTH_BYPASS_CIDRS 项 %r: %s", item, exc)
-    return tuple(networks)
-
-
-AUTH_BYPASS_NETWORKS = parse_bypass_cidrs(AUTH_BYPASS_CIDRS_RAW)
 
 app = FastAPI(title="captcha-gateway")
 _semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
@@ -474,31 +455,8 @@ async def webui_page():
 # ---------------- 主入口 ----------------
 # 路径不限：客户端按填写的完整地址原样请求，因此根路径与任意子路径都受理。
 
-def _parse_client_ip(raw: str | None):
-    """解析来源 IP；IPv4 映射的 IPv6 归一化为 IPv4，非法值返回 None。"""
-    if not raw:
-        return None
-    value = raw.strip().split("%", 1)[0]
-    try:
-        ip = ipaddress.ip_address(value)
-    except ValueError:
-        return None
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip
-
-
 def auth_bypass_reason(client_ip: str | None) -> str | None:
-    """命中本机或 IP 子网白名单时返回日志展示的免鉴权来源名称。"""
-    ip = _parse_client_ip(client_ip)
-    if ip is None:
-        return None
-    if AUTH_BYPASS_LOCALHOST and ip.is_loopback:
-        return "本机免鉴权"
-    for network in AUTH_BYPASS_NETWORKS:
-        if ip.version == network.version and ip in network:
-            return "IP 白名单免鉴权"
-    return None
+    return access.bypass_reason(client_ip)
 
 
 def _authenticate_api_key(provided: str | None) -> tuple[bool, dict | None, bool]:

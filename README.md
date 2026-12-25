@@ -113,37 +113,28 @@ docker run -d --name captcha-gateway --restart unless-stopped \
   ghcr.io/dremous/captcha-gateway:latest
 ```
 
-### 调用方免鉴权（本机 / IP 白名单）
+### 调用方免鉴权（WebUI 系统设置）
 
-打码接口默认校验 `X-API-Key`，但以下来源可跳过鉴权，方便本机脚本和内网调用：
+打码接口默认校验 `X-API-Key`，但以下来源可在管理后台「系统设置」页面配置免鉴权，修改后立即生效并持久化到 SQLite：
 
-- **本机回环地址**：`AUTH_BYPASS_LOCALHOST=1`（默认开启）时，来源为 `127.0.0.0/8`、`::1` 或 IPv4 映射地址的请求免 Key；设为 `0` 关闭。
-- **IP 子网白名单**：设置 `AUTH_BYPASS_CIDRS`，逗号或空格分隔，支持 IPv4/IPv6 CIDR 和单个 IP，例如 `AUTH_BYPASS_CIDRS=192.168.0.0/24,10.0.0.0/8,fd00::/8`。非法项会在启动日志中告警并忽略。
+- **本机免鉴权**：开关默认开启。开启后来源为 `127.0.0.0/8`、`::1` 或 IPv4 映射地址的请求免 Key。
+- **IP 子网白名单**：多行输入 IPv4/IPv6 CIDR 或单个 IP，也支持逗号分隔，例如 `192.168.0.0/24`、`10.0.0.0/8`、`fd00::/8`；留空表示关闭子网免鉴权。单个 IP 保存后自动规范化为 `/32` 或 `/128`，非法 CIDR 会拒绝保存且不会部分更新。
 
-```bash
-docker run -d --name captcha-gateway --restart unless-stopped \
-  -p 8000:8000 \
-  -e API_KEY=你的密钥 -e ADMIN_PASSWORD=你的管理密码 \
-  -e AUTH_BYPASS_LOCALHOST=1 \
-  -e AUTH_BYPASS_CIDRS="192.168.0.0/24,10.0.0.0/8" \
-  -v captcha-gateway-data:/app/data \
-  ghcr.io/dremous/captcha-gateway:latest
-```
+管理接口：`GET /api/admin/settings` 读取设置，`PUT /api/admin/settings` 更新设置，均需要管理员登录。
 
 说明：
 
 - 免鉴权只作用于打码接口 `/` 与任意子路径；`/admin` 和 `/api/admin` 始终要求管理员登录，不受影响。
 - 只按实际 TCP 连接来源 IP 判断，不读取可伪造的 `X-Forwarded-For`；服务放在反向代理后时，看到的是代理地址，应把代理地址/子网加入白名单或让代理透传连接信息。
 - 命中免鉴权的请求在「请求日志」中 Key 名称显示为「本机免鉴权」或「IP 白名单免鉴权」，不占用任何 API Key 计数。
-- Docker 默认 `-p 8000:8000` 端口映射下，宿主机访问容器端口时来源 IP 通常是 Docker 网桥网关（如 `172.17.0.1`），不会被识别为回环地址。需要本机免鉴权时，可使用 `--network host` 运行容器，或把对应 Docker 子网（如 `172.17.0.0/16`）加入 `AUTH_BYPASS_CIDRS`；注意只放行可信子网。
+- Docker 默认 `-p 8000:8000` 端口映射下，宿主机访问容器端口时来源 IP 通常是 Docker 网桥网关（如 `172.17.0.1`），不会被识别为回环地址。需要本机免鉴权时，可使用 `--network host` 运行容器，或在后台把对应 Docker 子网（如 `172.17.0.0/16`）加入白名单；注意只放行可信子网。
+- 旧的 `AUTH_BYPASS_LOCALHOST`、`AUTH_BYPASS_CIDRS` 环境变量已移除，不再读取；已有部署升级后默认保持「本机免鉴权开启、白名单为空」。
 
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `API_KEY` | 空 | 固定调用 Key，设置后校验请求头 `X-API-Key`，不匹配返回 `40101`；与 WebUI 下发的 Key 同时生效 |
-| `AUTH_BYPASS_LOCALHOST` | `1` | `1` 时本机回环地址（`127.0.0.0/8`、`::1`）调用打码接口跳过鉴权；`0` 关闭 |
-| `AUTH_BYPASS_CIDRS` | 空 | 免鉴权 IP 子网白名单，逗号/空格分隔 CIDR 或单个 IP，支持 IPv4/IPv6；不信任 `X-Forwarded-For` |
 | `SELF_SERVICE_ENABLED` | `0` | `1` 开启公开自助申请页 `/apply` 和 `POST /api/public/keys`；`0` 关闭 |
 | `SELF_SERVICE_IP_DAILY_LIMIT` | `1` | 每个来源 IP 每 24 小时最多自助申请的 API Key 数量 |
 | `ADMIN_USERNAME` | `admin` | 管理后台登录用户名 |

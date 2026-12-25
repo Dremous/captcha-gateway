@@ -10,10 +10,6 @@ services:
       API_KEY: "${API_KEY:-}"
       # 管理后台登录密码；留空则管理后台禁用
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
-      # 本机回环地址调用打码接口时跳过 X-API-Key 校验（1 开启，0 关闭）
-      AUTH_BYPASS_LOCALHOST: "${AUTH_BYPASS_LOCALHOST:-1}"
-      # 调用方 IP 子网白名单，逗号分隔 CIDR 或单个 IP；留空不启用
-      AUTH_BYPASS_CIDRS: "${AUTH_BYPASS_CIDRS:-}"
       # 是否开启公开的自助申请 API Key 页面 /apply（1 开启，0 关闭）
       SELF_SERVICE_ENABLED: "${SELF_SERVICE_ENABLED:-0}"
       # 每个来源 IP 每 24 小时最多自助申请的 Key 数量

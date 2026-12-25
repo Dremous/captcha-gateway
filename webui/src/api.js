@@ -41,6 +41,9 @@ export const api = {
   overview: () => request('/stats/overview'),
   timeseries: (range) => request(`/stats/timeseries?range=${encodeURIComponent(range)}`),
   keys: () => request('/keys'),
+  settings: () => request('/settings'),
+  updateSettings: (payload) =>
+    request('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   createKey: (name) =>
     request('/keys', { method: 'POST', body: JSON.stringify({ name }) }),
   toggleKey: (id, enabled) =>

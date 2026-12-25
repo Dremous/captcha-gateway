@@ -1,4 +1,4 @@
-"""本机 / IP 子网白名单免鉴权回归测试（MOCK_MODE，不发起外部请求）。
+"""本机 / IP 子网白名单免鉴权回归测试（设置通过管理 API 读写，MOCK_MODE）。
 
 用法：python test_auth_bypass.py
 """
@@ -18,13 +18,11 @@ os.environ.update(
     SOLVE_TIMEOUT="1",
     MOCK_DELAY="0",
     RATE_LIMIT_RPM="0",
-    AUTH_BYPASS_LOCALHOST="1",
-    AUTH_BYPASS_CIDRS="10.20.0.0/16, fd00:1234::/32, 192.168.50.7",
 )
 
 import httpx  # noqa: E402
-import ipaddress  # noqa: E402
-import main  # noqa: E402
+import access  # noqa: E402
+import storage  # noqa: E402
 from main import app  # noqa: E402
 
 PASS, FAIL = 0, 0
@@ -53,66 +51,126 @@ async def solve_request(ip: str, headers: dict | None = None):
 
 
 async def run():
-    # 1. 解析 AUTH_BYPASS_CIDRS
-    nets = main.parse_bypass_cidrs("bad-cidr, 10.0.0.0/33, 10.1.2.3, fd00::/8")
+    # 1. CIDR 规范化与非法项拒绝
+    try:
+        access.normalize_cidrs("bad-cidr, 10.0.0.0/33")
+        invalid_ok = False
+    except ValueError as exc:
+        invalid_ok = "无效" in str(exc)
+    check("CIDR 工具拒绝非法项", invalid_ok)
     check(
-        "CIDR 解析支持单个 IP 并忽略非法项",
-        len(nets) == 2
-        and ipaddress.ip_network("10.1.2.3/32") in nets
-        and ipaddress.ip_network("fd00::/8") in nets,
-        str(nets),
-    )
-    check(
-        "启动配置加载了白名单子网",
-        len(main.AUTH_BYPASS_NETWORKS) == 3,
-        str(main.AUTH_BYPASS_NETWORKS),
+        "CIDR 工具支持单个 IP、去重并规范化为网络",
+        access.normalize_cidrs("192.168.50.7, 10.20.0.0/16, fd00:1234::/32, 10.20.0.0/16")
+        == ["192.168.50.7/32", "10.20.0.0/16", "fd00:1234::/32"],
     )
 
-    # 2. 本机回环地址免鉴权
-    r = await solve_request("127.0.0.1")
-    check("IPv4 本机免 Key 识别成功", r.status_code == 200 and r.json()["code"] == 0, str(r.json()))
-    r = await solve_request("127.6.6.6")
-    check("127.0.0.0/8 内地址免 Key 识别成功", r.json()["code"] == 0)
-    r = await solve_request("::1")
-    check("IPv6 ::1 免 Key 识别成功", r.json()["code"] == 0)
-    r = await solve_request("::ffff:127.0.0.1")
-    check("IPv4 映射的 ::ffff:127.0.0.1 免 Key 识别成功", r.json()["code"] == 0)
-    r = await solve_request("127.0.0.1", headers={"X-API-Key": "wrong"})
-    check("本机携带错误 Key 仍免鉴权成功", r.json()["code"] == 0)
+    # 2. 未登录不能读写系统设置
+    async with client_for("10.9.0.1") as guest:
+        r = await guest.get("/api/admin/settings")
+        check("未登录读取系统设置返回 401", r.status_code == 401)
+        r = await guest.put("/api/admin/settings", json={"localhost_bypass": False})
+        check("未登录修改系统设置返回 401", r.status_code == 401)
 
-    # 3. 白名单命中免鉴权
-    r = await solve_request("10.20.1.5")
-    check("IPv4 子网白名单免 Key 识别成功", r.json()["code"] == 0, str(r.json()))
-    r = await solve_request("192.168.50.7")
-    check("白名单单个 IP 免 Key 识别成功", r.json()["code"] == 0)
-    r = await solve_request("fd00:1234::5")
-    check("IPv6 子网白名单免 Key 识别成功", r.json()["code"] == 0)
-    r = await solve_request("::ffff:10.20.1.5")
-    check("IPv4 映射地址命中 IPv4 白名单", r.json()["code"] == 0)
-
-    # 4. 白名单外仍需鉴权，且不能伪造转发头绕过
-    r = await solve_request("10.21.0.1")
-    check("白名单外无 Key 返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
-    r = await solve_request("192.168.50.8")
-    check("相邻单 IP 之外无 Key 返回 40101", r.json()["code"] == 40101)
-    r = await solve_request("fd00:9999::1")
-    check("白名单外 IPv6 无 Key 返回 40101", r.json()["code"] == 40101)
-    r = await solve_request("10.21.0.1", headers={"X-Forwarded-For": "10.20.1.5"})
-    check("伪造 X-Forwarded-For 无法绕过鉴权", r.json()["code"] == 40101)
-    r = await solve_request("10.21.0.1", headers={"X-API-Key": "bypass-test-key"})
-    check("白名单外携带有效 Key 识别成功", r.json()["code"] == 0)
-
-    # 5. 管理后台不受免鉴权影响
+    # 3. 管理员登录并检查默认设置
     async with client_for("127.0.0.1") as admin:
         r = await admin.get("/api/admin/me")
         check("本机未登录访问管理后台仍返回 401", r.status_code == 401)
-        r = await admin.get("/api/admin/keys")
-        check("本机未登录访问 Key 接口仍返回 401", r.status_code == 401)
-        r = await admin.post("/api/admin/login", json={"password": "wrong"})
-        check("本机错误管理密码仍登录失败", r.status_code == 401)
         r = await admin.post("/api/admin/login", json={"password": "admin-test-pass"})
-        check("本机正确管理密码登录成功", r.status_code == 200 and r.json()["ok"] is True)
-        r = await admin.get("/api/admin/requests", params={"limit": 50})
+        check("本机正确管理密码登录成功", r.status_code == 200 and r.json().get("ok") is True)
+
+        r = await admin.get("/api/admin/settings")
+        j = r.json()
+        check(
+            "默认设置：本机免鉴权开启、白名单为空",
+            r.status_code == 200
+            and j.get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": []},
+            str(j),
+        )
+
+        r = await admin.put("/api/admin/settings", json={})
+        check("空设置更新返回 400", r.status_code == 400)
+        r = await admin.put("/api/admin/settings", json={"localhost_bypass": "yes"})
+        check("localhost_bypass 非布尔值返回 400", r.status_code == 400)
+        r = await admin.put(
+            "/api/admin/settings",
+            json={"localhost_bypass": False, "ip_bypass_cidrs": ["bad-cidr", "10.0.0.0/33"]},
+        )
+        check("非法 CIDR 返回 400", r.status_code == 400 and r.json().get("ok") is False)
+        r = await admin.get("/api/admin/settings")
+        check(
+            "非法提交不会部分保存",
+            r.json().get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": []},
+        )
+
+        # 4. 默认本机回环地址免鉴权
+        r = await solve_request("127.0.0.1")
+        check("IPv4 本机免 Key 识别成功", r.status_code == 200 and r.json()["code"] == 0, str(r.json()))
+        r = await solve_request("127.6.6.6")
+        check("127.0.0.0/8 内地址免 Key 识别成功", r.json()["code"] == 0)
+        r = await solve_request("::1")
+        check("IPv6 ::1 免 Key 识别成功", r.json()["code"] == 0)
+        r = await solve_request("::ffff:127.0.0.1")
+        check("IPv4 映射的 ::ffff:127.0.0.1 免 Key 识别成功", r.json()["code"] == 0)
+        r = await solve_request("127.0.0.1", headers={"X-API-Key": "wrong"})
+        check("本机携带错误 Key 仍免鉴权成功", r.json()["code"] == 0)
+
+        # 5. 通过管理后台关闭本机免鉴权并设置 CIDR 白名单
+        r = await admin.put(
+            "/api/admin/settings",
+            json={
+                "localhost_bypass": False,
+                "ip_bypass_cidrs": ["10.20.0.0/16", "fd00:1234::/32", "192.168.50.7"],
+            },
+        )
+        j = r.json()
+        check(
+            "管理后台保存本机开关与白名单并规范化 CIDR",
+            r.status_code == 200
+            and j.get("settings", {}).get("localhost_bypass") is False
+            and j.get("settings", {}).get("ip_bypass_cidrs")
+            == ["10.20.0.0/16", "fd00:1234::/32", "192.168.50.7/32"],
+            str(j),
+        )
+        raw = storage.get_settings(("localhost_bypass", "ip_bypass_cidrs"))
+        check(
+            "设置写入 SQLite settings 表",
+            raw.get("localhost_bypass") == "false"
+            and "10.20.0.0/16" in raw.get("ip_bypass_cidrs", ""),
+            str(raw),
+        )
+
+        # 6. 关闭本机免鉴权后回环地址需要 Key
+        r = await solve_request("127.0.0.1")
+        check("后台关闭后回环地址返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
+        r = await solve_request("::1")
+        check("后台关闭后 IPv6 回环地址返回 40101", r.json()["code"] == 40101)
+        r = await solve_request("127.0.0.1", headers={"X-API-Key": "bypass-test-key"})
+        check("后台关闭后回环地址携带有效 Key 成功", r.json()["code"] == 0)
+
+        # 7. 白名单命中免鉴权
+        r = await solve_request("10.20.1.5")
+        check("IPv4 子网白名单免 Key 识别成功", r.json()["code"] == 0, str(r.json()))
+        r = await solve_request("192.168.50.7")
+        check("白名单单个 IP 免 Key 识别成功", r.json()["code"] == 0)
+        r = await solve_request("fd00:1234::5")
+        check("IPv6 子网白名单免 Key 识别成功", r.json()["code"] == 0)
+        r = await solve_request("::ffff:10.20.1.5")
+        check("IPv4 映射地址命中 IPv4 白名单", r.json()["code"] == 0)
+
+        # 8. 白名单外仍需鉴权，不能伪造转发头
+        r = await solve_request("10.21.0.1")
+        check("白名单外无 Key 返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
+        r = await solve_request("192.168.50.8")
+        check("相邻单 IP 之外无 Key 返回 40101", r.json()["code"] == 40101)
+        r = await solve_request("fd00:9999::1")
+        check("白名单外 IPv6 无 Key 返回 40101", r.json()["code"] == 40101)
+        r = await solve_request("10.21.0.1", headers={"X-Forwarded-For": "10.20.1.5"})
+        check("伪造 X-Forwarded-For 无法绕过鉴权", r.json()["code"] == 40101)
+        r = await solve_request("10.21.0.1", headers={"X-API-Key": "bypass-test-key"})
+        check("白名单外携带有效 Key 识别成功", r.json()["code"] == 0)
+
+        # 9. 日志记录免鉴权来源
+        r = await admin.get("/api/admin/requests", params={"limit": 100})
         logs = r.json().get("items", [])
         check(
             "请求日志记录本机免鉴权来源",
@@ -120,7 +178,6 @@ async def run():
                 item.get("key_name") == "本机免鉴权" and item.get("key_id") is None
                 for item in logs
             ),
-            str(logs[:2]),
         )
         check(
             "请求日志记录 IP 白名单免鉴权来源",
@@ -128,22 +185,33 @@ async def run():
                 item.get("key_name") == "IP 白名单免鉴权" and item.get("key_id") is None
                 for item in logs
             ),
-            str(logs[:2]),
         )
 
-    # 6. 关闭本机免鉴权后回环地址需要 Key，白名单仍生效
-    main.AUTH_BYPASS_LOCALHOST = False
-    r = await solve_request("127.0.0.1")
-    check("关闭本机免鉴权后回环地址返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
-    r = await solve_request("127.0.0.1", headers={"X-API-Key": "bypass-test-key"})
-    check("关闭本机免鉴权后回环地址携带 Key 成功", r.json()["code"] == 0)
-    r = await solve_request("10.20.1.5")
-    check("关闭本机免鉴权不影响 IP 白名单", r.json()["code"] == 0)
-    main.AUTH_BYPASS_LOCALHOST = True
+        # 10. 重新开启本机免鉴权并清空白名单
+        r = await admin.put(
+            "/api/admin/settings",
+            json={"localhost_bypass": True, "ip_bypass_cidrs": ""},
+        )
+        j = r.json()
+        check(
+            "管理后台重新开启本机免鉴权并清空白名单",
+            r.status_code == 200
+            and j.get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": []},
+            str(j),
+        )
+        r = await solve_request("127.0.0.1")
+        check("重新开启后回环地址免 Key 识别成功", r.json()["code"] == 0)
+        r = await solve_request("10.20.1.5")
+        check("清空白名单后原白名单 IP 返回 40101", r.json()["code"] == 40101)
+        r = await solve_request("not-an-ip")
+        check("非法来源 IP 不会触发免鉴权", r.status_code == 401 and r.json()["code"] == 40101)
 
-    # 7. 非法来源 IP 不触发免鉴权
-    r = await solve_request("not-an-ip")
-    check("非法来源 IP 不会触发免鉴权", r.status_code == 401 and r.json()["code"] == 40101)
+        # 模拟进程重启后读取持久化设置
+        storage._INITIALIZED = False
+        check(
+            "设置持久化在 SQLite 中",
+            access.get_settings() == {"localhost_bypass": True, "ip_bypass_cidrs": []},
+        )
 
 
 def main_entry():

@@ -14,7 +14,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY main.py grid_solver.py gt_nine.py admin.py public.py storage.py labels.txt ./
+COPY main.py grid_solver.py gt_nine.py admin.py access.py public.py storage.py labels.txt ./
 COPY --from=webui-build /webui/dist ./webui_dist
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），

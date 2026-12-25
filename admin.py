@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+import access
 import storage
 
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
@@ -114,6 +115,40 @@ async def me(request: Request):
         return _unauthorized()
     auth_enabled = bool(os.getenv("API_KEY", "").strip() or storage.has_any_keys())
     return {"ok": True, "username": ADMIN_USERNAME, "auth_enabled": auth_enabled}
+
+
+@router.get("/settings")
+async def settings_get(request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    return {"ok": True, "settings": access.get_settings()}
+
+
+@router.put("/settings")
+async def settings_update(request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    body = await _json_body(request)
+    if body is None:
+        return _error("请求格式错误，请提交 JSON 对象")
+    if "localhost_bypass" not in body and "ip_bypass_cidrs" not in body:
+        return _error("没有可更新的设置")
+    try:
+        kwargs: dict[str, Any] = {}
+        if "localhost_bypass" in body:
+            value = body["localhost_bypass"]
+            if not isinstance(value, bool):
+                raise ValueError("localhost_bypass 必须是布尔值")
+            kwargs["localhost_bypass"] = value
+        if "ip_bypass_cidrs" in body:
+            cidrs_value = body["ip_bypass_cidrs"]
+            if not isinstance(cidrs_value, (str, list)):
+                raise ValueError("ip_bypass_cidrs 必须是 CIDR 字符串或字符串数组")
+            kwargs["ip_bypass_cidrs"] = cidrs_value
+        settings = access.update_settings(**kwargs)
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    return {"ok": True, "settings": settings}
 
 
 @router.get("/keys")

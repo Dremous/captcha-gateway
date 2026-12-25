@@ -40,7 +40,6 @@ os.environ.update(
     SOLVE_TIMEOUT="1",
     MOCK_DELAY="0",
     RATE_LIMIT_RPM="0",
-    AUTH_BYPASS_LOCALHOST="0",
     SELF_SERVICE_ENABLED="1",
     SELF_SERVICE_IP_DAILY_LIMIT="1",
 )

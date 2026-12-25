@@ -88,12 +88,42 @@ def _ensure_db() -> None:
                 CREATE INDEX IF NOT EXISTS idx_logs_key ON request_logs(key_id);
                 CREATE INDEX IF NOT EXISTS idx_logs_code ON request_logs(code);
                 CREATE INDEX IF NOT EXISTS idx_logs_version ON request_logs(version);
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                );
                 """
             )
             _ensure_column(conn, "api_keys", "source", "TEXT NOT NULL DEFAULT 'admin'")
             _ensure_column(conn, "api_keys", "purpose", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "api_keys", "created_ip", "TEXT")
         _INITIALIZED = True
+
+
+def get_settings(keys: tuple[str, ...] | list[str]) -> dict[str, str]:
+    _ensure_db()
+    names = list(keys)
+    if not names:
+        return {}
+    placeholders = ",".join("?" for _ in names)
+    with _DB_LOCK, _db() as conn:
+        rows = conn.execute(
+            f"SELECT key, value FROM settings WHERE key IN ({placeholders})", names
+        ).fetchall()
+    return {row["key"]: row["value"] for row in rows}
+
+
+def set_settings(values: dict[str, str]) -> None:
+    _ensure_db()
+    now = time.time()
+    with _DB_LOCK, _db() as conn:
+        for key, value in values.items():
+            conn.execute(
+                "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (key, value, now),
+            )
 
 
 def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
