@@ -13,7 +13,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test deps
-        run: pip install fastapi uvicorn httpx numpy pillow
+        run: pip install fastapi uvicorn httpx numpy pillow gtlv
       - name: Run protocol smoke test (mock mode)
         run: python smoke_test.py
       - name: Run v3 capture debug test

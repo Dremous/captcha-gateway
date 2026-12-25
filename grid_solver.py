@@ -127,19 +127,17 @@ def detect_grid_layout(image: Image.Image) -> GridLayout | None:
     if strip_h < 16 or strip_h > h * 0.25:
         return None
 
-    # 底部白底提示框：通常在左侧；取底部条带左 44% 区域找非白图标像素
+    # 底部白底提示框：通常在最左侧；先找到从左起连续的白色列，避免裁到右侧黑底区域
     strip = gray[grid_bottom:, :]
-    left_w = min(w, max(20, int(w * 0.44)))
-    left = strip[:, :left_w]
-    # 提示框必须大部分为白色，避免把普通图片误判为该题型
-    if float((left > 225).mean()) < 0.35:
+    white_cols = (strip > 225).mean(axis=0) > 0.7
+    white_w = 0
+    while white_w < len(white_cols) and white_cols[white_w]:
+        white_w += 1
+    if white_w < 20 or white_w > int(w * 0.6):
         return None
-    mask = left < 230
-    ys, xs = np.where(mask)
-    if len(xs) < 12:
-        return None
+    left = strip[:, :white_w]
     # 去掉可能在提示条顶部的分隔线残留（取主体图标区域）
-    icon_mask = mask.copy()
+    icon_mask = left < 230
     icon_mask[:2, :] = False
     ys, xs = np.where(icon_mask)
     if len(xs) < 12:
@@ -295,9 +293,8 @@ class ClipBackbone:
             sess_options=opts,
             providers=["CPUExecutionProvider"],
         )
+        # tokenizers 1.x 移除了 enable_truncation 等方法；这里直接编码后按 max_len 截断
         self._tokenizer = Tokenizer.from_file(str(self.model_dir / "tokenizer.json"))
-        self._tokenizer.enable_truncation(max_length=int(spec["max_len"]))
-        self._tokenizer.no_padding()
         self._mean = np.asarray(spec["mean"], dtype=np.float32)
         self._std = np.asarray(spec["std"], dtype=np.float32)
 
