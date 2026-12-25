@@ -30,6 +30,8 @@ jobs:
         run: python test_self_service.py
       - name: Run v3 capture debug test
         run: python test_capture.py
+      - name: Run v3 direct-pass test
+        run: python test_v3_direct_pass.py
       - name: Run grid captcha geometry test
         run: python test_grid_layout.py
       - name: Install v4 kernel

@@ -6,9 +6,11 @@ gtlv 0.1.6 的 ``click_w`` 只按图标点选/文字点选的 ``x_y``（0~10000 
 且当前 click.3.1.2 载荷还要求带上 ``get.php`` 返回的 ``pic`` 路径。
 
 本模块在 gtlv.Client 上做最小扩展：
+- 支持 ``ajax.php`` 直接返回 ``result="success"`` 的「免识别直接通过」分支；
 - 记录每次 get.php / refresh.php 返回的 ``pic`` 与 ``pic_type``；
 - 九宫格使用 GridSolver 给出的格子索引编码 ``col_row``；
 - 其余题型（icon/icon1/文字点选）继续使用原来的 ``x_y`` 坐标编码；
+- 遇到 ``pic_type="space"``（3D 空间点选）立即报错，避免白跑本地求解器；
 - 统一使用完整 challenge 计算 ``rp``（gt + challenge + passtime）。
 """
 
@@ -19,8 +21,13 @@ import hashlib
 import time
 from typing import Any, Sequence
 
-from gtlv.client import Client, _LOCAL_SOLVE_ERRORS, _RetryableSolveError
+from gtlv.client import Client, Validation, _LOCAL_SOLVE_ERRORS, _RetryableSolveError
 from gtlv.crypto import _click_key, _environment, _encrypt_payload
+from gtlv.exceptions import ProtocolError, SolverRequiredError, UnsupportedCaptchaTypeError
+
+
+class SpaceCaptchaUnsupportedError(RuntimeError):
+    """极验 v3 下发的 space（3D 场景空间点选）题型，当前求解器不支持。"""
 
 
 def nine_answer(cells: Sequence[int]) -> str:
@@ -108,12 +115,50 @@ class NineAwareClient(Client):
         if isinstance(pic_type, str) and pic_type:
             self.pic_type = pic_type
 
+    def _reject_unsupported_pic_type(self) -> None:
+        if self.pic_type == "space":
+            raise SpaceCaptchaUnsupportedError(
+                "不支持的验证码题型 pic_type=space（3D 空间点选），请重新获取验证码"
+            )
+
+    async def solve(self, gt: str, challenge: str) -> Validation:
+        """求解一组 v3 challenge。
+
+        极验对低风险会话可能直接返回 ``result="success"`` + ``validate``
+        （无需图片交互）；gtlv 0.1.6 只认 click / slide，这里先处理该分支，
+        click / slide 仍完全复用 gtlv 原有流程。
+        """
+        if not gt or not challenge:
+            raise ValueError("gt and challenge must not be empty")
+        await self._get_cs(gt, challenge)
+        data = await self._get_jsonp(
+            self.visit_base_url + "/ajax.php",
+            {"gt": gt, "challenge": challenge},
+        )
+        captcha_type = data.get("result")
+        if captcha_type == "success":
+            validate = data.get("validate")
+            if not isinstance(validate, str) or not validate:
+                raise ProtocolError("ajax.php returned result=success without validate")
+            return Validation(gt, challenge, validate, "success")
+        if captcha_type == "click":
+            solver = await self._get_click_solver()
+            if solver is None:
+                raise SolverRequiredError("click captcha requires a Solver")
+            validate = await self._click_validate(gt, challenge, solver)
+            return Validation(gt, challenge, validate, "click")
+        if captcha_type == "slide":
+            final_challenge, validate = await self._slide_validate(gt, challenge)
+            return Validation(gt, final_challenge, validate, "slide")
+        raise UnsupportedCaptchaTypeError(str(captcha_type))
+
     async def _get_click_image(self, gt: str, challenge: str) -> str:
         data = await self._get_jsonp(
             self.visit_base_url + "/get.php",
             self._image_params(gt, challenge, "click"),
         )
         self._remember_pic(data)
+        self._reject_unsupported_pic_type()
         return self._image_url(data, "static_servers", "pic")
 
     async def _refresh_click(self, gt: str, challenge: str) -> str:
@@ -122,6 +167,7 @@ class NineAwareClient(Client):
             {"gt": gt, "challenge": challenge},
         )
         self._remember_pic(data)
+        self._reject_unsupported_pic_type()
         return self._image_url(data, "image_servers", "pic")
 
     async def _click_attempt(
