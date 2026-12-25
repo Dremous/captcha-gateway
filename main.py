@@ -21,6 +21,7 @@ import secrets
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -59,8 +60,39 @@ GRID_MODEL_DIR = os.getenv("GRID_MODEL_DIR", f"/app/models/{GRID_MODEL_NAME}")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("captcha-server")
 
+_HEALTH_ACCESS_RE = re.compile(
+    r'"(?:GET|HEAD) /health/?(?:\?[^" ]*)?(?: HTTP/[0-9.]+)?"'
+)
 
-app = FastAPI(title="captcha-gateway")
+
+class HealthCheckAccessFilter(logging.Filter):
+    """过滤 Docker/K8s 健康检查产生的访问日志，避免 /health 刷屏。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        return _HEALTH_ACCESS_RE.search(message) is None
+
+
+def _install_health_access_filter() -> None:
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, HealthCheckAccessFilter) for item in access_logger.filters):
+        access_logger.addFilter(HealthCheckAccessFilter())
+
+
+_install_health_access_filter()
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # uvicorn 可能在导入应用后重新应用 logging 配置，启动时再挂一次过滤。
+    _install_health_access_filter()
+    yield
+
+
+app = FastAPI(title="captcha-gateway", lifespan=_lifespan)
 _semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
 _rate_limiter = SlidingWindowLimiter(60, max_keys=4096)
 _auth_fail_limiter = SlidingWindowLimiter(AUTH_FAIL_WINDOW, max_keys=2048)

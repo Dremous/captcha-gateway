@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -313,6 +314,49 @@ def test_grid_details_race():
             and rec.get("details", {}).get("matched") == [0],
             str(rec),
         )
+
+
+def test_health_access_log_filter():
+    filt = m.HealthCheckAccessFilter()
+    health_record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '127.0.0.1:54532 - "GET /health HTTP/1.1" 200',
+        (),
+        None,
+    )
+    health_query_record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '127.0.0.1:54533 - "GET /health?probe=1 HTTP/1.1" 200',
+        (),
+        None,
+    )
+    solve_record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '127.0.0.1:54534 - "GET /solve?version=3 HTTP/1.1" 200',
+        (),
+        None,
+    )
+    check(
+        "健康检查访问日志被过滤且正常接口日志保留",
+        filt.filter(health_record) is False
+        and filt.filter(health_query_record) is False
+        and filt.filter(solve_record) is True,
+    )
+    access_logger = logging.getLogger("uvicorn.access")
+    check(
+        "健康检查访问日志过滤器已安装",
+        any(isinstance(item, m.HealthCheckAccessFilter) for item in access_logger.filters),
+        str(access_logger.filters),
+    )
 
 
 def test_clip_lazy_text():
@@ -877,6 +921,7 @@ async def run():
     test_settings_cache()
     test_key_cache()
     test_grid_details_race()
+    test_health_access_log_filter()
     test_clip_lazy_text()
     test_playwright_browser_reuse()
     test_async_logging()
