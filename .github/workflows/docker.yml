@@ -51,8 +51,9 @@ jobs:
             docker pull "$IMAGE"
           fi
           docker run -d --name captcha-ci -p 8000:8000 -e MOCK_MODE=1 "$IMAGE"
-          for i in $(seq 1 30); do
-            if python3 -c 'import json, sys, urllib.request; d = json.load(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5)); fb = d.get("playwright_fallback") or {}; sys.exit(0 if d.get("ok") and fb.get("enabled") and fb.get("available") and fb.get("ready") else 1)' && \
+          for i in $(seq 1 90); do
+            if HEALTH=$(curl -sf "http://127.0.0.1:8000/health") && \
+               echo "$HEALTH" | python3 -c 'import json, sys; d = json.load(sys.stdin); fb = d.get("playwright_fallback") or {}; sys.exit(0 if d.get("ok") and fb.get("enabled") and fb.get("available") and fb.get("ready") else 1)' && \
                curl -sf "http://127.0.0.1:8000/solve?gt=g&challenge=c" | grep -q '"code":0'; then
               echo "container startup check: OK"
               exit 0

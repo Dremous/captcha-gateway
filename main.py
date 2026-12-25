@@ -591,11 +591,10 @@ async def health():
 
         playwright_package = slide_browser.is_playwright_available()
         fallback_enabled = slide_browser.slide_fallback_enabled()
-        playwright_ready = bool(
-            playwright_package
-            and fallback_enabled
-            and slide_browser.playwright_ready()
-        )
+        if playwright_package and fallback_enabled:
+            playwright_ready = bool(
+                await asyncio.to_thread(slide_browser.playwright_ready)
+            )
     except Exception:
         pass
 

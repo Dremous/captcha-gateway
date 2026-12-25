@@ -10,7 +10,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 20s
+      start_period: 40s
     environment:
       # 容器时区，默认 Asia/Shanghai
       TZ: "${TZ:-Asia/Shanghai}"
