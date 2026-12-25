@@ -144,7 +144,7 @@ def detect_grid_layout(image: Image.Image) -> GridLayout | None:
         return None
     px0, px1 = int(xs.min()), int(xs.max()) + 1
     py0, py1 = int(ys.min()) + grid_bottom, int(ys.max()) + 1 + grid_bottom
-    if px1 - px0 < 8 or py1 - py0 < 8:
+    if px1 - px0 < 4 or py1 - py0 < 8:
         return None
     return GridLayout(cells=cells, prompt_box=(px0, py0, px1, py1), grid_bottom=grid_bottom)
 
