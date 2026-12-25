@@ -34,6 +34,8 @@ jobs:
         run: python test_v3_direct_pass.py
       - name: Run grid captcha geometry test
         run: python test_grid_layout.py
+      - name: Run health check, failure stage and Playwright fallback logic test
+        run: python test_health_stage.py
       - name: Install v4 kernel
         run: pip install wulu-geetest-bypass
       - name: Run v4 kernel params compat test

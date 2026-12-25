@@ -11,6 +11,7 @@
 """
 
 import asyncio
+import importlib.util
 import json
 import logging
 import math
@@ -31,6 +32,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from admin import router as admin_router
 from public import router as public_router
 from landing import render_landing
+from errors import SolveFailure
 import access
 import public
 import storage
@@ -85,13 +87,17 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 # ---------------- 响应信封 ----------------
 
 def envelope(code: int, message: str, request_id: str, data=None,
-             http_status: int = 200, retry_after: int | None = None) -> JSONResponse:
+             http_status: int = 200, retry_after: int | None = None,
+             extra: dict | None = None) -> JSONResponse:
     headers = {}
     if code in (42901, 50301, 50302):
         headers["Retry-After"] = str(RETRY_AFTER if retry_after is None else retry_after)
+    content = {"code": code, "message": message, "request_id": request_id, "data": data}
+    if extra:
+        content.update(extra)
     return JSONResponse(
         status_code=http_status,
-        content={"code": code, "message": message, "request_id": request_id, "data": data},
+        content=content,
         headers=headers,
     )
 
@@ -291,7 +297,13 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
     if MOCK_MODE:
         await asyncio.sleep(MOCK_DELAY)
         if gt == "fail":
-            raise RuntimeError("mock 识别失败")
+            raise SolveFailure(
+                "mock 识别失败",
+                stage="recognize",
+                captcha_type="v3",
+                challenge_expired=False,
+                solver="mock",
+            )
         if gt == "slow":
             await asyncio.sleep(SOLVE_TIMEOUT + 5)
         return {"challenge": challenge, "validate": "mockvalidate" + uuid.uuid4().hex[:22]}
@@ -304,17 +316,57 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
     if capture_dir is not None:
         client_cls = _capturing_client_class()
         kwargs["capture_dir"] = capture_dir
+    client = None
     try:
         async with client_cls(**kwargs) as client:
             result = await client.solve(gt, challenge)
     except Exception as exc:
+        if isinstance(exc, SolveFailure):
+            failure = exc
+        else:
+            failure = SolveFailure(
+                str(exc),
+                stage=getattr(client, "last_stage", "unknown") or "unknown",
+                captcha_type=getattr(client, "last_captcha_type", None) or "v3",
+                challenge_expired=bool(
+                    getattr(client, "last_challenge_expired", False)
+                ),
+                solver=getattr(client, "last_solver", None) or "gtlv",
+            )
         _write_outcome(
-            capture_dir, {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            capture_dir,
+            {
+                "ok": False,
+                "error": f"{type(exc).__name__}: {exc}",
+                "error_stage": failure.stage,
+                "captcha_type": failure.captcha_type,
+                "challenge_expired": failure.challenge_expired,
+                "solver": failure.solver,
+            },
         )
-        raise
+        if isinstance(exc, SolveFailure):
+            raise
+        raise failure from exc
     if not result.validate:
-        _write_outcome(capture_dir, {"ok": False, "error": "kernel returned empty validate"})
-        raise RuntimeError("kernel returned empty validate")
+        _write_outcome(
+            capture_dir,
+            {
+                "ok": False,
+                "error": "kernel returned empty validate",
+                "error_stage": "verify",
+            },
+        )
+        raise SolveFailure(
+            "kernel returned empty validate",
+            stage="verify",
+            captcha_type=(
+                getattr(client, "last_captcha_type", None)
+                or getattr(result, "captcha_type", None)
+                or "v3"
+            ),
+            challenge_expired=False,
+            solver=getattr(client, "last_solver", None) or "gtlv",
+        )
     _write_outcome(
         capture_dir,
         {
@@ -382,7 +434,13 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
     if MOCK_MODE:
         await asyncio.sleep(MOCK_DELAY)
         if captcha_id == "fail":
-            raise RuntimeError("mock 识别失败")
+            raise SolveFailure(
+                "mock 识别失败",
+                stage="recognize",
+                captcha_type="v4",
+                challenge_expired=False,
+                solver="mock",
+            )
         return {
             "captcha_id": captcha_id,
             "lot_number": uuid.uuid4().hex,
@@ -398,7 +456,26 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
     kernel = _geetest_v4_class()(
         captcha_id=captcha_id, risk_type=risk_type, user_info=user_info, **extra
     )
-    sec = await kernel.resolve(retry=3)
+    try:
+        sec = await kernel.resolve(retry=3)
+    except Exception as exc:
+        name = type(exc).__name__.lower()
+        text = str(exc).lower()
+        if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+            stage, expired = "timeout", False
+        elif "verify" in name or "verify" in text or "fail" in text:
+            stage, expired = "verify", "verify" in name
+        elif "load" in name or "load" in text or "connect" in text or "timeout" in text:
+            stage, expired = "load", False
+        else:
+            stage, expired = "unknown", False
+        raise SolveFailure(
+            str(exc),
+            stage=stage,
+            captcha_type="v4",
+            challenge_expired=expired,
+            solver="wulu",
+        ) from exc
     data = {
         "captcha_id": _kernel_field(sec, "captcha_id") or captcha_id,
         "lot_number": _kernel_field(sec, "lot_number"),
@@ -408,7 +485,13 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
     }
     for key in ("lot_number", "captcha_output", "pass_token", "gen_time"):
         if data[key] in (None, ""):
-            raise RuntimeError(f"kernel returned empty {key}")
+            raise SolveFailure(
+                f"kernel returned empty {key}",
+                stage="verify",
+                captcha_type="v4",
+                challenge_expired=False,
+                solver="wulu",
+            )
     return data
 
 
@@ -470,6 +553,95 @@ def record_auth_failure(source: str) -> None:
 
 app.include_router(admin_router)
 app.include_router(public_router)
+
+# ---------------- 健康检查 ----------------
+
+def _module_available(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except Exception:
+        return False
+
+
+@app.get("/health")
+async def health():
+    database_ok = True
+    database_error = None
+    try:
+        storage.ping()
+    except Exception as exc:
+        database_ok = False
+        database_error = type(exc).__name__
+
+    if MOCK_MODE:
+        v3_client = True
+        v3_grid = True
+        v4_available = True
+        playwright_package = False
+        playwright_ready = False
+    else:
+        v3_client = _module_available("gtlv")
+        grid_model = Path(GRID_MODEL_DIR) / "vision_model.onnx"
+        v3_grid = bool(GRID_SOLVER_ENABLED and grid_model.is_file())
+        v4_available = _module_available("wulu_geetest_bypass")
+        try:
+            import slide_browser
+
+            playwright_package = slide_browser.is_playwright_available()
+            playwright_ready = bool(
+                slide_browser.slide_fallback_enabled()
+                and slide_browser.playwright_ready()
+            )
+        except Exception:
+            playwright_package = False
+            playwright_ready = False
+
+    fallback_enabled = False
+    try:
+        import slide_browser
+
+        fallback_enabled = slide_browser.slide_fallback_enabled()
+        if MOCK_MODE:
+            playwright_ready = bool(
+                fallback_enabled and slide_browser.playwright_ready()
+            )
+    except Exception:
+        fallback_enabled = False
+        playwright_ready = False
+
+    v3_slide = bool(v3_client or playwright_ready)
+    grid_degraded = bool(GRID_SOLVER_ENABLED and not v3_grid)
+    if MOCK_MODE:
+        status = "ok"
+    elif database_ok and v3_client and v4_available and not grid_degraded:
+        status = "ok"
+    elif database_ok and (v3_client or v4_available):
+        status = "degraded"
+    elif database_ok:
+        status = "degraded"
+    else:
+        status = "unavailable"
+    if not database_ok:
+        status = "unavailable"
+    payload = {
+        "ok": status in ("ok", "degraded"),
+        "status": status,
+        "mode": "mock" if MOCK_MODE else "live",
+        "database": {"ok": database_ok, "error": database_error},
+        "v3_click": bool(v3_client),
+        "v3_grid": bool(v3_grid),
+        "v3_slide": v3_slide,
+        "v4": bool(v4_available),
+        "playwright_fallback": {
+            "enabled": fallback_enabled,
+            "available": bool(playwright_package),
+            "ready": bool(playwright_ready),
+        },
+        "timestamp": int(time.time()),
+    }
+    return JSONResponse(payload, status_code=200 if database_ok else 503)
+
+
 
 WEBUI_DIST = Path(os.getenv("WEBUI_DIST", str(Path(__file__).resolve().parent / "webui_dist")))
 _index_file = WEBUI_DIST / "index.html"
@@ -566,8 +738,25 @@ async def solve(request: Request):
         *,
         version: str | None = None,
         error: str | None = None,
+        meta: dict | None = None,
     ) -> JSONResponse:
-        resp = envelope(code, message, rid, data, http_status=http_status, retry_after=retry_after)
+        extra = None
+        if meta:
+            extra = {
+                "error_stage": meta.get("error_stage"),
+                "captcha_type": meta.get("captcha_type"),
+                "challenge_expired": bool(meta.get("challenge_expired", False)),
+                "solver": meta.get("solver"),
+            }
+        resp = envelope(
+            code,
+            message,
+            rid,
+            data,
+            http_status=http_status,
+            retry_after=retry_after,
+            extra=extra,
+        )
         try:
             storage.record_request(
                 request_id=rid,
@@ -581,6 +770,10 @@ async def solve(request: Request):
                 ip=client_ip,
                 error=error or (message if code else None),
                 attempted=attempted,
+                captcha_type=(meta or {}).get("captcha_type"),
+                error_stage=(meta or {}).get("error_stage"),
+                challenge_expired=bool((meta or {}).get("challenge_expired", False)),
+                solver=(meta or {}).get("solver"),
             )
         except Exception:
             log.exception("[%s] 写入请求日志失败", rid)
@@ -635,15 +828,38 @@ async def solve(request: Request):
         data = await asyncio.wait_for(task(), timeout=SOLVE_TIMEOUT)
     except asyncio.TimeoutError:
         log.error("[%s] 识别超时", rid)
-        return finish(50001, "solve timeout", http_status=504, version=version, error="solve timeout")
+        meta = {
+            "error_stage": "timeout",
+            "captcha_type": "v4" if version == "4" else "v3",
+            "challenge_expired": False,
+            "solver": "wulu" if version == "4" else "gtlv",
+        }
+        return finish(
+            50001,
+            "solve timeout",
+            http_status=504,
+            version=version,
+            error="solve timeout",
+            meta=meta,
+        )
     except Exception as exc:  # 识别失败一律普通非 0 码，客户端不会原样重发
         log.error("[%s] 识别失败: %s", rid, exc)
+        if isinstance(exc, SolveFailure):
+            meta = exc.meta()
+        else:
+            meta = {
+                "error_stage": "unknown",
+                "captcha_type": "v4" if version == "4" else "v3",
+                "challenge_expired": False,
+                "solver": "wulu" if version == "4" else "gtlv",
+            }
         return finish(
             50001,
             f"solve failed: {exc}",
             http_status=500,
             version=version,
             error=str(exc),
+            meta=meta,
         )
     finally:
         _semaphore.release()

@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | 导航页 | `http://<服务器IP>:8000/` | 展示管理后台、自助申请和接口地址 |
 | 管理后台 | `http://<服务器IP>:8000/admin` | 仪表盘、API Key、打码记录、错误日志与系统设置 |
+| 健康检查 | `http://<服务器IP>:8000/health` | 返回服务状态、数据库连通性与各求解能力（不加载模型） |
 | 自助申请 | `http://<服务器IP>:8000/apply` | 公开申请 API Key（需开启自助申请） |
 | 打码接口 | `http://<服务器IP>:8000/solve` | 唯一打码接口地址，兼容 `/solve/` |
 
@@ -134,6 +135,12 @@ captcha:
   - 必填字段为空视为识别失败
 - 失败：非 `0` 的 `code` + `message` + `request_id`，`data=null`，返回对应 4xx/5xx；未知路由和非 GET 方法也转换为相同 JSON 信封
 - 只有未进入识别就拒绝的限流/繁忙/排队超时错误带 `Retry-After`；识别失败或超时统一返回 `50001`，客户端应重新获取验证码后再请求
+- `50001` 在原有信封顶层额外附带失败阶段字段（其他错误码不带）：
+  - `error_stage`：`load` 取图/初始化、`recognize` 本地识别、`verify` 向极验提交校验、`timeout` 总超时、`unsupported` 不支持的题型、`unknown` 未知
+  - `captcha_type`：`click` 点选、`nine` 九宫格、`slide` 滑块、`v4` 极验四代、`space` 3D 空间点选等
+  - `challenge_expired`：本次失败是否可能已消耗 challenge，`true` 时客户端必须重新获取验证码
+  - `solver`：本次使用的求解器，如 `grid`、`gtlv`、`playwright`、`wulu`、`mock`
+  - 这些字段同时写入打码记录，可在管理后台「打码记录」中查看
 - 同一来源 IP 在时间窗内连续提交无效 API Key 超过阈值后，接口返回 `429 / 42901` 和 `Retry-After`；被前置限流的请求不再写入错误日志
 - 管理后台登录接口连续输错密码超过阈值后返回 `429` 和 `Retry-After`，按 IP 独立计数，登录成功后清空失败计数
 - 内核内部重试次数：v3 换图/换 challenge 3 次，v4 `resolve(retry=3)`
@@ -211,6 +218,29 @@ captcha:
 
 管理接口：`GET /api/admin/settings`、`PUT /api/admin/settings`（需要管理员登录），以及公开的 `GET /api/public/status`（返回自助申请状态、`public_base_url`、`api_url`）。
 
+## 健康检查
+
+`GET /health` 返回示例：
+
+```json
+{
+  "ok": true,
+  "status": "ok",
+  "mode": "live",
+  "database": {"ok": true, "error": null},
+  "v3_click": true,
+  "v3_grid": true,
+  "v3_slide": true,
+  "v4": true,
+  "playwright_fallback": {"enabled": false, "available": false, "ready": false},
+  "timestamp": 1760000000
+}
+```
+
+- `status`：`ok` 全部主要能力可用；`degraded` 部分能力不可用（例如九宫格模型缺失但 gtlv 可用）；`unavailable` 数据库异常，此时 HTTP 状态码为 `503`
+- 健康检查不会加载 ONNX 模型，也不会启动 Playwright 浏览器
+- `Dockerfile` 和两个 Compose 文件都已内置 `HEALTHCHECK`/`healthcheck`，默认每 30 秒访问一次 `/health`
+
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
@@ -251,6 +281,13 @@ captcha:
 | `GRID_SCORE_THRESHOLD` | `0.25` | 阈值；`relative_max` 下为最高分比例，`absolute` 下为绝对分数 |
 | `GRID_MAX_MATCHES` | `5` | 单张九宫格最多点击格数；阈值筛不出时至少点最高分 1 格 |
 | `GRID_ORT_THREADS` | `2` | ONNX Runtime 推理线程数 |
+| `SLIDE_PLAYWRIGHT_FALLBACK` | `0` | `1` 开启 v3 滑块 Playwright 浏览器兜底（gtlv 协议失败或返回空 validate 时触发）；默认镜像未安装 Playwright |
+| `PLAYWRIGHT_HEADLESS` | `1` | Playwright 浏览器是否无头运行；`1` 无头，`0` 显示窗口（仅调试） |
+| `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 滑块单次兜底超时（秒） |
+| `PLAYWRIGHT_CHROMIUM_PATH` | 空 | 自定义 Chromium/Chrome 可执行文件路径；留空自动探测 |
+| `PLAYWRIGHT_LOADER_JS` | `https://static.geetest.com/static/js/gt.0.4.9.js` | 浏览器兜底加载的极验加载器 JS 地址 |
+| `PLAYWRIGHT_CORE_JS` | `https://static.geetest.com/static/js/geetest.6.0.9.js` | 浏览器兜底加载的极验核心 JS 地址 |
+| `PLAYWRIGHT_API_SERVER` | `apiv6.geetest.com` | 浏览器初始化极验组件时使用的 `api_server`；不同站点/版本可能不同 |
 
 ## 测试与验证
 
@@ -311,9 +348,9 @@ python eval_grid.py \
 
 ### 5. GitHub Actions
 
-- `smoke-test`：构建 React WebUI，运行协议、管理后台、免鉴权、自助申请、v3 样本保存、九宫格几何和 v4 兼容测试
+- `smoke-test`：构建 React WebUI，运行协议、管理后台、免鉴权、自助申请、v3 样本保存、九宫格几何、v4 兼容及健康检查/失败阶段测试
 - `eval-grid`：九宫格离线评测
-- `docker`：构建并推送 GHCR 镜像，启动容器执行基础检查
+- `docker`：构建并推送 GHCR 镜像，启动容器检查 `/health` 和 Mock 识别
 
 ## 调试：保存 v3 验证码样本
 
@@ -337,6 +374,29 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 - `outcome.json`：最终成功或失败原因
 
 调试完成后去掉 `CAPTURE_DIR` 即可关闭。
+
+## 可选：Playwright 滑块兜底
+
+默认关闭，且默认镜像不安装 Playwright/Chromium。需要时用以下方式构建镜像：
+
+```bash
+docker build --build-arg INSTALL_PLAYWRIGHT=1 -t captcha-gateway:playwright .
+```
+
+启动时启用兜底：
+
+```bash
+docker run -d --name captcha-gateway -p 8000:8000 \
+  -e SLIDE_PLAYWRIGHT_FALLBACK=1 \
+  -e PLAYWRIGHT_API_SERVER=apiv6.geetest.com \
+  captcha-gateway:playwright
+```
+
+- 仅在 v3 题型为 `slide`、且 `gtlv` 协议求解失败或返回空 `validate` 时触发
+- 浏览器加载极验官方 JS 生成 `w`，通过 canvas 像素差定位缺口并模拟拖动，读取 `getValidate()`
+- `PLAYWRIGHT_LOADER_JS`、`PLAYWRIGHT_CORE_JS`、`PLAYWRIGHT_API_SERVER` 可配置；极验 JS 地址和 `api_server` 与具体站点相关，接入前请用真实滑块验证
+- 兜底也失败时，`/solve` 返回 `50001`，`error_stage`、`captcha_type=slide`、`challenge_expired`、`solver=playwright` 会标明失败阶段
+- Compose 默认未列出上述 Playwright 变量；需要时自行加入 `environment`
 
 ## 已知限制
 

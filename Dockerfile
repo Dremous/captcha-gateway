@@ -14,7 +14,14 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY main.py grid_solver.py gt_nine.py admin.py access.py public.py landing.py storage.py labels.txt ./
+# 默认镜像不安装 Playwright；需要滑块浏览器兜底时加 --build-arg INSTALL_PLAYWRIGHT=1
+ARG INSTALL_PLAYWRIGHT=0
+RUN if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
+      pip install --no-cache-dir playwright && \
+      playwright install --with-deps chromium; \
+    fi
+
+COPY main.py grid_solver.py gt_nine.py slide_browser.py errors.py admin.py access.py public.py landing.py storage.py labels.txt ./
 COPY --from=webui-build /webui/dist ./webui_dist
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），
@@ -43,4 +50,6 @@ ENV MAX_CONCURRENCY=2 \
     SELF_SERVICE_IP_DAILY_LIMIT=1
 
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

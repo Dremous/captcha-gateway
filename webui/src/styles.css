@@ -1627,3 +1627,29 @@ code,
 .apply-copy-row {
   margin-top: 10px;
 }
+
+
+.stage-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stage-label,
+.stage-solver,
+.stage-expired {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted, #64748b);
+}
+
+.stage-expired {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}

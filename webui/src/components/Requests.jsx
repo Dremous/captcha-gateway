@@ -151,6 +151,7 @@ export default function Requests({ scope = 'attempted' }) {
                 <th>时间</th>
                 <th>请求 ID</th>
                 <th>版本</th>
+                <th>题型 / 阶段</th>
                 <th>Key</th>
                 <th>结果</th>
                 <th>耗时</th>
@@ -161,13 +162,13 @@ export default function Requests({ scope = 'attempted' }) {
             <tbody>
               {loading && items.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="empty-cell">
+                  <td colSpan={9} className="empty-cell">
                     {loadingText}
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="empty-cell">
+                  <td colSpan={9} className="empty-cell">
                     {emptyText}
                   </td>
                 </tr>
@@ -180,6 +181,33 @@ export default function Requests({ scope = 'attempted' }) {
                       <span className={`version-pill v${item.version || '3'}`}>
                         v{item.version || '?'}
                       </span>
+                    </td>
+                    <td className="nowrap">
+                      {item.captcha_type || item.error_stage ? (
+                        <span
+                          className="stage-tags"
+                          title={
+                            item.challenge_expired
+                              ? 'challenge 已消耗，需要重新获取验证码'
+                              : ''
+                          }
+                        >
+                          {item.captcha_type && (
+                            <span className="version-pill">{item.captcha_type}</span>
+                          )}
+                          {item.error_stage && (
+                            <span className="stage-label">{item.error_stage}</span>
+                          )}
+                          {item.solver && item.error_stage && (
+                            <span className="stage-solver">{item.solver}</span>
+                          )}
+                          {item.challenge_expired && (
+                            <span className="stage-expired">已消耗</span>
+                          )}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td>{item.key_name || '—'}</td>
                     <td className="nowrap">

@@ -25,6 +25,29 @@ from gtlv.client import Client, Validation, _LOCAL_SOLVE_ERRORS, _RetryableSolve
 from gtlv.crypto import _click_key, _environment, _encrypt_payload
 from gtlv.exceptions import ProtocolError, SolverRequiredError, UnsupportedCaptchaTypeError
 
+from errors import SolveFailure
+
+
+def _solver_label(solver: Any) -> str:
+    inner = getattr(solver, "_solver", None)
+    if inner is None:
+        inner = getattr(solver, "solver", None)
+    if inner is None:
+        inner = solver
+    name = type(inner).__name__
+    if "Grid" in name or "Hybrid" in name:
+        return "grid"
+    return "gtlv"
+
+
+def _classify_slide_protocol_error(exc: Exception) -> str:
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return "timeout"
+    text = str(exc).lower()
+    if any(word in text for word in ("verify", "fail", "expired", "challenge", "validate")):
+        return "verify"
+    return "load"
+
 
 class SpaceCaptchaUnsupportedError(RuntimeError):
     """极验 v3 下发的 space（3D 场景空间点选）题型，当前求解器不支持。"""
@@ -106,6 +129,10 @@ class NineAwareClient(Client):
         self.pic_path = ""
         self.pic_type = ""
         self.last_answer = ""
+        self.last_stage = "load"
+        self.last_captcha_type: str | None = None
+        self.last_solver: str | None = None
+        self.last_challenge_expired = False
 
     def _remember_pic(self, data: dict) -> None:
         pic = data.get("pic")
@@ -117,6 +144,10 @@ class NineAwareClient(Client):
 
     def _reject_unsupported_pic_type(self) -> None:
         if self.pic_type == "space":
+            self.last_captcha_type = "space"
+            self.last_stage = "unsupported"
+            self.last_solver = "none"
+            self.last_challenge_expired = False
             raise SpaceCaptchaUnsupportedError(
                 "不支持的验证码题型 pic_type=space（3D 空间点选），请重新获取验证码"
             )
@@ -130,6 +161,10 @@ class NineAwareClient(Client):
         """
         if not gt or not challenge:
             raise ValueError("gt and challenge must not be empty")
+        self.last_stage = "load"
+        self.last_captcha_type = None
+        self.last_solver = "gtlv"
+        self.last_challenge_expired = False
         await self._get_cs(gt, challenge)
         data = await self._get_jsonp(
             self.visit_base_url + "/ajax.php",
@@ -139,20 +174,75 @@ class NineAwareClient(Client):
         if captcha_type == "success":
             validate = data.get("validate")
             if not isinstance(validate, str) or not validate:
+                self.last_stage = "verify"
+                self.last_captcha_type = "v3"
                 raise ProtocolError("ajax.php returned result=success without validate")
             return Validation(gt, challenge, validate, "success")
         if captcha_type == "click":
+            self.last_captcha_type = "nine" if self.pic_type == "nine" else "click"
             solver = await self._get_click_solver()
             if solver is None:
+                self.last_stage = "unknown"
+                self.last_solver = "none"
                 raise SolverRequiredError("click captcha requires a Solver")
             validate = await self._click_validate(gt, challenge, solver)
+            self.last_stage = "verify"
             return Validation(gt, challenge, validate, "click")
         if captcha_type == "slide":
-            final_challenge, validate = await self._slide_validate(gt, challenge)
+            self.last_captcha_type = "slide"
+            self.last_solver = "gtlv"
+            self.last_stage = "load"
+            try:
+                final_challenge, validate = await self._slide_validate(gt, challenge)
+            except Exception as protocol_exc:
+                self.last_stage = _classify_slide_protocol_error(protocol_exc)
+                self.last_challenge_expired = self.last_stage == "verify"
+                from slide_browser import (
+                    map_result_stage,
+                    slide_fallback_enabled,
+                    solve_slide_with_playwright,
+                )
+
+                if not slide_fallback_enabled():
+                    raise
+                self.last_solver = "playwright"
+                self.last_stage = "load"
+                self.last_challenge_expired = False
+                result = await asyncio.to_thread(
+                    solve_slide_with_playwright, gt, challenge
+                )
+                if result.get("success") and result.get("validate"):
+                    self.last_stage = "verify"
+                    self.last_solver = "playwright"
+                    return Validation(
+                        gt,
+                        result.get("challenge") or challenge,
+                        result["validate"],
+                        "slide",
+                    )
+                stage, expired = map_result_stage(
+                    str(result.get("stage") or "unknown")
+                )
+                self.last_stage = stage
+                self.last_challenge_expired = expired
+                detail = result.get("error") or f"protocol: {protocol_exc}"
+                raise SolveFailure(
+                    f"playwright fallback failed: {detail}",
+                    stage=stage,
+                    captcha_type="slide",
+                    challenge_expired=expired,
+                    solver="playwright",
+                ) from protocol_exc
+            self.last_stage = "verify"
             return Validation(gt, final_challenge, validate, "slide")
+        self.last_captcha_type = str(captcha_type) if captcha_type else None
+        self.last_stage = "unsupported"
+        self.last_solver = "none"
         raise UnsupportedCaptchaTypeError(str(captcha_type))
 
     async def _get_click_image(self, gt: str, challenge: str) -> str:
+        self.last_stage = "load"
+        self.last_challenge_expired = False
         data = await self._get_jsonp(
             self.visit_base_url + "/get.php",
             self._image_params(gt, challenge, "click"),
@@ -162,6 +252,8 @@ class NineAwareClient(Client):
         return self._image_url(data, "static_servers", "pic")
 
     async def _refresh_click(self, gt: str, challenge: str) -> str:
+        self.last_stage = "load"
+        self.last_challenge_expired = False
         data = await self._get_jsonp(
             self.visit_base_url + "/refresh.php",
             {"gt": gt, "challenge": challenge},
@@ -174,7 +266,12 @@ class NineAwareClient(Client):
         self, gt: str, challenge: str, image_url: str, solver: Any
     ) -> str:
         issued = time.monotonic()
+        self.last_captcha_type = "nine" if self.pic_type == "nine" else "click"
+        self.last_solver = _solver_label(solver)
+        self.last_stage = "load"
+        self.last_challenge_expired = False
         image = await self._download(image_url)
+        self.last_stage = "recognize"
         try:
             result = await asyncio.to_thread(solver.solve, image)
         except _LOCAL_SOLVE_ERRORS as exc:
@@ -208,4 +305,9 @@ class NineAwareClient(Client):
         else:
             self.last_answer = _click_key(coords)
         await self._sleep_until(issued)
-        return await self._verify(gt, challenge, w)
+        self.last_stage = "verify"
+        try:
+            return await self._verify(gt, challenge, w)
+        except Exception:
+            self.last_challenge_expired = True
+            raise

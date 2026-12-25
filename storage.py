@@ -83,6 +83,10 @@ def _ensure_db() -> None:
                     latency_ms REAL NOT NULL DEFAULT 0,
                     ip TEXT,
                     error TEXT,
+                    captcha_type TEXT,
+                    error_stage TEXT,
+                    challenge_expired INTEGER NOT NULL DEFAULT 0,
+                    solver TEXT,
                     created_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_logs_created ON request_logs(created_at);
@@ -100,6 +104,15 @@ def _ensure_db() -> None:
             _ensure_column(conn, "api_keys", "purpose", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "api_keys", "created_ip", "TEXT")
             _ensure_column(conn, "request_logs", "attempted", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "request_logs", "captcha_type", "TEXT")
+            _ensure_column(conn, "request_logs", "error_stage", "TEXT")
+            _ensure_column(
+                conn,
+                "request_logs",
+                "challenge_expired",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            _ensure_column(conn, "request_logs", "solver", "TEXT")
             conn.execute(
                 "UPDATE request_logs SET attempted = 1 "
                 "WHERE attempted = 0 AND code IN (0, 50001)"
@@ -137,6 +150,14 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition
     existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
     if column not in existing:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+def ping() -> bool:
+    """健康检查：确认数据库可连接并执行查询。"""
+    _ensure_db()
+    with _DB_LOCK, _db() as conn:
+        conn.execute("SELECT 1").fetchone()
+    return True
 
 
 def _hash_key(key: str) -> str:
@@ -294,6 +315,10 @@ def record_request(
     ip: str | None,
     error: str | None,
     attempted: bool = False,
+    captcha_type: str | None = None,
+    error_stage: str | None = None,
+    challenge_expired: bool = False,
+    solver: str | None = None,
 ) -> None:
     _ensure_db()
     now = time.time()
@@ -301,7 +326,9 @@ def record_request(
         conn.execute(
             "INSERT INTO request_logs "
             "(request_id, key_id, key_name, version, code, http_status, success, "
-            " attempted, latency_ms, ip, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " attempted, latency_ms, ip, error, captcha_type, error_stage, "
+            " challenge_expired, solver, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 request_id,
                 key_id,
@@ -314,6 +341,10 @@ def record_request(
                 float(latency_ms),
                 ip,
                 error,
+                captcha_type,
+                error_stage,
+                1 if challenge_expired else 0,
+                solver,
                 now,
             ),
         )
@@ -368,6 +399,10 @@ def _log_row(row: sqlite3.Row) -> dict[str, Any]:
         "latency_ms": round(float(row["latency_ms"] or 0), 1),
         "ip": row["ip"],
         "error": row["error"],
+        "captcha_type": row["captcha_type"],
+        "error_stage": row["error_stage"],
+        "challenge_expired": bool(row["challenge_expired"]),
+        "solver": row["solver"],
         "created_at": row["created_at"],
     }
 
