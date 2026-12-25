@@ -99,7 +99,7 @@ def _parse_networks(cidrs: list[str]) -> list[ipaddress.IPv4Network | ipaddress.
 
 
 def get_settings() -> dict[str, Any]:
-    raw = storage.get_settings((LOCALHOST_KEY, CIDRS_KEY))
+    raw = storage.get_settings((LOCALHOST_KEY, CIDRS_KEY, PUBLIC_BASE_URL_KEY))
     localhost_raw = str(raw.get(LOCALHOST_KEY, "true")).strip().lower()
     localhost_bypass = localhost_raw in ("1", "true", "yes", "on")
     try:
