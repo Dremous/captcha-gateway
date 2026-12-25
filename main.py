@@ -16,6 +16,7 @@ import logging
 import math
 import os
 import re
+import threading
 import time
 import uuid
 from collections import deque
@@ -36,6 +37,11 @@ MOCK_MODE = os.getenv("MOCK_MODE", "0") == "1"
 MOCK_DELAY = float(os.getenv("MOCK_DELAY", "0"))
 CAPTURE_DIR = os.getenv("CAPTURE_DIR", "").strip()        # 临时调试：保存 v3 验证码样本；留空关闭
 
+# 九宫格图片点选求解器（v3 新题型）；未启用或模型缺失时回退 gtlv 经典点选
+GRID_SOLVER_ENABLED = os.getenv("GRID_SOLVER_ENABLED", "1") != "0"
+GRID_MODEL_NAME = os.getenv("GRID_MODEL_NAME", "clip-vit-base-patch32")
+GRID_MODEL_DIR = os.getenv("GRID_MODEL_DIR", f"/app/models/{GRID_MODEL_NAME}")
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("captcha-server")
 
@@ -43,6 +49,8 @@ app = FastAPI(title="miyoqian-captcha-server")
 _semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
 _hits: dict[str, deque] = {}
 _GEETEST_V4_CLASS = None
+_GRID_SOLVER = None
+_GRID_SOLVER_LOCK = threading.Lock()
 
 
 # ---------------- 统一异常：任何失败都返回 JSON 信封 ----------------
@@ -129,9 +137,9 @@ def _write_outcome(capture_dir: Path | None, payload: dict) -> None:
 class _CapturingClickSolver:
     """临时调试：保存实际送进 gtlv 点选模型的验证码图片及每次求解结果。"""
 
-    def __init__(self, capture_dir: Path):
+    def __init__(self, capture_dir: Path, solver=None):
         self._dir = capture_dir
-        self._solver = None
+        self._solver = solver
         self._attempt = 0
 
     def _save(self, path: Path, data: bytes) -> None:
@@ -176,6 +184,9 @@ class _CapturingClickSolver:
                 else None,
             }
         )
+        details = getattr(self._solver, "last_details", None)
+        if details is not None:
+            record["details"] = details
         self._write_record(n, record)
         return result
 
@@ -217,6 +228,51 @@ def _capturing_client_class():
     return _CAPTURING_CLIENT_CLASS
 
 
+def _get_grid_solver():
+    """返回进程内复用的九宫格求解器；模型缺失或加载失败返回 None。"""
+    global _GRID_SOLVER
+    if _GRID_SOLVER is not None:
+        return _GRID_SOLVER
+    with _GRID_SOLVER_LOCK:
+        if _GRID_SOLVER is not None:
+            return _GRID_SOLVER
+        model_dir = Path(GRID_MODEL_DIR)
+        if not (model_dir / "vision_model.onnx").exists():
+            log.warning(
+                "未找到九宫格模型，v3 将回退 gtlv 经典点选: dir=%s", model_dir
+            )
+            return None
+        try:
+            from grid_solver import GridSolver
+
+            _GRID_SOLVER = GridSolver(model_name=GRID_MODEL_NAME, model_dir=model_dir)
+            log.info(
+                "九宫格求解器已加载 model=%s dir=%s", GRID_MODEL_NAME, model_dir
+            )
+        except Exception:
+            log.exception("加载九宫格求解器失败，v3 将回退 gtlv 经典点选")
+            return None
+    return _GRID_SOLVER
+
+
+def _build_click_solver(capture_dir: Path | None):
+    """按配置构建 v3 点选求解器：九宫格优先，经典题型自动回退。"""
+    grid_solver = _get_grid_solver() if GRID_SOLVER_ENABLED else None
+    classic_solver = None
+    if grid_solver is not None:
+        from grid_solver import HybridClickSolver
+
+        solver = HybridClickSolver(grid_solver=grid_solver)
+    else:
+        from gtlv import Solver
+
+        classic_solver = Solver()
+        solver = classic_solver
+    if capture_dir is not None:
+        return _CapturingClickSolver(capture_dir, solver=solver)
+    return solver
+
+
 async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
     if MOCK_MODE:
         await asyncio.sleep(MOCK_DELAY)
@@ -228,12 +284,12 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
     from gtlv import Client
 
     capture_dir = _make_capture_dir(rid, gt, challenge)
-    kwargs: dict = {"max_attempts": 3}
+    click_solver = await asyncio.to_thread(_build_click_solver, capture_dir)
+    kwargs: dict = {"max_attempts": 3, "click_solver": click_solver}
     client_cls = Client
     if capture_dir is not None:
         client_cls = _capturing_client_class()
         kwargs["capture_dir"] = capture_dir
-        kwargs["click_solver"] = _CapturingClickSolver(capture_dir)
     try:
         async with client_cls(**kwargs) as client:
             result = await client.solve(gt, challenge)

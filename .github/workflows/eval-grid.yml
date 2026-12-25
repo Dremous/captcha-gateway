@@ -1,0 +1,30 @@
+name: eval-grid
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "评测的模型"
+        required: false
+        default: clip-vit-base-patch32
+        type: choice
+        options:
+          - clip-vit-base-patch32
+
+jobs:
+  eval-grid:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install eval deps
+        run: pip install numpy pillow onnxruntime tokenizers
+      - name: Cache grid model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/grid-models
+          key: grid-model-${{ inputs.model }}
+      - name: Evaluate on real Miyoushe samples
+        run: python eval_grid.py --model "${{ inputs.model }}"

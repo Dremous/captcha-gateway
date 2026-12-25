@@ -1,0 +1,125 @@
+"""九宫格几何解析与选择逻辑单元测试（不加载模型、不发网络请求）。
+
+用法：python test_grid_layout.py
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("MOCK_MODE", "1")
+
+from PIL import Image  # noqa: E402
+
+import grid_solver as gs  # noqa: E402
+import main as m  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "tests" / "grid_samples"
+
+PASS = FAIL = 0
+
+
+def check(name: str, cond: bool, detail: str = ""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"  PASS  {name}")
+    else:
+        FAIL += 1
+        print(f"  FAIL  {name}  {detail}")
+
+
+def test_layouts():
+    labels = json.loads((DATA / "labels.json").read_text(encoding="utf-8"))
+    for entry in labels:
+        image = Image.open(DATA / entry["file"]).convert("RGB")
+        layout = gs.detect_grid_layout(image)
+        if layout is None:
+            check(f"识别九宫格布局 {entry['file']}", False, "layout=None")
+            continue
+        centers = layout.centers
+        # 344x384 题型：3x3 格子中心应落在 56/172/288 附近
+        expected = [(x, y) for y in (56.0, 172.0, 288.0) for x in (56.0, 172.0, 288.0)]
+        ok_centers = all(
+            abs(cx - ex) <= 3 and abs(cy - ey) <= 3
+            for (cx, cy), (ex, ey) in zip(centers, expected)
+        )
+        x0, y0, x1, y1 = layout.prompt_box
+        ok_prompt = 0 <= x0 < x1 <= 150 and 344 <= y0 < y1 <= 384 and (x1 - x0) >= 12 and (y1 - y0) >= 12
+        prompt_img, cells = gs.extract_views(image, layout)
+        ok_sizes = len(cells) == 9 and all(c.width > 90 and c.height > 90 for c in cells)
+        check(
+            f"布局/提示框/裁图 {entry['file']}",
+            ok_centers and ok_prompt and ok_sizes,
+            f"centers={centers[:2]} prompt={layout.prompt_box}",
+        )
+
+
+def test_non_grid():
+    image = Image.new("RGB", (344, 384), (120, 130, 140))
+    check("普通图片不会被误判为九宫格", gs.detect_grid_layout(image) is None)
+    # 经典点选（图片里没有 3x3 黑线分隔）也返回 None
+    noisy = Image.effect_noise((344, 384), 60).convert("RGB")
+    check("噪点图不会被误判为九宫格", gs.detect_grid_layout(noisy) is None)
+
+
+def test_select_matches():
+    scores = [0.2, 0.9, 0.4, 0.85, 0.1, 0.6, 0.3, 0.15, 0.05]
+    check("阈值筛选并保持网格顺序", gs.select_matches(scores, 0.5) == [1, 3, 5])
+    check("阈值过高时至少返回最高分格", gs.select_matches(scores, 0.99) == [1])
+    check("最多返回 max_matches 个", gs.select_matches(scores, 0.0, max_matches=2) == [1, 3])
+
+
+class FakeGrid:
+    def solve(self, image):
+        raise gs.NotGridCaptchaError("not grid")
+
+
+class FakeClassic:
+    def __init__(self):
+        self.called = 0
+        self.last_details = None
+
+    def solve(self, image):
+        self.called += 1
+        return {"classic": True}
+
+
+class FakeGridOk:
+    last_details = {"solver": "grid"}
+
+    def solve(self, image):
+        return {"grid": True}
+
+
+def test_hybrid_fallback():
+    classic = FakeClassic()
+    hybrid = gs.HybridClickSolver(grid_solver=FakeGrid(), classic_solver=classic)
+    res = hybrid.solve(b"fake")
+    check("非九宫格回退经典求解器", res == {"classic": True} and classic.called == 1)
+
+    hybrid_ok = gs.HybridClickSolver(grid_solver=FakeGridOk(), classic_solver=classic)
+    res2 = hybrid_ok.solve(b"fake")
+    check("九宫格走 GridSolver 并暴露 details", res2 == {"grid": True} and hybrid_ok.last_details == {"solver": "grid"})
+
+
+def test_main_builder_fallback():
+    old_enabled = m.GRID_SOLVER_ENABLED
+    m.GRID_SOLVER_ENABLED = False
+    try:
+        solver = m._build_click_solver(None)
+        check("关闭九宫格时构建普通求解器", hasattr(solver, "solve"))
+    finally:
+        m.GRID_SOLVER_ENABLED = old_enabled
+
+
+if __name__ == "__main__":
+    test_layouts()
+    test_non_grid()
+    test_select_matches()
+    test_hybrid_fallback()
+    test_main_builder_fallback()
+    print(f"\n结果: {PASS} 通过, {FAIL} 失败")
+    sys.exit(1 if FAIL else 0)

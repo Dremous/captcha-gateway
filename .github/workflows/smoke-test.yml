@@ -13,11 +13,13 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test deps
-        run: pip install fastapi uvicorn httpx
+        run: pip install fastapi uvicorn httpx numpy pillow
       - name: Run protocol smoke test (mock mode)
         run: python smoke_test.py
       - name: Run v3 capture debug test
         run: python test_capture.py
+      - name: Run grid captcha geometry test
+        run: python test_grid_layout.py
       - name: Install v4 kernel
         run: pip install wulu-geetest-bypass
       - name: Run v4 kernel params compat test
