@@ -26,6 +26,8 @@ jobs:
         run: python test_admin.py
       - name: Run auth bypass test
         run: python test_auth_bypass.py
+      - name: Run self-service key test
+        run: python test_self_service.py
       - name: Run v3 capture debug test
         run: python test_capture.py
       - name: Run grid captcha geometry test

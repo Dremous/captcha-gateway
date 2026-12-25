@@ -31,3 +31,22 @@ export function codeLabel(code) {
   }
   return labels[code] || `错误 ${code}`
 }
+
+export async function copyToClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  const ok = document.execCommand('copy')
+  document.body.removeChild(textarea)
+  if (!ok) throw new Error('copy failed')
+}
+
+export const APPLY_URL = import.meta.env.DEV ? '/admin/apply' : '/apply'
+export const ADMIN_URL = import.meta.env.DEV ? '/admin/' : '/admin'

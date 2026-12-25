@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import Apply from './components/Apply.jsx'
 import { api } from './api'
 import Dashboard from './components/Dashboard.jsx'
 import Icon from './components/Icons.jsx'
@@ -12,7 +13,17 @@ const NAV = [
   { id: 'requests', label: '请求日志', icon: 'logs', desc: '调用明细与错误排查' },
 ]
 
+function isApplyPath() {
+  const path = window.location.pathname.replace(/^\/admin(?=\/|$)/, '')
+  return path === '/apply' || path.startsWith('/apply/')
+}
+
 export default function App() {
+  if (isApplyPath()) return <Apply />
+  return <AdminApp />
+}
+
+function AdminApp() {
   const [session, setSession] = useState({ loading: true, user: null })
   const [page, setPage] = useState('dashboard')
 

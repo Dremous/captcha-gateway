@@ -1305,3 +1305,178 @@ code,
     grid-template-columns: 96px 1fr 38px;
   }
 }
+/* ---------- 自助申请 API Key ---------- */
+
+.login-card.apply-card {
+  width: min(580px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.login-apply-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 16px;
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.login-apply-link:hover {
+  text-decoration: underline;
+}
+
+.login-foot a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.login-foot a:hover {
+  color: var(--primary-dark);
+  text-decoration: underline;
+}
+
+.apply-loading {
+  min-height: 140px;
+}
+
+.apply-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.apply-form .field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.apply-form .field-label {
+  margin-bottom: 0;
+}
+
+.apply-policy {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.7;
+}
+
+.apply-secret {
+  margin-bottom: 18px;
+}
+
+.apply-copy-error {
+  margin-top: 12px;
+}
+
+.apply-usage {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid #edf1f8;
+  border-radius: 12px;
+  background: #f8faff;
+  color: #5f6b85;
+  font-size: 12px;
+}
+
+.apply-usage-title {
+  margin-bottom: 5px;
+  color: #35425a;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.apply-usage p {
+  margin: 0;
+  line-height: 1.7;
+}
+
+.apply-usage code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(91, 108, 255, 0.09);
+  color: var(--primary-dark);
+  font-size: 11px;
+}
+
+.apply-usage pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #dbe4ff;
+  overflow-x: auto;
+  font-size: 11px;
+  line-height: 1.65;
+  white-space: pre;
+}
+
+.apply-usage-note {
+  color: #98a2b3;
+  font-size: 11px;
+}
+
+.alert-warn {
+  color: #92400e;
+  background: var(--amber-bg);
+  border: 1px solid #fde4b6;
+}
+
+.key-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.source-badge.self {
+  color: #4f46e5;
+  background: #eef0ff;
+}
+
+.source-badge.admin {
+  color: #475467;
+  background: #eef2f6;
+}
+
+.key-purpose {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #6b7891;
+  font-size: 11px;
+}
+
+.key-ip {
+  margin-top: 2px;
+  color: #98a2b3;
+  font-size: 11px;
+}
+
+@media (max-width: 640px) {
+  .login-card.apply-card {
+    padding: 24px 20px 22px;
+    max-height: calc(100vh - 24px);
+  }
+
+  .apply-usage pre {
+    font-size: 10px;
+  }
+}

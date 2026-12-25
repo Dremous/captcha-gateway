@@ -30,6 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from admin import router as admin_router
+from public import router as public_router
 import storage
 
 # ---------------- 配置 ----------------
@@ -443,29 +444,31 @@ def rate_limited(source: str) -> int | None:
 # ---------------- 管理后台路由与前端静态资源 ----------------
 
 app.include_router(admin_router)
+app.include_router(public_router)
 
 WEBUI_DIST = Path(os.getenv("WEBUI_DIST", str(Path(__file__).resolve().parent / "webui_dist")))
-if (WEBUI_DIST / "index.html").is_file():
+_index_file = WEBUI_DIST / "index.html"
+if _index_file.is_file():
     _assets = WEBUI_DIST / "assets"
     if _assets.is_dir():
         app.mount("/admin/assets", StaticFiles(directory=str(_assets)), name="admin-assets")
 
-    @app.get("/admin")
-    @app.get("/admin/")
-    async def admin_page():
-        return FileResponse(WEBUI_DIST / "index.html")
-else:
-    @app.get("/admin")
-    @app.get("/admin/")
-    async def admin_page_missing():
-        return HTMLResponse(
-            "<!doctype html><meta charset='utf-8'><title>captcha-gateway</title>"
-            "<body style='font-family:sans-serif;padding:40px'>"
-            "<h3>管理后台前端尚未构建</h3>"
-            "<p>请进入 <code>webui/</code> 执行 <code>npm install && npm run build</code>，"
-            "或将构建产物放到 <code>webui_dist/</code>。</p></body>",
-            status_code=503,
-        )
+
+@app.get("/admin")
+@app.get("/admin/")
+@app.get("/apply")
+@app.get("/apply/")
+async def webui_page():
+    if _index_file.is_file():
+        return FileResponse(_index_file)
+    return HTMLResponse(
+        "<!doctype html><meta charset='utf-8'><title>captcha-gateway</title>"
+        "<body style='font-family:sans-serif;padding:40px'>"
+        "<h3>前端页面尚未构建</h3>"
+        "<p>请进入 <code>webui/</code> 执行 <code>npm install && npm run build</code>，"
+        "或将构建产物放到 <code>webui_dist/</code>。</p></body>",
+        status_code=503,
+    )
 
 
 # ---------------- 主入口 ----------------

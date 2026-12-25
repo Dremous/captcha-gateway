@@ -65,7 +65,10 @@ def _ensure_db() -> None:
                     enabled INTEGER NOT NULL DEFAULT 1,
                     last_used_at REAL,
                     use_count INTEGER NOT NULL DEFAULT 0,
-                    success_count INTEGER NOT NULL DEFAULT 0
+                    success_count INTEGER NOT NULL DEFAULT 0,
+                    source TEXT NOT NULL DEFAULT 'admin',
+                    purpose TEXT NOT NULL DEFAULT '',
+                    created_ip TEXT
                 );
                 CREATE TABLE IF NOT EXISTS request_logs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,7 +90,17 @@ def _ensure_db() -> None:
                 CREATE INDEX IF NOT EXISTS idx_logs_version ON request_logs(version);
                 """
             )
+            _ensure_column(conn, "api_keys", "source", "TEXT NOT NULL DEFAULT 'admin'")
+            _ensure_column(conn, "api_keys", "purpose", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "api_keys", "created_ip", "TEXT")
         _INITIALIZED = True
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    """兼容旧数据库：缺少列时自动 ALTER TABLE 补齐。"""
+    existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in existing:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def _hash_key(key: str) -> str:
@@ -107,6 +120,9 @@ def _row_to_key(row: sqlite3.Row) -> dict[str, Any]:
         "use_count": uses,
         "success_count": success,
         "success_rate": round(success / uses, 4) if uses else None,
+        "source": row["source"] or "admin",
+        "purpose": row["purpose"] or "",
+        "created_ip": row["created_ip"],
     }
 
 
@@ -117,16 +133,56 @@ def has_any_keys() -> bool:
         return row is not None
 
 
-def create_api_key(name: str) -> tuple[dict[str, Any], str]:
+def create_api_key(
+    name: str,
+    *,
+    source: str = "admin",
+    purpose: str = "",
+    created_ip: str | None = None,
+) -> tuple[dict[str, Any], str]:
     _ensure_db()
     key = "cgw_" + secrets.token_hex(20)
     prefix = key[:12]
     now = time.time()
     with _DB_LOCK, _db() as conn:
         cur = conn.execute(
-            "INSERT INTO api_keys (name, key_hash, key_prefix, created_at, enabled) "
-            "VALUES (?, ?, ?, ?, 1)",
-            (name, _hash_key(key), prefix, now),
+            "INSERT INTO api_keys "
+            "(name, key_hash, key_prefix, created_at, enabled, source, purpose, created_ip) "
+            "VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
+            (name, _hash_key(key), prefix, now, source, purpose, created_ip),
+        )
+        row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _row_to_key(row), key
+
+
+def create_self_service_key(
+    name: str,
+    purpose: str,
+    created_ip: str,
+    *,
+    daily_limit: int = 1,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """创建自助申请 Key；同一 IP 在 24 小时内达到限额时返回 (None, None)。"""
+    _ensure_db()
+    key = "cgw_" + secrets.token_hex(20)
+    prefix = key[:12]
+    now = time.time()
+    with _DB_LOCK, _db() as conn:
+        if daily_limit > 0:
+            count = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS count FROM api_keys "
+                    "WHERE source = 'self_service' AND created_ip = ? AND created_at >= ?",
+                    (created_ip, now - 86400),
+                ).fetchone()["count"]
+            )
+            if count >= daily_limit:
+                return None, None
+        cur = conn.execute(
+            "INSERT INTO api_keys "
+            "(name, key_hash, key_prefix, created_at, enabled, source, purpose, created_ip) "
+            "VALUES (?, ?, ?, ?, 1, 'self_service', ?, ?)",
+            (name, _hash_key(key), prefix, now, purpose, created_ip),
         )
         row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (cur.lastrowid,)).fetchone()
     return _row_to_key(row), key

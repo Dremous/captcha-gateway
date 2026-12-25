@@ -14,7 +14,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY main.py grid_solver.py gt_nine.py admin.py storage.py labels.txt ./
+COPY main.py grid_solver.py gt_nine.py admin.py public.py storage.py labels.txt ./
 COPY --from=webui-build /webui/dist ./webui_dist
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），
@@ -38,7 +38,9 @@ ENV MAX_CONCURRENCY=2 \
     ADMIN_USERNAME=admin \
     ADMIN_SESSION_HOURS=24 \
     LOG_RETENTION_DAYS=30 \
-    LOG_MAX_ROWS=20000
+    LOG_MAX_ROWS=20000 \
+    SELF_SERVICE_ENABLED=0 \
+    SELF_SERVICE_IP_DAILY_LIMIT=1
 
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

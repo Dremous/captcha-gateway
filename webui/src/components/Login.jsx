@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { api } from '../api'
+import { APPLY_URL } from '../utils'
 import Icon from './Icons.jsx'
 
 export default function Login({ onLogin }) {
@@ -79,6 +80,10 @@ export default function Login({ onLogin }) {
         <button className="button button-primary button-block" type="submit" disabled={busy}>
           {busy ? '正在登录…' : '登录'}
         </button>
+        <a className="login-apply-link" href={APPLY_URL}>
+          <Icon name="key" size={15} />
+          需要调用服务？自助申请 API Key
+        </a>
         <div className="login-foot">仅限授权管理员访问</div>
       </form>
     </div>

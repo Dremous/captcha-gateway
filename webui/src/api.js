@@ -1,10 +1,10 @@
 const BASE = '/api/admin'
 
-async function request(path, options = {}) {
+async function requestUrl(url, options = {}) {
   const { headers, ...rest } = options
   let res
   try {
-    res = await fetch(BASE + path, {
+    res = await fetch(url, {
       credentials: 'include',
       ...rest,
       headers: {
@@ -27,6 +27,10 @@ async function request(path, options = {}) {
     throw error
   }
   return data
+}
+
+function request(path, options = {}) {
+  return requestUrl(BASE + path, options)
 }
 
 export const api = {
@@ -55,4 +59,13 @@ export const api = {
     const suffix = query.toString()
     return request(`/requests${suffix ? `?${suffix}` : ''}`)
   },
+}
+
+export const publicApi = {
+  status: () => requestUrl('/api/public/status'),
+  apply: (name, purpose) =>
+    requestUrl('/api/public/keys', {
+      method: 'POST',
+      body: JSON.stringify({ name, purpose }),
+    }),
 }

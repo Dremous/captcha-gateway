@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { formatPercent, formatTs } from '../utils'
+import { copyToClipboard, formatPercent, formatTs } from '../utils'
 import Icon from './Icons.jsx'
 
 export default function Keys() {
@@ -55,19 +55,7 @@ export default function Keys() {
   async function copyKey() {
     if (!newKey) return
     try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(newKey.key)
-      } else {
-        const textarea = document.createElement('textarea')
-        textarea.value = newKey.key
-        textarea.style.position = 'fixed'
-        textarea.style.opacity = '0'
-        document.body.appendChild(textarea)
-        textarea.select()
-        const ok = document.execCommand('copy')
-        document.body.removeChild(textarea)
-        if (!ok) throw new Error('copy failed')
-      }
+      await copyToClipboard(newKey.key)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
     } catch {
@@ -226,6 +214,21 @@ export default function Keys() {
                   <tr key={record.id}>
                     <td>
                       <strong>{record.name}</strong>
+                      <div className="key-tags">
+                        <span
+                          className={`source-badge ${record.source === 'self_service' ? 'self' : 'admin'}`}
+                        >
+                          {record.source === 'self_service' ? '自助申请' : '管理员'}
+                        </span>
+                        {record.purpose && (
+                          <span className="key-purpose" title={record.purpose}>
+                            {record.purpose}
+                          </span>
+                        )}
+                      </div>
+                      {record.created_ip && (
+                        <div className="key-ip">申请 IP：{record.created_ip}</div>
+                      )}
                     </td>
                     <td className="mono">{record.key_prefix}••••••</td>
                     <td>
