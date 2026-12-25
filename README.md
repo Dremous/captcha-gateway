@@ -43,7 +43,7 @@ docker run -d --name captcha-gateway --restart unless-stopped \
   ghcr.io/dremous/captcha-gateway:latest
 ```
 
-管理后台地址：`http://<服务器IP>:8000/admin`。
+根路径 `http://<服务器IP>:8000/` 是导航页，管理后台地址：`http://<服务器IP>:8000/admin`。
 
 ### 手动
 
@@ -67,7 +67,7 @@ ADMIN_PASSWORD=你的管理密码 GRID_MODEL_DIR=$PWD/models/clip-vit-base-patch
 
 ## 接入配置
 
-在上游业务系统中勾选「自定义接口」，接口地址填 `http://<服务器IP>:8000/`（路径不限，任意子路径也受理），API Key 与服务端 `API_KEY` 一致。等价 YAML：
+在上游业务系统中勾选「自定义接口」，接口地址填 `http://<服务器IP>:8000/solve`，API Key 与服务端 `API_KEY` 一致。等价 YAML：
 
 ```yaml
 captcha:
@@ -75,7 +75,7 @@ captcha:
   channels:
     - provider: custom
       enable: true
-      url: "http://<服务器IP>:8000/"
+      url: "http://<服务器IP>:8000/solve"
       api_key: "你的密钥"
       timeout: 120
 ```
@@ -126,7 +126,7 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 
 说明：
 
-- 免鉴权只作用于打码接口 `/` 与任意子路径；`/admin` 和 `/api/admin` 始终要求管理员登录，不受影响。
+- 免鉴权只作用于打码接口 `/solve`（含 `/solve/`）；`/` 导航页、`/admin` 和 `/api/admin` 始终不在免鉴权范围内。
 - 只按实际 TCP 连接来源 IP 判断，不读取可伪造的 `X-Forwarded-For`；服务放在反向代理后时，看到的是代理地址，应把代理地址/子网加入白名单或让代理透传连接信息。
 - 命中免鉴权的请求在记录中 Key 名称显示为「本机免鉴权」或「IP 白名单免鉴权」，不占用任何 API Key 计数。
 - Docker 默认 `-p 8000:8000` 端口映射下，宿主机访问容器端口时来源 IP 通常是 Docker 网桥网关（如 `172.17.0.1`），不会被识别为回环地址。需要本机免鉴权时，可使用 `--network host` 运行容器，或在后台把对应 Docker 子网（如 `172.17.0.0/16`）加入白名单；注意只放行可信子网。
@@ -232,7 +232,7 @@ docker run -d --name captcha-test -p 8000:8000 -e API_KEY=test \
 
 ```bash
 curl -H "X-API-Key: test" \
-  "http://127.0.0.1:8000/?version=4&captcha_id=54088bb07d2df3c46b79f80300b0abbe&risk_type=slide"
+  "http://127.0.0.1:8000/solve?version=4&captcha_id=54088bb07d2df3c46b79f80300b0abbe&risk_type=slide"
 ```
 
 期望返回 `"code":0` 且 `data` 内含 `lot_number / captcha_output / pass_token / gen_time` 等五字段（通常 1–5 秒）。演示 `captcha_id` 若失效，从演示页 F12 的 `/load` 请求里重新取。顺带可验证错误路径：去掉或改错 `X-API-Key` 应得 `40101`，把 `version` 改成 `9` 应得 `40002`。
@@ -241,8 +241,8 @@ curl -H "X-API-Key: test" \
 
 ### 3. 接入上游业务系统做端到端测试
 
-1. 把服务部署到上游系统能访问的地址（同机 Docker 直接用 `http://宿主机IP:8000/`）
-2. 上游系统勾选「自定义接口」：地址填 `http://<IP>:8000/`，API Key 与服务端 `API_KEY` 一致
+1. 把服务部署到上游系统能访问的地址（同机 Docker 直接用 `http://宿主机IP:8000/solve`）
+2. 上游系统勾选「自定义接口」：地址填 `http://<IP>:8000/solve`，API Key 与服务端 `API_KEY` 一致
 3. 触发一次会下发验证码的任务；服务端日志出现 `[request_id] 开始识别 version=3/4` 即说明上游系统已按规范调到本服务，随后看识别成功日志及上游任务结果
 4. 上游业务不一定每次下发验证码；没触发时只能验证到前两步
 

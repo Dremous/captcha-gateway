@@ -30,7 +30,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from admin import router as admin_router
 from public import router as public_router
+from landing import render_landing
 import access
+import public
 import storage
 
 # ---------------- 配置 ----------------
@@ -453,7 +455,13 @@ async def webui_page():
 
 
 # ---------------- 主入口 ----------------
-# 路径不限：客户端按填写的完整地址原样请求，因此根路径与任意子路径都受理。
+# 根路径返回导航页，打码接口固定为 /solve（兼容 /solve/）。
+
+
+@app.get("/")
+async def landing_page():
+    return HTMLResponse(render_landing(public.SELF_SERVICE_ENABLED))
+
 
 def auth_bypass_reason(client_ip: str | None) -> str | None:
     return access.bypass_reason(client_ip)
@@ -475,9 +483,9 @@ def _authenticate_api_key(provided: str | None) -> tuple[bool, dict | None, bool
     return False, None, True
 
 
-@app.get("/")
-@app.get("/{path:path}")
-async def solve(request: Request, path: str = ""):
+@app.get("/solve")
+@app.get("/solve/")
+async def solve(request: Request):
     started = time.monotonic()
     rid = uuid.uuid4().hex[:16]
     q = request.query_params

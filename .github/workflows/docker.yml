@@ -52,7 +52,7 @@ jobs:
           fi
           docker run -d --name captcha-ci -p 8000:8000 -e MOCK_MODE=1 "$IMAGE"
           for i in $(seq 1 30); do
-            if curl -sf "http://127.0.0.1:8000/?gt=g&challenge=c" | grep -q '"code":0'; then
+            if curl -sf "http://127.0.0.1:8000/solve?gt=g&challenge=c" | grep -q '"code":0'; then
               echo "container startup check: OK"
               exit 0
             fi

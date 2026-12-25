@@ -134,18 +134,16 @@ async def run():
         )
 
     async with client_for("10.9.0.3") as caller:
-        r = await caller.get("/", params={"gt": "g", "challenge": "c"})
+        r = await caller.get("/solve", params={"gt": "g", "challenge": "c"})
         check("未携带 Key 访问打码接口返回 40101", r.json()["code"] == 40101)
-        r = await caller.get(
-            "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": key1}
+        r = await caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": key1}
         )
         check(
             "自助申请的 Key 可以调用打码接口",
             r.status_code == 200 and r.json()["code"] == 0,
             str(r.json()),
         )
-        r = await caller.get(
-            "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": key2}
+        r = await caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": key2}
         )
         check("第二个自助 Key 可以调用打码接口", r.status_code == 200 and r.json()["code"] == 0)
 
@@ -185,8 +183,7 @@ async def run():
         )
 
     async with client_for("10.9.0.4") as disabled_caller:
-        r = await disabled_caller.get(
-            "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": key2}
+        r = await disabled_caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": key2}
         )
         check("被停用的自助 Key 返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
 
@@ -197,8 +194,7 @@ async def run():
         check("管理员可以撤销自助 Key", r.status_code == 200 and r.json().get("ok") is True)
 
     async with client_for("10.9.0.6") as revoked_caller:
-        r = await revoked_caller.get(
-            "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": key2}
+        r = await revoked_caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": key2}
         )
         check("被撤销的自助 Key 返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
 

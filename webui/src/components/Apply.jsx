@@ -72,7 +72,7 @@ export default function Apply() {
   }
 
   const exampleKey = result?.key || '你的APIKey'
-  const exampleUrl = `${window.location.origin}/?version=4&captcha_id=你的captcha_id&risk_type=slide`
+  const exampleUrl = `${window.location.origin}/solve?version=4&captcha_id=你的captcha_id&risk_type=slide`
 
   return (
     <div className="login-page">
@@ -196,7 +196,7 @@ export default function Apply() {
           <div className="apply-usage-title">调用示例</div>
           <p>拿到 Key 后，在请求头中携带它调用打码接口：</p>
           <pre>{`curl -H "X-API-Key: ${exampleKey}" \\\n  "${exampleUrl}"`}</pre>
-          <p className="apply-usage-note">接口路径不限，可替换为你的上游系统配置的完整地址。</p>
+          <p className="apply-usage-note">接口地址固定为 <code>/solve</code>，请保持路径一致。</p>
         </div>
 
         <div className="login-foot">

@@ -101,15 +101,13 @@ async def run():
 
         # 3. 用新 Key 调用打码接口
         async with client_for("10.1.0.2") as caller:
-            r = await caller.get("/", params={"gt": "g", "challenge": "c"})
+            r = await caller.get("/solve", params={"gt": "g", "challenge": "c"})
             check("未携带 Key 返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
-            r = await caller.get(
-                "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": "wrong"}
+            r = await caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": "wrong"}
             )
             check("错误 Key 返回 40101", r.json()["code"] == 40101)
 
-            r = await caller.get(
-                "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": full_key}
+            r = await caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": full_key}
             )
             check(
                 "使用 WebUI 下发的 Key 识别成功",
@@ -118,8 +116,7 @@ async def run():
             )
 
             # 参数缺失也记入日志，便于后台排查
-            r = await caller.get(
-                "/", params={"version": "3", "gt": "g"}, headers={"X-API-Key": full_key}
+            r = await caller.get("/solve", params={"version": "3", "gt": "g"}, headers={"X-API-Key": full_key}
             )
             check("缺参请求返回 40001", r.json()["code"] == 40001)
 
@@ -230,8 +227,7 @@ async def run():
         r = await admin.post(f"/api/admin/keys/{key_id}/toggle", json={"enabled": False})
         check("停用 Key 成功", r.status_code == 200 and r.json()["record"]["enabled"] is False)
         async with client_for("10.1.0.3") as caller:
-            r = await caller.get(
-                "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": full_key}
+            r = await caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": full_key}
             )
             check("停用后的 Key 返回 40101", r.json()["code"] == 40101)
 
@@ -246,8 +242,7 @@ async def run():
         r = await admin.delete(f"/api/admin/keys/{key_id}")
         check("撤销 Key 成功", r.status_code == 200 and r.json()["ok"] is True)
         async with client_for("10.1.0.4") as caller:
-            r = await caller.get(
-                "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": full_key}
+            r = await caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": full_key}
             )
             check("撤销后的 Key 返回 40101", r.json()["code"] == 40101)
         r = await admin.delete(f"/api/admin/keys/{second_id}")
@@ -255,8 +250,7 @@ async def run():
         r = await admin.get("/api/admin/me")
         check("无可用 Key 后回到开放模式", r.json()["auth_enabled"] is False)
         async with client_for("10.1.0.5") as caller:
-            r = await caller.get(
-                "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": second_key}
+            r = await caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": second_key}
             )
             check("开放模式下请求可正常识别", r.status_code == 200 and r.json()["code"] == 0)
 

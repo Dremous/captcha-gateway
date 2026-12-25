@@ -47,7 +47,7 @@ def client_for(ip: str) -> httpx.AsyncClient:
 
 async def solve_request(ip: str, headers: dict | None = None):
     async with client_for(ip) as caller:
-        return await caller.get("/", params={"gt": "g", "challenge": "c"}, headers=headers)
+        return await caller.get("/solve", params={"gt": "g", "challenge": "c"}, headers=headers)
 
 
 async def run():
