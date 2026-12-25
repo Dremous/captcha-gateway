@@ -25,6 +25,7 @@ from gtlv.client import Client, Validation, _LOCAL_SOLVE_ERRORS, _RetryableSolve
 from gtlv.crypto import _click_key, _environment, _encrypt_payload
 from gtlv.exceptions import ProtocolError, SolverRequiredError, UnsupportedCaptchaTypeError
 
+from blocking import run_blocking
 from errors import SolveFailure
 
 
@@ -208,7 +209,7 @@ class NineAwareClient(Client):
                 self.last_solver = "playwright"
                 self.last_stage = "load"
                 self.last_challenge_expired = False
-                result = await asyncio.to_thread(
+                result = await run_blocking(
                     solve_slide_with_playwright, gt, challenge
                 )
                 if result.get("success") and result.get("validate"):
@@ -273,7 +274,7 @@ class NineAwareClient(Client):
         image = await self._download(image_url)
         self.last_stage = "recognize"
         try:
-            result = await asyncio.to_thread(solver.solve, image)
+            result = await run_blocking(solver.solve, image)
         except _LOCAL_SOLVE_ERRORS as exc:
             raise _RetryableSolveError() from exc
         coords = list(result.coords)

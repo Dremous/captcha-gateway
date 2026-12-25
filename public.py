@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
@@ -30,7 +31,7 @@ def _error(message: str, status_code: int = 400) -> JSONResponse:
 
 @router.get("/status")
 async def public_status():
-    settings = access.get_settings()
+    settings = await asyncio.to_thread(access.get_settings)
     public_base_url = settings.get("public_base_url", "")
     return {
         "ok": True,
@@ -63,7 +64,8 @@ async def apply_key(request: Request):
         return _error("用途说明不能超过 200 个字符", 400)
 
     client_ip = request.client.host if request.client else "unknown"
-    record, full_key = storage.create_self_service_key(
+    record, full_key = await asyncio.to_thread(
+        storage.create_self_service_key,
         name,
         purpose,
         client_ip,

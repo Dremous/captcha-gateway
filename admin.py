@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import secrets
 import threading
@@ -92,6 +93,12 @@ def _error(message: str, status_code: int = 400) -> JSONResponse:
     return JSONResponse({"ok": False, "error": message}, status_code=status_code)
 
 
+async def _auth_enabled() -> bool:
+    if os.getenv("API_KEY", "").strip():
+        return True
+    return bool(await asyncio.to_thread(storage.has_any_keys))
+
+
 async def _json_body(request: Request) -> dict[str, Any] | None:
     try:
         data = await request.json()
@@ -150,7 +157,7 @@ async def logout(request: Request):
 async def me(request: Request):
     if not _is_admin(request):
         return _unauthorized()
-    auth_enabled = bool(os.getenv("API_KEY", "").strip() or storage.has_any_keys())
+    auth_enabled = await _auth_enabled()
     return {"ok": True, "username": ADMIN_USERNAME, "auth_enabled": auth_enabled}
 
 
@@ -158,7 +165,8 @@ async def me(request: Request):
 async def settings_get(request: Request):
     if not _is_admin(request):
         return _unauthorized()
-    return {"ok": True, "settings": access.get_settings()}
+    settings = await asyncio.to_thread(access.get_settings)
+    return {"ok": True, "settings": settings}
 
 
 @router.put("/settings")
@@ -187,7 +195,7 @@ async def settings_update(request: Request):
             if not isinstance(base_value, str):
                 raise ValueError("public_base_url 必须是字符串")
             kwargs["public_base_url"] = base_value
-        settings = access.update_settings(**kwargs)
+        settings = await asyncio.to_thread(access.update_settings, **kwargs)
     except ValueError as exc:
         return _error(str(exc), 400)
     return {"ok": True, "settings": settings}
@@ -197,7 +205,8 @@ async def settings_update(request: Request):
 async def keys_list(request: Request):
     if not _is_admin(request):
         return _unauthorized()
-    return {"ok": True, "keys": storage.list_api_keys()}
+    keys = await asyncio.to_thread(storage.list_api_keys)
+    return {"ok": True, "keys": keys}
 
 
 @router.post("/keys")
@@ -210,7 +219,7 @@ async def keys_create(request: Request):
         return _error("请填写 Key 名称")
     if len(name) > 64:
         return _error("Key 名称不能超过 64 个字符")
-    record, full_key = storage.create_api_key(name)
+    record, full_key = await asyncio.to_thread(storage.create_api_key, name)
     return {"ok": True, "key": full_key, "record": record}
 
 
@@ -220,7 +229,7 @@ async def keys_toggle(key_id: int, request: Request):
         return _unauthorized()
     body = await _json_body(request)
     enabled = bool((body or {}).get("enabled", True))
-    record = storage.set_api_key_enabled(key_id, enabled)
+    record = await asyncio.to_thread(storage.set_api_key_enabled, key_id, enabled)
     if record is None:
         return _error("API Key 不存在", 404)
     return {"ok": True, "record": record}
@@ -230,7 +239,8 @@ async def keys_toggle(key_id: int, request: Request):
 async def keys_delete(key_id: int, request: Request):
     if not _is_admin(request):
         return _unauthorized()
-    if not storage.delete_api_key(key_id):
+    deleted = await asyncio.to_thread(storage.delete_api_key, key_id)
+    if not deleted:
         return _error("API Key 不存在", 404)
     return {"ok": True}
 
@@ -239,8 +249,8 @@ async def keys_delete(key_id: int, request: Request):
 async def stats_overview(request: Request):
     if not _is_admin(request):
         return _unauthorized()
-    data = storage.overview()
-    data["auth_enabled"] = bool(os.getenv("API_KEY", "").strip() or storage.has_any_keys())
+    data = await asyncio.to_thread(storage.overview)
+    data["auth_enabled"] = await _auth_enabled()
     return {"ok": True, **data}
 
 
@@ -250,7 +260,8 @@ async def stats_timeseries(request: Request, range: str = "24h"):
         return _unauthorized()
     if range not in ("24h", "7d"):
         range = "24h"
-    return {"ok": True, **storage.timeseries(range)}
+    data = await asyncio.to_thread(storage.timeseries, range)
+    return {"ok": True, **data}
 
 
 @router.get("/requests")
@@ -267,7 +278,8 @@ async def requests_list(
         return _unauthorized()
     if scope and scope not in ("attempted", "invalid", "all"):
         return _error("scope 参数只能是 attempted、invalid 或 all")
-    data = storage.list_requests(
+    data = await asyncio.to_thread(
+        storage.list_requests,
         limit=limit,
         offset=offset,
         version=version or None,

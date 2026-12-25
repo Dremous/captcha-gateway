@@ -19,6 +19,7 @@ import json
 import logging
 import math
 import os
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -273,31 +274,61 @@ class ClipBackbone:
         self.model_dir = Path(model_dir)
         if auto_download:
             ensure_model_files(model_name, self.model_dir)
-        required = [self.model_dir / name for name in spec["files"]]
-        missing = [str(p) for p in required if not p.exists()]
-        if missing:
-            raise FileNotFoundError(f"缺少九宫格模型文件: {', '.join(missing)}")
+        vision_path = self.model_dir / "vision_model.onnx"
+        if not vision_path.exists():
+            raise FileNotFoundError(f"缺少九宫格模型文件: {vision_path}")
 
         import onnxruntime as ort
-        from tokenizers import Tokenizer
 
+        self._ort = ort
+        self._ort_threads = int(os.getenv("GRID_ORT_THREADS", "2"))
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = int(os.getenv("GRID_ORT_THREADS", "2"))
+        opts.intra_op_num_threads = self._ort_threads
         opts.inter_op_num_threads = 1
         self._vision = ort.InferenceSession(
-            str(self.model_dir / "vision_model.onnx"),
+            str(vision_path),
             sess_options=opts,
             providers=["CPUExecutionProvider"],
         )
-        self._text = ort.InferenceSession(
-            str(self.model_dir / "text_model.onnx"),
-            sess_options=opts,
-            providers=["CPUExecutionProvider"],
-        )
-        # tokenizers 1.x 移除了 enable_truncation 等方法；这里直接编码后按 max_len 截断
-        self._tokenizer = Tokenizer.from_file(str(self.model_dir / "tokenizer.json"))
+        # 文本模型与 tokenizer 首次真正需要时再加载；预计算文本向量缓存命中时不占用内存。
+        self._text = None
+        self._tokenizer = None
+        self._text_lock = threading.Lock()
         self._mean = np.asarray(spec["mean"], dtype=np.float32)
         self._std = np.asarray(spec["std"], dtype=np.float32)
+
+    def _ensure_text(self):
+        """按需加载 CLIP 文本 ONNX 模型与 tokenizer（双检锁保证线程安全）。"""
+        if self._text is not None and self._tokenizer is not None:
+            return self._text, self._tokenizer
+        with self._text_lock:
+            if self._text is None or self._tokenizer is None:
+                text_path = self.model_dir / "text_model.onnx"
+                tokenizer_path = self.model_dir / "tokenizer.json"
+                missing = [
+                    str(path)
+                    for path in (text_path, tokenizer_path)
+                    if not path.exists()
+                ]
+                if missing:
+                    raise FileNotFoundError(
+                        f"缺少九宫格文本模型文件: {', '.join(missing)}"
+                    )
+                from tokenizers import Tokenizer
+
+                opts = self._ort.SessionOptions()
+                opts.intra_op_num_threads = self._ort_threads
+                opts.inter_op_num_threads = 1
+                session = self._ort.InferenceSession(
+                    str(text_path),
+                    sess_options=opts,
+                    providers=["CPUExecutionProvider"],
+                )
+                # tokenizers 1.x 移除了 enable_truncation 等方法；这里直接编码后按 max_len 截断
+                tokenizer = Tokenizer.from_file(str(tokenizer_path))
+                self._text = session
+                self._tokenizer = tokenizer
+        return self._text, self._tokenizer
 
     def _preprocess(self, images: Sequence[Image.Image]) -> np.ndarray:
         arrs = []
@@ -344,12 +375,16 @@ class ClipBackbone:
             out.append(self._normalize(emb))
         return np.concatenate(out, axis=0)
 
-    def _tokenize(self, texts: Sequence[str]) -> tuple[np.ndarray, np.ndarray]:
+    def _tokenize(
+        self, texts: Sequence[str], tokenizer=None
+    ) -> tuple[np.ndarray, np.ndarray]:
+        if tokenizer is None:
+            _, tokenizer = self._ensure_text()
         max_len = int(self.spec["max_len"])
         pad_id = int(self.spec["pad_id"])
         ids = np.full((len(texts), max_len), pad_id, dtype=np.int64)
         mask = np.zeros((len(texts), max_len), dtype=np.int64)
-        encodings = self._tokenizer.encode_batch(list(texts))
+        encodings = tokenizer.encode_batch(list(texts))
         for i, enc in enumerate(encodings):
             seq = enc.ids[:max_len]
             ids[i, : len(seq)] = seq
@@ -357,20 +392,21 @@ class ClipBackbone:
         return ids, mask
 
     def embed_texts(self, texts: Sequence[str], batch_size: int = 32) -> np.ndarray:
+        text_session, tokenizer = self._ensure_text()
         out = []
         for start in range(0, len(texts), batch_size):
-            ids, mask = self._tokenize(texts[start:start + batch_size])
+            ids, mask = self._tokenize(texts[start:start + batch_size], tokenizer)
             feeds = {}
-            for inp in self._text.get_inputs():
+            for inp in text_session.get_inputs():
                 name = inp.name.lower()
                 if "input_ids" in name:
                     feeds[inp.name] = ids
                 elif "attention_mask" in name:
                     feeds[inp.name] = mask
             if not feeds:
-                feeds[self._text.get_inputs()[0].name] = ids
-            outputs = self._text.run(None, feeds)
-            emb = self._pick_output(self._text, outputs, "embed")
+                feeds[text_session.get_inputs()[0].name] = ids
+            outputs = text_session.run(None, feeds)
+            emb = self._pick_output(text_session, outputs, "embed")
             out.append(self._normalize(emb))
         return np.concatenate(out, axis=0)
 
@@ -538,7 +574,13 @@ class GridSolver:
         *,
         method: str | None = None,
         temperature: float | None = None,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[list[tuple[str, float]]]]:
+        include_top_labels: bool = True,
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        list[list[tuple[str, float]]] | None,
+    ]:
         method = method or self.method
         temp = float(self.temperature if temperature is None else temperature)
         prompt_probs = _softmax(encoded["prompt_cos"] * temp)
@@ -551,11 +593,13 @@ class GridSolver:
             scores = encoded["direct"]
         else:
             raise ValueError(f"unknown grid score method: {method}")
-        top_idx = np.argsort(-cell_probs, axis=1)[:, :3]
-        top_labels = [
-            [(self.labels[j], float(cell_probs[i, j])) for j in top_idx[i]]
-            for i in range(cell_probs.shape[0])
-        ]
+        top_labels = None
+        if include_top_labels:
+            top_idx = np.argsort(-cell_probs, axis=1)[:, :3]
+            top_labels = [
+                [(self.labels[j], float(cell_probs[i, j])) for j in top_idx[i]]
+                for i in range(cell_probs.shape[0])
+            ]
         return (
             scores.astype(np.float64),
             prompt_probs,
@@ -563,9 +607,11 @@ class GridSolver:
             top_labels,
         )
 
-    def solve(self, image: bytes):
+    def solve(self, image: bytes, *, include_details: bool = False):
         encoded = self.encode_grid(image)
-        scores, prompt_probs, _, top_labels = self.scores_from_encoded(encoded)
+        scores, prompt_probs, _, top_labels = self.scores_from_encoded(
+            encoded, include_top_labels=include_details
+        )
         selected = select_matches(
             scores, self.threshold, self.max_matches, mode=self.threshold_mode
         )
@@ -577,32 +623,35 @@ class GridSolver:
         selected_min = min(float(scores[i]) for i in selected)
         rest = [float(scores[i]) for i in range(len(scores)) if i not in selected_set]
         margin = selected_min - max(rest) if rest else selected_min
-        prompt_top = [
-            {"label": self.labels[j], "prob": round(float(prompt_probs[j]), 4)}
-            for j in np.argsort(-prompt_probs)[:5]
-        ]
-        details = {
-            "solver": "grid",
-            "model": self.model_name,
-            "method": self.method,
-            "temperature": self.temperature,
-            "threshold": self.threshold,
-            "threshold_mode": self.threshold_mode,
-            "matched": selected,
-            "scores": [round(float(x), 4) for x in scores],
-            "margin": round(float(margin), 4),
-            "prompt_top": prompt_top,
-            "cells": [
-                {
-                    "index": i,
-                    "top": [
-                        {"label": label, "prob": round(prob, 4)}
-                        for label, prob in top_labels[i]
-                    ],
-                }
-                for i in range(len(scores))
-            ],
-        }
+        details = None
+        if include_details:
+            prompt_top = [
+                {"label": self.labels[j], "prob": round(float(prompt_probs[j]), 4)}
+                for j in np.argsort(-prompt_probs)[:5]
+            ]
+            top_labels = top_labels or []
+            details = {
+                "solver": "grid",
+                "model": self.model_name,
+                "method": self.method,
+                "temperature": self.temperature,
+                "threshold": self.threshold,
+                "threshold_mode": self.threshold_mode,
+                "matched": selected,
+                "scores": [round(float(x), 4) for x in scores],
+                "margin": round(float(margin), 4),
+                "prompt_top": prompt_top,
+                "cells": [
+                    {
+                        "index": i,
+                        "top": [
+                            {"label": label, "prob": round(prob, 4)}
+                            for label, prob in (top_labels[i] if i < len(top_labels) else [])
+                        ],
+                    }
+                    for i in range(len(scores))
+                ],
+            }
         # nine 题型的 a 参数需要 1 基 col_row，保留 0 基格子索引供协议层编码。
         return GridClickResult(
             coords=coords,
@@ -618,15 +667,25 @@ class GridSolver:
 class HybridClickSolver:
     """九宫格题型走 GridSolver，其余题型回退原 gtlv.Solver。"""
 
-    def __init__(self, grid_solver: GridSolver | None = None, classic_solver=None):
+    def __init__(
+        self,
+        grid_solver: GridSolver | None = None,
+        classic_solver=None,
+        *,
+        include_details: bool = False,
+    ):
         self._grid = grid_solver
         self._classic = classic_solver
+        self.include_details = include_details
         self.last_details = None
 
     def solve(self, image: bytes):
         if self._grid is not None:
             try:
-                result = self._grid.solve(image)
+                if self.include_details and isinstance(self._grid, GridSolver):
+                    result = self._grid.solve(image, include_details=True)
+                else:
+                    result = self._grid.solve(image)
                 details = getattr(result, "details", None)
                 if details is None:
                     details = getattr(self._grid, "last_details", None)

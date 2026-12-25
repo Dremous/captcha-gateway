@@ -7,11 +7,14 @@
 
 from __future__ import annotations
 
+import atexit
+import concurrent.futures
 import html
 import json
 import os
 import random
 import shutil
+import threading
 import time
 
 DEFAULT_LOADER_JS = "https://static.geetest.com/static/js/gt.0.4.9.js"
@@ -222,6 +225,305 @@ def _empty_result() -> dict:
     }
 
 
+
+_browser_executor: concurrent.futures.ThreadPoolExecutor | None = None
+_browser_executor_lock = threading.Lock()
+_browser_session = None  # 仅在专用浏览器工作线程内访问
+
+_LAUNCH_ARGS = [
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu",
+    "--disable-software-rasterizer",
+    "--js-flags=--max-old-space-size=128",
+    "--disable-extensions",
+    "--disable-background-networking",
+    "--disable-sync",
+    "--disable-translate",
+    "--no-first-run",
+    "--disable-blink-features=AutomationControlled",
+    "--mute-audio",
+]
+
+_INIT_SCRIPT = """
+Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN', 'zh', 'en'] });
+window.chrome = { runtime: {} };
+"""
+
+
+class _BrowserSession:
+    """持久化 Chromium 会话，只在专用浏览器工作线程内访问。"""
+
+    def __init__(self):
+        self._pw_manager = None
+        self._pw = None
+        self._browser = None
+        self._launch_key: tuple[bool, str] | None = None
+
+    def _close_browser(self) -> None:
+        browser, self._browser = self._browser, None
+        self._launch_key = None
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        self._close_browser()
+        manager, self._pw_manager = self._pw_manager, None
+        self._pw = None
+        if manager is not None:
+            try:
+                manager.__exit__(None, None, None)
+            except Exception:
+                pass
+
+    def _ensure_browser(self, headless: bool, executable_path: str | None):
+        key = (bool(headless), executable_path or "")
+        browser = self._browser
+        if browser is not None:
+            connected = True
+            checker = getattr(browser, "is_connected", None)
+            if callable(checker):
+                try:
+                    connected = bool(checker())
+                except Exception:
+                    connected = False
+            if connected and self._launch_key == key:
+                return browser
+            self._close_browser()
+        if self._pw is None:
+            manager = _sync_playwright()
+            pw = manager.__enter__()
+            self._pw_manager = manager
+            self._pw = pw
+        launch_kwargs: dict = {"headless": bool(headless), "args": list(_LAUNCH_ARGS)}
+        if executable_path:
+            launch_kwargs["executable_path"] = executable_path
+        try:
+            browser = self._pw.chromium.launch(**launch_kwargs)
+        except Exception:
+            self.close()
+            raise
+        self._browser = browser
+        self._launch_key = key
+        return browser
+
+    def solve(
+        self,
+        result: dict,
+        gt: str,
+        challenge: str,
+        cfg: dict[str, str],
+        headless: bool,
+        timeout_ms: int,
+        executable_path: str | None,
+    ) -> dict:
+        browser = self._ensure_browser(headless, executable_path)
+        ctx = None
+        try:
+            ctx = browser.new_context(
+                viewport={"width": 1280, "height": 900},
+                user_agent=UA,
+                locale="zh-CN",
+                timezone_id="Asia/Shanghai",
+            )
+            ctx.add_init_script(_INIT_SCRIPT)
+            page = ctx.new_page()
+            result["stage"] = "load_page"
+            page.set_content(
+                build_page_html(gt, challenge, cfg),
+                wait_until="domcontentloaded",
+                timeout=timeout_ms,
+            )
+            try:
+                page.wait_for_function(
+                    "window.__ready === true || window.__error !== null",
+                    timeout=min(timeout_ms, 15000),
+                )
+            except Exception:
+                pass
+            if page.evaluate("window.__error"):
+                result.update(
+                    {"stage": "captcha_error", "error": str(page.evaluate("window.__error"))}
+                )
+                return result
+            if not page.evaluate("window.__ready"):
+                result.update({"stage": "not_ready", "error": "验证码组件未就绪"})
+                return result
+
+            result["stage"] = "click_radar"
+            btn = page.locator(".geetest_radar_btn")
+            if btn.count() > 0:
+                try:
+                    btn.first.click(timeout=5000)
+                except Exception:
+                    pass
+
+            result["stage"] = "wait_slider"
+            try:
+                page.wait_for_selector(
+                    ".geetest_slider_button", state="visible", timeout=min(timeout_ms, 15000)
+                )
+            except Exception:
+                result.update({"stage": "no_slider", "error": "未出现滑块"})
+                return result
+
+            deadline = time.time() + timeout_ms / 1000.0
+            info = None
+            prev_left = None
+            stable = 0
+            while time.time() < deadline:
+                info = page.evaluate(_DETECT_JS)
+                if info and not info.get("error"):
+                    w, h = info.get("w", 0), info.get("h", 0)
+                    area = w * h
+                    painted = (
+                        info.get("fullNonZero", 0) >= area * 0.5
+                        and info.get("bgNonZero", 0) >= area * 0.4
+                    )
+                    if painted and info.get("count", 0) > 0 and info.get("left", -1) >= 0:
+                        if info.get("left") == prev_left:
+                            stable += 1
+                            if stable >= 2:
+                                break
+                        else:
+                            prev_left = info.get("left")
+                            stable = 0
+                time.sleep(0.3)
+            if not info or info.get("error") or info.get("left", -1) < 0:
+                result.update({"stage": "detect_failed", "error": f"缺口检测失败: {info}"})
+                return result
+
+            distance = round(info["left"] * info.get("scale", 1), 1)
+            result["distance"] = distance
+            result["stage"] = "drag"
+            box = page.locator(".geetest_slider_button").first.bounding_box()
+            if not box:
+                result.update({"stage": "no_slider", "error": "无法获取滑块位置"})
+                return result
+            sx = box["x"] + box["width"] / 2
+            sy = box["y"] + box["height"] / 2
+            page.mouse.move(sx, sy)
+            time.sleep(random.uniform(0.05, 0.12))
+            page.mouse.down()
+            time.sleep(random.uniform(0.04, 0.1))
+            last_t = 0.0
+            for x, dy, t in _human_track(distance):
+                page.mouse.move(sx + x, sy + dy, steps=1)
+                dt = t - last_t
+                last_t = t
+                if dt > 0:
+                    time.sleep(dt)
+            time.sleep(random.uniform(0.08, 0.18))
+            page.mouse.up()
+
+            result["stage"] = "wait_result"
+            try:
+                page.wait_for_function(
+                    "window.__result !== null || window.__error !== null", timeout=8000
+                )
+            except Exception:
+                pass
+            cap = page.evaluate("window.__result")
+            err = page.evaluate("window.__error")
+            if cap and cap.get("geetest_validate"):
+                result.update(
+                    {
+                        "success": True,
+                        "validate": cap.get("geetest_validate", ""),
+                        "challenge": cap.get("geetest_challenge", "") or challenge,
+                        "error": "",
+                        "stage": "success",
+                    }
+                )
+            else:
+                tip = ""
+                try:
+                    tip = page.locator(".geetest_result_title").first.inner_text(timeout=1000)
+                except Exception:
+                    pass
+                result.update(
+                    {
+                        "stage": "verify_failed",
+                        "error": str(err) if err else (tip or "验证未通过"),
+                        "challenge_expired": True,
+                    }
+                )
+            return result
+        finally:
+            if ctx is not None:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+
+
+def _get_browser_executor() -> concurrent.futures.ThreadPoolExecutor:
+    global _browser_executor
+    with _browser_executor_lock:
+        if _browser_executor is None:
+            _browser_executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="captcha-playwright",
+            )
+        return _browser_executor
+
+
+def _solve_slide_on_worker(
+    result: dict,
+    gt: str,
+    challenge: str,
+    cfg: dict[str, str],
+    headless: bool,
+    timeout_ms: int,
+    executable_path: str | None,
+) -> dict:
+    global _browser_session
+    try:
+        if _browser_session is None:
+            _browser_session = _BrowserSession()
+        return _browser_session.solve(
+            result, gt, challenge, cfg, headless, timeout_ms, executable_path
+        )
+    except Exception as exc:
+        if _browser_session is not None:
+            _browser_session.close()
+            _browser_session = None
+        result.update({"stage": "exception", "error": f"{type(exc).__name__}: {exc}"})
+        return result
+
+
+def _close_browser_in_worker() -> None:
+    global _browser_session
+    if _browser_session is not None:
+        _browser_session.close()
+        _browser_session = None
+
+
+def shutdown_browser_worker(*, wait: bool = True, timeout: float = 5.0) -> None:
+    """关闭常驻浏览器工作线程；主要供进程退出和测试清理使用。"""
+    global _browser_executor
+    with _browser_executor_lock:
+        executor = _browser_executor
+        _browser_executor = None
+    if executor is None:
+        return
+    try:
+        executor.submit(_close_browser_in_worker).result(timeout=timeout)
+    except Exception:
+        pass
+    try:
+        executor.shutdown(wait=wait, cancel_futures=True)
+    except Exception:
+        pass
+
+
+atexit.register(shutdown_browser_worker, wait=False, timeout=3.0)
+
+
 def solve_slide_with_playwright(
     gt: str,
     challenge: str,
@@ -247,166 +549,18 @@ def solve_slide_with_playwright(
         executable_path = _find_chrome()
 
     try:
-        with _sync_playwright() as p:
-            args = [
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-gpu",
-                "--disable-software-rasterizer",
-                "--js-flags=--max-old-space-size=128",
-                "--disable-extensions",
-                "--disable-background-networking",
-                "--disable-sync",
-                "--disable-translate",
-                "--no-first-run",
-                "--disable-blink-features=AutomationControlled",
-                "--mute-audio",
-            ]
-            launch_kwargs: dict = {"headless": headless, "args": args}
-            if executable_path:
-                launch_kwargs["executable_path"] = executable_path
-            browser = p.chromium.launch(**launch_kwargs)
-            try:
-                ctx = browser.new_context(
-                    viewport={"width": 1280, "height": 900},
-                    user_agent=UA,
-                    locale="zh-CN",
-                    timezone_id="Asia/Shanghai",
-                )
-                ctx.add_init_script(
-                    """
-                    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-                    Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN', 'zh', 'en'] });
-                    window.chrome = { runtime: {} };
-                    """
-                )
-                page = ctx.new_page()
-                result["stage"] = "load_page"
-                page.set_content(
-                    build_page_html(gt, challenge, cfg),
-                    wait_until="domcontentloaded",
-                    timeout=timeout_ms,
-                )
-                try:
-                    page.wait_for_function(
-                        "window.__ready === true || window.__error !== null",
-                        timeout=min(timeout_ms, 15000),
-                    )
-                except Exception:
-                    pass
-                if page.evaluate("window.__error"):
-                    result.update(
-                        {"stage": "captcha_error", "error": str(page.evaluate("window.__error"))}
-                    )
-                    return result
-                if not page.evaluate("window.__ready"):
-                    result.update({"stage": "not_ready", "error": "验证码组件未就绪"})
-                    return result
-
-                result["stage"] = "click_radar"
-                btn = page.locator(".geetest_radar_btn")
-                if btn.count() > 0:
-                    try:
-                        btn.first.click(timeout=5000)
-                    except Exception:
-                        pass
-
-                result["stage"] = "wait_slider"
-                try:
-                    page.wait_for_selector(
-                        ".geetest_slider_button", state="visible", timeout=min(timeout_ms, 15000)
-                    )
-                except Exception:
-                    result.update({"stage": "no_slider", "error": "未出现滑块"})
-                    return result
-
-                deadline = time.time() + timeout_ms / 1000.0
-                info = None
-                prev_left = None
-                stable = 0
-                while time.time() < deadline:
-                    info = page.evaluate(_DETECT_JS)
-                    if info and not info.get("error"):
-                        w, h = info.get("w", 0), info.get("h", 0)
-                        area = w * h
-                        painted = (
-                            info.get("fullNonZero", 0) >= area * 0.5
-                            and info.get("bgNonZero", 0) >= area * 0.4
-                        )
-                        if painted and info.get("count", 0) > 0 and info.get("left", -1) >= 0:
-                            if info.get("left") == prev_left:
-                                stable += 1
-                                if stable >= 2:
-                                    break
-                            else:
-                                prev_left = info.get("left")
-                                stable = 0
-                    time.sleep(0.3)
-                if not info or info.get("error") or info.get("left", -1) < 0:
-                    result.update({"stage": "detect_failed", "error": f"缺口检测失败: {info}"})
-                    return result
-
-                distance = round(info["left"] * info.get("scale", 1), 1)
-                result["distance"] = distance
-                result["stage"] = "drag"
-                box = page.locator(".geetest_slider_button").first.bounding_box()
-                if not box:
-                    result.update({"stage": "no_slider", "error": "无法获取滑块位置"})
-                    return result
-                sx = box["x"] + box["width"] / 2
-                sy = box["y"] + box["height"] / 2
-                page.mouse.move(sx, sy)
-                time.sleep(random.uniform(0.05, 0.12))
-                page.mouse.down()
-                time.sleep(random.uniform(0.04, 0.1))
-                last_t = 0.0
-                for x, dy, t in _human_track(distance):
-                    page.mouse.move(sx + x, sy + dy, steps=1)
-                    dt = t - last_t
-                    last_t = t
-                    if dt > 0:
-                        time.sleep(dt)
-                time.sleep(random.uniform(0.08, 0.18))
-                page.mouse.up()
-
-                result["stage"] = "wait_result"
-                try:
-                    page.wait_for_function(
-                        "window.__result !== null || window.__error !== null", timeout=8000
-                    )
-                except Exception:
-                    pass
-                cap = page.evaluate("window.__result")
-                err = page.evaluate("window.__error")
-                if cap and cap.get("geetest_validate"):
-                    result.update(
-                        {
-                            "success": True,
-                            "validate": cap.get("geetest_validate", ""),
-                            "challenge": cap.get("geetest_challenge", "") or challenge,
-                            "error": "",
-                            "stage": "success",
-                        }
-                    )
-                else:
-                    tip = ""
-                    try:
-                        tip = page.locator(".geetest_result_title").first.inner_text(timeout=1000)
-                    except Exception:
-                        pass
-                    result.update(
-                        {
-                            "stage": "verify_failed",
-                            "error": str(err) if err else (tip or "验证未通过"),
-                            "challenge_expired": True,
-                        }
-                    )
-                return result
-            finally:
-                try:
-                    browser.close()
-                except Exception:
-                    pass
+        executor = _get_browser_executor()
+        future = executor.submit(
+            _solve_slide_on_worker,
+            result,
+            gt,
+            challenge,
+            cfg,
+            bool(headless),
+            timeout_ms,
+            executable_path,
+        )
+        return future.result()
     except Exception as exc:
         result.update({"stage": "exception", "error": f"{type(exc).__name__}: {exc}"})
         return result

@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from admin import router as admin_router
+from blocking import run_blocking
 from public import router as public_router
 from landing import render_landing
 from errors import SolveFailure
@@ -180,6 +181,8 @@ class _CapturingClickSolver:
             from gtlv import Solver
 
             self._solver = Solver()
+        if hasattr(self._solver, "include_details") and not self._solver.include_details:
+            self._solver.include_details = True
         self._attempt += 1
         n = self._attempt
         image_name = f"click_{n:02d}{_image_ext(image)}"
@@ -283,7 +286,9 @@ def _build_click_solver(capture_dir: Path | None):
     if grid_solver is not None:
         from grid_solver import HybridClickSolver
 
-        solver = HybridClickSolver(grid_solver=grid_solver)
+        solver = HybridClickSolver(
+            grid_solver=grid_solver, include_details=capture_dir is not None
+        )
     else:
         from gtlv import Solver
 
@@ -311,7 +316,7 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
     from gt_nine import NineAwareClient
 
     capture_dir = _make_capture_dir(rid, gt, challenge)
-    click_solver = await asyncio.to_thread(_build_click_solver, capture_dir)
+    click_solver = await run_blocking(_build_click_solver, capture_dir)
     kwargs: dict = {"max_attempts": 3, "click_solver": click_solver}
     client_cls = NineAwareClient
     if capture_dir is not None:
@@ -538,7 +543,7 @@ async def health():
     database_ok = True
     database_error = None
     try:
-        storage.ping()
+        await asyncio.to_thread(storage.ping)
     except Exception as exc:
         database_ok = False
         database_error = type(exc).__name__

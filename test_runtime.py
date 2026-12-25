@@ -3,8 +3,10 @@
 import asyncio
 import json
 import os
+import sys
 import tempfile
 import threading
+import types
 from pathlib import Path
 
 _TMP = tempfile.TemporaryDirectory()
@@ -30,7 +32,9 @@ import access  # noqa: E402
 import admin  # noqa: E402
 import grid_solver as gs  # noqa: E402
 import main as m  # noqa: E402
+import slide_browser  # noqa: E402
 import storage  # noqa: E402
+from blocking import BlockingPool  # noqa: E402
 from rate_limit import SlidingWindowLimiter  # noqa: E402
 
 PASS, FAIL = 0, 0
@@ -160,24 +164,61 @@ def test_grid_details_race():
             )
             return {"layout": layout}
 
-        def scores_from_encoded(self, encoded, *, method=None, temperature=None):
+        def scores_from_encoded(
+            self,
+            encoded,
+            *,
+            method=None,
+            temperature=None,
+            include_top_labels=True,
+        ):
             import numpy as np
 
             scores = np.array([0.9, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1])
             prompt_probs = np.full(9, 1 / 9)
             cell_probs = np.tile(prompt_probs, (9, 1))
-            top_labels = [[("item", 0.11)] for _ in range(9)]
+            top_labels = (
+                [[("item", 0.11)] for _ in range(9)]
+                if include_top_labels
+                else None
+            )
             return scores, prompt_probs, cell_probs, top_labels
 
     stub = StubGrid()
     res = stub.solve(b"stub-image")
     check(
-        "GridSolver 将详情随结果返回且不写共享 last_details",
-        res.details is not None
-        and res.details.get("solver") == "grid"
-        and res.details.get("matched") == [0]
-        and not hasattr(stub, "last_details"),
+        "GridSolver 默认不生成详情且不写共享 last_details",
+        res.details is None and not hasattr(stub, "last_details"),
         str(getattr(res, "details", None)),
+    )
+    res_detail = stub.solve(b"stub-image", include_details=True)
+    check(
+        "GridSolver 仅在 include_details=True 时生成完整详情",
+        res_detail.details is not None
+        and res_detail.details.get("solver") == "grid"
+        and res_detail.details.get("matched") == [0]
+        and len(res_detail.details.get("prompt_top", [])) > 0
+        and len(res_detail.details.get("cells", [])) == 9
+        and not hasattr(stub, "last_details"),
+        str(getattr(res_detail, "details", None)),
+    )
+    hybrid_default = gs.HybridClickSolver(grid_solver=stub, classic_solver=object())
+    hybrid_default_result = hybrid_default.solve(b"stub-image")
+    check(
+        "HybridClickSolver 默认不开启详情",
+        hybrid_default_result.details is None and hybrid_default.last_details is None,
+        str(getattr(hybrid_default_result, "details", None)),
+    )
+    hybrid_detail = gs.HybridClickSolver(
+        grid_solver=stub, classic_solver=object(), include_details=True
+    )
+    hybrid_detail_result = hybrid_detail.solve(b"stub-image")
+    check(
+        "HybridClickSolver 捕获模式开启详情并保留 last_details",
+        hybrid_detail_result.details is not None
+        and hybrid_detail_result.details.get("matched") == [0]
+        and hybrid_detail.last_details == hybrid_detail_result.details,
+        str(hybrid_detail.last_details),
     )
 
     class LegacyGrid:
@@ -261,6 +302,92 @@ def test_grid_details_race():
         rec = json.loads((Path(tmp) / "click_01.json").read_text(encoding="utf-8"))
         check("样本记录优先使用结果携带的 details", rec.get("details") == {"request": "capture"}, str(rec))
 
+    with tempfile.TemporaryDirectory() as tmp:
+        cap_solver = gs.HybridClickSolver(grid_solver=stub, classic_solver=object())
+        cap = m._CapturingClickSolver(Path(tmp), solver=cap_solver)
+        cap.solve(b"\xff\xd8\xff\xe0img")
+        rec = json.loads((Path(tmp) / "click_01.json").read_text(encoding="utf-8"))
+        check(
+            "_CapturingClickSolver 自动开启 Hybrid 详情",
+            cap_solver.include_details is True
+            and rec.get("details", {}).get("matched") == [0],
+            str(rec),
+        )
+
+
+def test_clip_lazy_text():
+    old_ort = sys.modules.get("onnxruntime")
+    old_tok = sys.modules.get("tokenizers")
+    created = []
+
+    class FakeOptions:
+        pass
+
+    class FakeSession:
+        def __init__(self, path, sess_options=None, providers=None):
+            self.path = path
+            created.append(path)
+
+    fake_ort = types.ModuleType("onnxruntime")
+    fake_ort.SessionOptions = FakeOptions
+    fake_ort.InferenceSession = FakeSession
+    sys.modules["onnxruntime"] = fake_ort
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "vision_model.onnx").write_bytes(b"vision")
+            backbone = gs.ClipBackbone("clip-vit-base-patch32", root)
+            check(
+                "ClipBackbone 初始化只加载视觉模型",
+                backbone._text is None
+                and backbone._tokenizer is None
+                and len(created) == 1
+                and created[0].endswith("vision_model.onnx"),
+                str(created),
+            )
+            missing_text = False
+            try:
+                backbone._ensure_text()
+            except FileNotFoundError as exc:
+                missing_text = (
+                    "text_model.onnx" in str(exc) and "tokenizer.json" in str(exc)
+                )
+            check(
+                "文本模型懒加载缺失时给出明确错误且不提前加载",
+                missing_text and backbone._text is None and len(created) == 1,
+                str(created),
+            )
+            (root / "text_model.onnx").write_bytes(b"text")
+            (root / "tokenizer.json").write_bytes(b"{}")
+
+            class FakeTokenizer:
+                @classmethod
+                def from_file(cls, path):
+                    return cls()
+
+            fake_tokenizers = types.ModuleType("tokenizers")
+            fake_tokenizers.Tokenizer = FakeTokenizer
+            sys.modules["tokenizers"] = fake_tokenizers
+            session1, tokenizer1 = backbone._ensure_text()
+            session2, tokenizer2 = backbone._ensure_text()
+            check(
+                "文本模型仅在首次需要时加载一次",
+                session1 is session2
+                and tokenizer1 is tokenizer2
+                and len(created) == 2
+                and created[1].endswith("text_model.onnx"),
+                str(created),
+            )
+    finally:
+        if old_ort is None:
+            sys.modules.pop("onnxruntime", None)
+        else:
+            sys.modules["onnxruntime"] = old_ort
+        if old_tok is None:
+            sys.modules.pop("tokenizers", None)
+        else:
+            sys.modules["tokenizers"] = old_tok
+
 
 def test_async_logging():
     record, _ = storage.create_api_key("log-test-key")
@@ -311,6 +438,321 @@ def test_async_logging():
         check("无待写日志时 flush_pending 幂等", True)
     finally:
         storage.delete_api_key(record["id"])
+
+
+def test_playwright_browser_reuse():
+    old_available = slide_browser._playwright_available
+    old_sync = slide_browser._sync_playwright
+    old_ready = slide_browser._playwright_ready_cache
+    main_thread = threading.get_ident()
+    launch_threads = []
+    context_threads = []
+    browsers = []
+    managers = []
+
+    class FakePage:
+        def set_content(self, html, wait_until=None, timeout=None):
+            return None
+
+        def wait_for_function(self, script, timeout=None):
+            return None
+
+        def evaluate(self, script):
+            return None if script == "window.__error" else False
+
+        def locator(self, selector):
+            raise AssertionError("not reached")
+
+    class FakeContext:
+        def __init__(self, browser):
+            self.browser = browser
+            self.closed = False
+
+        def add_init_script(self, script):
+            context_threads.append(threading.get_ident())
+
+        def new_page(self):
+            if self.browser.fail_next_context:
+                self.browser.fail_next_context = False
+                raise RuntimeError("simulated browser crash")
+            return FakePage()
+
+        def close(self):
+            self.closed = True
+
+    class FakeBrowser:
+        def __init__(self):
+            self.connected = True
+            self.close_count = 0
+            self.contexts = []
+            self.fail_next_context = False
+
+        def is_connected(self):
+            return self.connected
+
+        def new_context(self, **kwargs):
+            ctx = FakeContext(self)
+            self.contexts.append(ctx)
+            return ctx
+
+        def close(self):
+            self.close_count += 1
+            self.connected = False
+
+    class FakeChromium:
+        def launch(self, **kwargs):
+            launch_threads.append(threading.get_ident())
+            browser = FakeBrowser()
+            browsers.append(browser)
+            return browser
+
+    class FakePlaywright:
+        def __init__(self):
+            self.chromium = FakeChromium()
+
+    class FakeManager:
+        def __init__(self):
+            self.playwright = FakePlaywright()
+            self.exited = False
+            managers.append(self)
+
+        def __enter__(self):
+            return self.playwright
+
+        def __exit__(self, exc_type, exc, tb):
+            self.exited = True
+            return False
+
+    def fake_sync_playwright():
+        return FakeManager()
+
+    try:
+        slide_browser.shutdown_browser_worker(wait=True)
+        slide_browser._playwright_available = True
+        slide_browser._sync_playwright = fake_sync_playwright
+        r1 = slide_browser.solve_slide_with_playwright("gt-1", "ch-1")
+        r2 = slide_browser.solve_slide_with_playwright("gt-2", "ch-2")
+        check(
+            "Playwright 兜底复用同一个浏览器进程",
+            r1.get("stage") == "not_ready"
+            and r2.get("stage") == "not_ready"
+            and len(browsers) == 1
+            and len(launch_threads) == 1
+            and len(browsers[0].contexts) == 2
+            and all(ctx.closed for ctx in browsers[0].contexts),
+            f"browsers={len(browsers)} stages={r1.get('stage')},{r2.get('stage')}",
+        )
+        check(
+            "Playwright 对象始终在专用工作线程中调用",
+            len(managers) == 1
+            and launch_threads[0] != main_thread
+            and all(tid == launch_threads[0] for tid in context_threads),
+            f"launch_threads={launch_threads} main={main_thread}",
+        )
+        browsers[0].connected = False
+        r3 = slide_browser.solve_slide_with_playwright("gt-3", "ch-3")
+        check(
+            "浏览器断开后自动重启并继续兜底",
+            r3.get("stage") == "not_ready"
+            and len(browsers) == 2
+            and browsers[0].close_count == 1
+            and len(browsers[1].contexts) == 1,
+            f"browsers={len(browsers)} stage={r3.get('stage')}",
+        )
+        browsers[1].fail_next_context = True
+        r4 = slide_browser.solve_slide_with_playwright("gt-4", "ch-4")
+        r5 = slide_browser.solve_slide_with_playwright("gt-5", "ch-5")
+        check(
+            "浏览器操作异常后自动关闭并重建会话",
+            r4.get("stage") == "exception"
+            and "simulated browser crash" in r4.get("error", "")
+            and r5.get("stage") == "not_ready"
+            and len(browsers) == 3
+            and browsers[1].close_count >= 1
+            and browsers[2].close_count == 0,
+            f"r4={r4.get('stage')} r5={r5.get('stage')} browsers={len(browsers)}",
+        )
+    finally:
+        slide_browser.shutdown_browser_worker(wait=True)
+        slide_browser._playwright_available = old_available
+        slide_browser._sync_playwright = old_sync
+        slide_browser._playwright_ready_cache = old_ready
+
+
+async def test_blocking_pool():
+    pool = BlockingPool(max_workers=1, thread_name_prefix="test-blocking")
+    first_started = threading.Event()
+    release_first = threading.Event()
+    second_started = threading.Event()
+    active = []
+    active_lock = threading.Lock()
+    peak = [0]
+
+    def enter(name):
+        with active_lock:
+            active.append(name)
+            peak[0] = max(peak[0], len(active))
+
+    def leave(name):
+        with active_lock:
+            if name in active:
+                active.remove(name)
+
+    def first():
+        enter("first")
+        first_started.set()
+        try:
+            if not release_first.wait(3):
+                raise RuntimeError("first timeout")
+            return "first"
+        finally:
+            leave("first")
+
+    def second():
+        enter("second")
+        second_started.set()
+        leave("second")
+        return "second"
+
+    try:
+        t1 = asyncio.create_task(pool.run(first))
+        started = await asyncio.to_thread(first_started.wait, 1.0)
+        check("阻塞任务池启动首个任务", started)
+        t1.cancel()
+        cancelled = False
+        try:
+            await t1
+        except asyncio.CancelledError:
+            cancelled = True
+        check("取消等待中的阻塞任务立即返回", cancelled)
+        t2 = asyncio.create_task(pool.run(second))
+        await asyncio.sleep(0.15)
+        check(
+            "取消/超时后旧线程结束前新任务不会突破并发上限",
+            not second_started.is_set() and not t2.done(),
+            f"second_started={second_started.is_set()} done={t2.done()}",
+        )
+        release_first.set()
+        result = await asyncio.wait_for(t2, timeout=2.0)
+        check(
+            "旧线程结束后排队的阻塞任务正常执行",
+            result == "second" and peak[0] == 1,
+            f"result={result} peak={peak[0]}",
+        )
+    finally:
+        release_first.set()
+        pool.shutdown(wait=True)
+
+    pool2 = BlockingPool(max_workers=1, thread_name_prefix="test-blocking-2")
+    block_started = threading.Event()
+    release_block = threading.Event()
+    third_started = threading.Event()
+
+    def blocker():
+        block_started.set()
+        if not release_block.wait(3):
+            raise RuntimeError("blocker timeout")
+        return "blocker"
+
+    def third():
+        third_started.set()
+        return "third"
+
+    try:
+        running = asyncio.create_task(pool2.run(blocker))
+        await asyncio.to_thread(block_started.wait, 1.0)
+        queued = asyncio.create_task(pool2.run(third))
+        await asyncio.sleep(0.05)
+        queued.cancel()
+        try:
+            await queued
+        except asyncio.CancelledError:
+            pass
+        release_block.set()
+        result_blocker = await asyncio.wait_for(running, timeout=2.0)
+        result_third = await asyncio.wait_for(pool2.run(third), timeout=2.0)
+        check(
+            "取消排队中的阻塞任务不影响后续任务",
+            result_blocker == "blocker"
+            and result_third == "third"
+            and third_started.is_set(),
+            f"blocker={result_blocker} third={result_third}",
+        )
+    finally:
+        release_block.set()
+        pool2.shutdown(wait=True)
+
+
+async def test_admin_db_offload():
+    orig_overview = storage.overview
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_overview():
+        started.set()
+        if not release.wait(5.0):
+            raise RuntimeError("overview release timeout")
+        return orig_overview()
+
+    storage.overview = slow_overview
+    task = None
+    try:
+        async with client_for("203.0.113.60", 12347) as admin_client:
+            r = await admin_client.post(
+                "/api/admin/login", json={"password": "runtime-admin-pass"}
+            )
+            check(
+                "后台下放线程测试登录成功",
+                r.status_code == 200 and r.json().get("ok") is True,
+                r.text,
+            )
+            task = asyncio.create_task(admin_client.get("/api/admin/stats/overview"))
+            entered = await asyncio.to_thread(started.wait, 2.0)
+            check("后台统计查询已进入工作线程", entered)
+            async with client_for("198.51.100.41", 12348) as caller:
+                try:
+                    r_solve = await asyncio.wait_for(
+                        caller.get(
+                            "/solve",
+                            params={"gt": "g", "challenge": "offload-ch"},
+                            headers={"X-API-Key": "runtime-test-key"},
+                        ),
+                        timeout=1.0,
+                    )
+                    solve_ok = (
+                        r_solve.status_code == 200
+                        and r_solve.json().get("code") == 0
+                    )
+                    detail = r_solve.text
+                except Exception as exc:
+                    solve_ok = False
+                    detail = repr(exc)
+                check(
+                    "管理后台同步数据库查询期间 /solve 不被阻塞",
+                    solve_ok,
+                    detail,
+                )
+            release.set()
+            r_overview = await asyncio.wait_for(task, timeout=3.0)
+            j = r_overview.json()
+            check(
+                "后台统计查询恢复后返回正常结果",
+                r_overview.status_code == 200
+                and j.get("ok") is True
+                and "all" in j
+                and j.get("auth_enabled") is True,
+                r_overview.text[:200],
+            )
+            task = None
+    finally:
+        release.set()
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except Exception:
+                pass
+        storage.overview = orig_overview
 
 
 async def test_api_integration():
@@ -435,7 +877,11 @@ async def run():
     test_settings_cache()
     test_key_cache()
     test_grid_details_race()
+    test_clip_lazy_text()
+    test_playwright_browser_reuse()
     test_async_logging()
+    await test_blocking_pool()
+    await test_admin_db_offload()
     await test_api_integration()
     await test_error_sanitization()
     await test_non_ascii_admin_password()
