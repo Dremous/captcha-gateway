@@ -16,6 +16,8 @@ services:
     environment:
       # 容器时区，默认 Asia/Shanghai
       TZ: "${TZ:-Asia/Shanghai}"
+      # v3 验证码样本保存目录；留空关闭，启用时可设为 /app/captures 并挂载下方目录
+      CAPTURE_DIR: "${CAPTURE_DIR:-}"
 
       # 固定调用 Key；留空则使用后台下发的 Key 或进入开放模式
       API_KEY: "${API_KEY:-}"
@@ -58,6 +60,7 @@ services:
       AUTH_FAIL_WINDOW: "${AUTH_FAIL_WINDOW:-60}"
     volumes:
       - captcha-data:/app/data
+      - ./captures:/app/captures
 
 volumes:
   captcha-data:
