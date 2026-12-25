@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections import deque
-import math
 import os
 import secrets
 import threading
@@ -13,6 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from rate_limit import SlidingWindowLimiter
 import access
 import storage
 
@@ -28,8 +27,7 @@ router = APIRouter(prefix="/api/admin")
 
 _sessions: dict[str, float] = {}
 _session_lock = threading.Lock()
-_login_failures: dict[str, deque[float]] = {}
-_login_lock = threading.Lock()
+_login_limiter = SlidingWindowLimiter(LOGIN_WINDOW_SECONDS, max_keys=2048)
 
 
 def _client_ip(request: Request) -> str:
@@ -39,42 +37,17 @@ def _client_ip(request: Request) -> str:
 def _login_retry_after(client_ip: str) -> int | None:
     if LOGIN_MAX_FAILURES <= 0:
         return None
-    now = time.monotonic()
-    with _login_lock:
-        failures = _login_failures.get(client_ip)
-        if not failures:
-            return None
-        while failures and now - failures[0] >= LOGIN_WINDOW_SECONDS:
-            failures.popleft()
-        if not failures:
-            _login_failures.pop(client_ip, None)
-            return None
-        if len(failures) >= LOGIN_MAX_FAILURES:
-            return max(1, math.ceil(LOGIN_WINDOW_SECONDS - (now - failures[0])))
-    return None
+    return _login_limiter.retry_after(client_ip, LOGIN_MAX_FAILURES)
 
 
 def _record_login_failure(client_ip: str) -> None:
     if LOGIN_MAX_FAILURES <= 0:
         return
-    now = time.monotonic()
-    with _login_lock:
-        failures = _login_failures.setdefault(client_ip, deque())
-        while failures and now - failures[0] >= LOGIN_WINDOW_SECONDS:
-            failures.popleft()
-        failures.append(now)
-        if len(_login_failures) > 2048:
-            for key in list(_login_failures):
-                dq = _login_failures[key]
-                while dq and now - dq[0] >= LOGIN_WINDOW_SECONDS:
-                    dq.popleft()
-                if not dq:
-                    _login_failures.pop(key, None)
+    _login_limiter.record(client_ip)
 
 
 def _clear_login_failures(client_ip: str) -> None:
-    with _login_lock:
-        _login_failures.pop(client_ip, None)
+    _login_limiter.clear(client_ip)
 
 
 def _admin_configured() -> bool:
@@ -139,7 +112,12 @@ async def login(request: Request):
         return response
     body = await _json_body(request)
     password = str((body or {}).get("password") or "")
-    if len(password) > 512 or not secrets.compare_digest(password, ADMIN_PASSWORD):
+    if (
+        len(password) > 512
+        or not secrets.compare_digest(
+            password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8")
+        )
+    ):
         _record_login_failure(client_ip)
         return _error("密码错误", 401)
     _clear_login_failures(client_ip)

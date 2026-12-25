@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import hashlib
+import logging
 import os
+import queue
 import secrets
 import sqlite3
 import threading
@@ -19,16 +22,30 @@ DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "captcha-gateway.db")))
 LOG_RETENTION_DAYS = int(os.getenv("LOG_RETENTION_DAYS", "30"))
 LOG_MAX_ROWS = int(os.getenv("LOG_MAX_ROWS", "20000"))
 
+log = logging.getLogger("captcha-server.storage")
+
 _DB_LOCK = threading.RLock()
 _INITIALIZED = False
 _LAST_PRUNE = 0.0
+
+_KEY_CACHE_LOCK = threading.RLock()
+_ACTIVE_KEY_CACHE: dict[str, tuple[int, str]] | None = None
+_HAS_ANY_KEY_CACHE: bool | None = None
+_KEY_CACHE_DB_PATH: str | None = None
+
+_LOG_QUEUE_MAX = 8192
+_LOG_BATCH_MAX = 200
+_LOG_FLUSH = "flush"
+_LOG_STOP = object()
+_log_queue: queue.Queue | None = None
+_log_writer_thread: threading.Thread | None = None
+_log_writer_lock = threading.Lock()
 
 
 def _connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH), timeout=10)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
@@ -54,6 +71,7 @@ def _ensure_db() -> None:
         if _INITIALIZED and DB_PATH.exists():
             return
         with _db() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS api_keys (
@@ -164,6 +182,47 @@ def _hash_key(key: str) -> str:
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
+def _key_cache_valid_locked() -> bool:
+    return (
+        _ACTIVE_KEY_CACHE is not None
+        and _HAS_ANY_KEY_CACHE is not None
+        and _KEY_CACHE_DB_PATH == str(DB_PATH)
+    )
+
+
+def _load_key_cache() -> None:
+    global _ACTIVE_KEY_CACHE, _HAS_ANY_KEY_CACHE, _KEY_CACHE_DB_PATH
+    _ensure_db()
+    with _DB_LOCK, _db() as conn:
+        rows = conn.execute(
+            "SELECT id, name, key_hash FROM api_keys WHERE enabled = 1"
+        ).fetchall()
+        any_row = conn.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone()
+        active = {
+            row["key_hash"]: (int(row["id"]), row["name"])
+            for row in rows
+        }
+        with _KEY_CACHE_LOCK:
+            _ACTIVE_KEY_CACHE = active
+            _HAS_ANY_KEY_CACHE = any_row is not None
+            _KEY_CACHE_DB_PATH = str(DB_PATH)
+
+
+def _ensure_key_cache() -> None:
+    with _KEY_CACHE_LOCK:
+        if _key_cache_valid_locked():
+            return
+    _load_key_cache()
+
+
+def _invalidate_key_cache() -> None:
+    global _ACTIVE_KEY_CACHE, _HAS_ANY_KEY_CACHE, _KEY_CACHE_DB_PATH
+    with _KEY_CACHE_LOCK:
+        _ACTIVE_KEY_CACHE = None
+        _HAS_ANY_KEY_CACHE = None
+        _KEY_CACHE_DB_PATH = None
+
+
 def _row_to_key(row: sqlite3.Row) -> dict[str, Any]:
     uses = int(row["use_count"] or 0)
     success = int(row["success_count"] or 0)
@@ -184,10 +243,9 @@ def _row_to_key(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def has_any_keys() -> bool:
-    _ensure_db()
-    with _DB_LOCK, _db() as conn:
-        row = conn.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone()
-        return row is not None
+    _ensure_key_cache()
+    with _KEY_CACHE_LOCK:
+        return bool(_HAS_ANY_KEY_CACHE)
 
 
 def create_api_key(
@@ -209,6 +267,7 @@ def create_api_key(
             (name, _hash_key(key), prefix, now, source, purpose, created_ip),
         )
         row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (cur.lastrowid,)).fetchone()
+    _invalidate_key_cache()
     return _row_to_key(row), key
 
 
@@ -242,10 +301,12 @@ def create_self_service_key(
             (name, _hash_key(key), prefix, now, purpose, created_ip),
         )
         row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (cur.lastrowid,)).fetchone()
+    _invalidate_key_cache()
     return _row_to_key(row), key
 
 
 def list_api_keys() -> list[dict[str, Any]]:
+    flush_pending()
     _ensure_db()
     with _DB_LOCK, _db() as conn:
         rows = conn.execute("SELECT * FROM api_keys ORDER BY id DESC").fetchall()
@@ -255,15 +316,13 @@ def list_api_keys() -> list[dict[str, Any]]:
 def resolve_api_key(key: str) -> dict[str, Any] | None:
     if not key:
         return None
-    _ensure_db()
-    with _DB_LOCK, _db() as conn:
-        row = conn.execute(
-            "SELECT * FROM api_keys WHERE key_hash = ? AND enabled = 1",
-            (_hash_key(key),),
-        ).fetchone()
-    if row is None:
-        return None
-    return {"id": row["id"], "name": row["name"]}
+    digest = _hash_key(key)
+    _ensure_key_cache()
+    with _KEY_CACHE_LOCK:
+        item = (_ACTIVE_KEY_CACHE or {}).get(digest)
+        if item is None:
+            return None
+        return {"id": item[0], "name": item[1]}
 
 
 def set_api_key_enabled(key_id: int, enabled: bool) -> dict[str, Any] | None:
@@ -276,6 +335,7 @@ def set_api_key_enabled(key_id: int, enabled: bool) -> dict[str, Any] | None:
         if cur.rowcount == 0:
             return None
         row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+    _invalidate_key_cache()
     return _row_to_key(row)
 
 
@@ -283,7 +343,10 @@ def delete_api_key(key_id: int) -> bool:
     _ensure_db()
     with _DB_LOCK, _db() as conn:
         cur = conn.execute("DELETE FROM api_keys WHERE id = ?", (key_id,))
-    return cur.rowcount > 0
+        deleted = cur.rowcount > 0
+    if deleted:
+        _invalidate_key_cache()
+    return deleted
 
 
 def _prune_locked(conn: sqlite3.Connection, now: float) -> None:
@@ -300,6 +363,155 @@ def _prune_locked(conn: sqlite3.Connection, now: float) -> None:
             "(SELECT id FROM request_logs ORDER BY id DESC LIMIT ?)",
             (LOG_MAX_ROWS,),
         )
+
+
+def _write_records_sync(records: list[dict[str, Any]]) -> None:
+    if not records:
+        return
+    _ensure_db()
+    now = time.time()
+    rows = []
+    key_updates: dict[int, list[int]] = {}
+    for record in records:
+        key_id = record.get("key_id")
+        success = bool(record.get("success"))
+        rows.append(
+            (
+                record.get("request_id"),
+                key_id,
+                record.get("key_name"),
+                record.get("version"),
+                record.get("code"),
+                record.get("http_status"),
+                1 if success else 0,
+                1 if record.get("attempted") else 0,
+                float(record.get("latency_ms") or 0),
+                record.get("ip"),
+                record.get("error"),
+                record.get("captcha_type"),
+                record.get("error_stage"),
+                1 if record.get("challenge_expired") else 0,
+                record.get("solver"),
+                float(record.get("created_at") or now),
+            )
+        )
+        if key_id is not None:
+            counts = key_updates.setdefault(int(key_id), [0, 0])
+            counts[0] += 1
+            if success:
+                counts[1] += 1
+    with _DB_LOCK, _db() as conn:
+        conn.executemany(
+            "INSERT INTO request_logs "
+            "(request_id, key_id, key_name, version, code, http_status, success, "
+            " attempted, latency_ms, ip, error, captcha_type, error_stage, "
+            " challenge_expired, solver, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+        for key_id, counts in key_updates.items():
+            conn.execute(
+                "UPDATE api_keys SET last_used_at = ?, use_count = use_count + ?, "
+                "success_count = success_count + ? WHERE id = ?",
+                (now, counts[0], counts[1], key_id),
+            )
+        _prune_locked(conn, now)
+
+
+def _log_writer_loop() -> None:
+    q = _log_queue
+    if q is None:
+        return
+    while True:
+        item = q.get()
+        if item is _LOG_STOP:
+            break
+        if isinstance(item, tuple) and item and item[0] == _LOG_FLUSH:
+            item[1].set()
+            continue
+        batch = [item]
+        control = None
+        while len(batch) < _LOG_BATCH_MAX:
+            try:
+                nxt = q.get_nowait()
+            except queue.Empty:
+                break
+            if isinstance(nxt, dict):
+                batch.append(nxt)
+            else:
+                control = nxt
+                break
+        try:
+            _write_records_sync(batch)
+        except Exception:
+            log.exception("批量写入请求日志失败 count=%d", len(batch))
+        if control is _LOG_STOP:
+            break
+        if isinstance(control, tuple) and control and control[0] == _LOG_FLUSH:
+            control[1].set()
+
+
+def _ensure_writer_locked() -> queue.Queue:
+    global _log_queue, _log_writer_thread
+    if _log_queue is None:
+        _log_queue = queue.Queue(maxsize=_LOG_QUEUE_MAX)
+    if _log_writer_thread is None or not _log_writer_thread.is_alive():
+        _log_writer_thread = threading.Thread(
+            target=_log_writer_loop,
+            name="captcha-log-writer",
+            daemon=True,
+        )
+        _log_writer_thread.start()
+    return _log_queue
+
+
+def flush_pending(timeout: float = 10.0) -> None:
+    """等待此前入队的请求日志全部落盘；管理后台读取前调用。"""
+    with _log_writer_lock:
+        q = _log_queue
+        thread = _log_writer_thread
+    if q is None or thread is None or not thread.is_alive():
+        return
+    if threading.current_thread() is thread:
+        return
+    event = threading.Event()
+    try:
+        q.put((_LOG_FLUSH, event), timeout=timeout)
+    except queue.Full:
+        log.warning("刷新请求日志队列超时：队列已满")
+        return
+    if not event.wait(timeout):
+        log.warning("等待请求日志写入完成超时")
+
+
+def shutdown(timeout: float = 5.0) -> None:
+    """停止后台写线程并刷新尚未写入的日志（进程退出时自动调用）。"""
+    global _log_queue, _log_writer_thread
+    with _log_writer_lock:
+        q = _log_queue
+        thread = _log_writer_thread
+    if q is None or thread is None:
+        return
+    if not thread.is_alive():
+        with _log_writer_lock:
+            if _log_writer_thread is thread:
+                _log_writer_thread = None
+                _log_queue = None
+        return
+    flush_pending(timeout)
+    try:
+        q.put(_LOG_STOP, timeout=1.0)
+    except queue.Full:
+        return
+    thread.join(timeout)
+    if not thread.is_alive():
+        with _log_writer_lock:
+            if _log_writer_thread is thread:
+                _log_writer_thread = None
+                _log_queue = None
+
+
+atexit.register(shutdown)
 
 
 def record_request(
@@ -320,41 +532,32 @@ def record_request(
     challenge_expired: bool = False,
     solver: str | None = None,
 ) -> None:
-    _ensure_db()
-    now = time.time()
-    with _DB_LOCK, _db() as conn:
-        conn.execute(
-            "INSERT INTO request_logs "
-            "(request_id, key_id, key_name, version, code, http_status, success, "
-            " attempted, latency_ms, ip, error, captcha_type, error_stage, "
-            " challenge_expired, solver, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                request_id,
-                key_id,
-                key_name,
-                version,
-                code,
-                http_status,
-                1 if success else 0,
-                1 if attempted else 0,
-                float(latency_ms),
-                ip,
-                error,
-                captcha_type,
-                error_stage,
-                1 if challenge_expired else 0,
-                solver,
-                now,
-            ),
-        )
-        if key_id is not None:
-            conn.execute(
-                "UPDATE api_keys SET last_used_at = ?, use_count = use_count + 1, "
-                "success_count = success_count + ? WHERE id = ?",
-                (now, 1 if success else 0, key_id),
-            )
-        _prune_locked(conn, now)
+    """把请求日志放入有界队列，由后台线程批量写入 SQLite。"""
+    record = {
+        "request_id": request_id,
+        "key_id": key_id,
+        "key_name": key_name,
+        "version": version,
+        "code": code,
+        "http_status": http_status,
+        "success": success,
+        "latency_ms": latency_ms,
+        "ip": ip,
+        "error": error,
+        "attempted": attempted,
+        "captcha_type": captcha_type,
+        "error_stage": error_stage,
+        "challenge_expired": challenge_expired,
+        "solver": solver,
+        "created_at": time.time(),
+    }
+    with _log_writer_lock:
+        q = _ensure_writer_locked()
+    try:
+        q.put_nowait(record)
+    except queue.Full:
+        log.warning("请求日志队列已满，改为同步写入")
+        _write_records_sync([record])
 
 
 def _today_start() -> float:
@@ -408,6 +611,7 @@ def _log_row(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def overview() -> dict[str, Any]:
+    flush_pending()
     _ensure_db()
     today = _today_start()
     with _DB_LOCK, _db() as conn:
@@ -456,6 +660,7 @@ def overview() -> dict[str, Any]:
 
 
 def timeseries(range_name: str = "24h") -> dict[str, Any]:
+    flush_pending()
     _ensure_db()
     now = time.time()
     local_now = datetime.fromtimestamp(now)
@@ -517,6 +722,7 @@ def list_requests(
     key_id: int | None = None,
     scope: str | None = None,
 ) -> dict[str, Any]:
+    flush_pending()
     _ensure_db()
     clauses: list[str] = []
     params: list[Any] = []

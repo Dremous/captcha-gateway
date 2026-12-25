@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import threading
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -14,6 +15,11 @@ LOCALHOST_KEY = "localhost_bypass"
 CIDRS_KEY = "ip_bypass_cidrs"
 PUBLIC_BASE_URL_KEY = "public_base_url"
 MAX_CIDRS = 100
+
+_settings_lock = threading.RLock()
+_settings_cache: dict[str, Any] | None = None
+_networks_cache: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+_settings_cache_db_path: str | None = None
 
 
 def normalize_cidrs(value: Any) -> list[str]:
@@ -98,7 +104,21 @@ def _parse_networks(cidrs: list[str]) -> list[ipaddress.IPv4Network | ipaddress.
     return networks
 
 
-def get_settings() -> dict[str, Any]:
+def _invalidate_cache_locked() -> None:
+    global _settings_cache, _networks_cache, _settings_cache_db_path
+    _settings_cache = None
+    _networks_cache = []
+    _settings_cache_db_path = None
+
+
+def invalidate_settings_cache() -> None:
+    """清空进程内设置缓存；主要供测试或外部直接改库后手动刷新。"""
+    with _settings_lock:
+        _invalidate_cache_locked()
+
+
+def _load_settings_locked() -> tuple[dict[str, Any], list[ipaddress.IPv4Network | ipaddress.IPv6Network]]:
+    global _settings_cache, _networks_cache, _settings_cache_db_path
     raw = storage.get_settings((LOCALHOST_KEY, CIDRS_KEY, PUBLIC_BASE_URL_KEY))
     localhost_raw = str(raw.get(LOCALHOST_KEY, "true")).strip().lower()
     localhost_bypass = localhost_raw in ("1", "true", "yes", "on")
@@ -110,11 +130,31 @@ def get_settings() -> dict[str, Any]:
         public_base_url = normalize_public_base_url(raw.get(PUBLIC_BASE_URL_KEY, ""))
     except ValueError:
         public_base_url = ""
-    return {
+    settings = {
         "localhost_bypass": localhost_bypass,
         "ip_bypass_cidrs": cidrs,
         "public_base_url": public_base_url,
     }
+    networks = _parse_networks(cidrs)
+    _settings_cache = settings
+    _networks_cache = networks
+    _settings_cache_db_path = str(storage.DB_PATH)
+    return settings, networks
+
+
+def _cached_settings() -> tuple[dict[str, Any], list[ipaddress.IPv4Network | ipaddress.IPv6Network]]:
+    with _settings_lock:
+        if (
+            _settings_cache is not None
+            and _settings_cache_db_path == str(storage.DB_PATH)
+        ):
+            return _settings_cache, _networks_cache
+        return _load_settings_locked()
+
+
+def get_settings() -> dict[str, Any]:
+    settings, _ = _cached_settings()
+    return {**settings, "ip_bypass_cidrs": list(settings["ip_bypass_cidrs"])}
 
 
 def update_settings(
@@ -135,7 +175,9 @@ def update_settings(
     if public_base_url is not None:
         updates[PUBLIC_BASE_URL_KEY] = normalize_public_base_url(public_base_url)
     if updates:
-        storage.set_settings(updates)
+        with _settings_lock:
+            storage.set_settings(updates)
+            _invalidate_cache_locked()
     return get_settings()
 
 
@@ -158,10 +200,10 @@ def bypass_reason(client_ip: str | None) -> str | None:
     ip = parse_client_ip(client_ip)
     if ip is None:
         return None
-    settings = get_settings()
+    settings, networks = _cached_settings()
     if settings["localhost_bypass"] and ip.is_loopback:
         return "本机免鉴权"
-    for network in _parse_networks(settings["ip_bypass_cidrs"]):
+    for network in networks:
         if ip.version == network.version and ip in network:
             return "IP 白名单免鉴权"
     return None

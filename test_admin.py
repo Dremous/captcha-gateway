@@ -28,6 +28,7 @@ os.environ.update(
 )
 
 import httpx  # noqa: E402
+import storage  # noqa: E402
 from main import app  # noqa: E402
 
 PASS, FAIL = 0, 0
@@ -328,6 +329,7 @@ async def run():
     check("SQLite 数据库文件已创建", (Path(_TMP.name) / "captcha-gateway.db").exists())
 
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")
+    storage.flush_pending()
     _TMP.cleanup()
     sys.exit(1 if FAIL else 0)
 

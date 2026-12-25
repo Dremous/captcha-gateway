@@ -21,7 +21,6 @@ import secrets
 import threading
 import time
 import uuid
-from collections import deque
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -33,6 +32,7 @@ from admin import router as admin_router
 from public import router as public_router
 from landing import render_landing
 from errors import SolveFailure
+from rate_limit import SlidingWindowLimiter
 import access
 import public
 import storage
@@ -61,9 +61,8 @@ log = logging.getLogger("captcha-server")
 
 app = FastAPI(title="captcha-gateway")
 _semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
-_hits: dict[str, deque] = {}
-_auth_fail_hits: dict[str, deque] = {}
-_auth_fail_lock = threading.Lock()
+_rate_limiter = SlidingWindowLimiter(60, max_keys=4096)
+_auth_fail_limiter = SlidingWindowLimiter(AUTH_FAIL_WINDOW, max_keys=2048)
 _GEETEST_V4_CLASS = None
 _GRID_SOLVER = None
 _GRID_SOLVER_LOCK = threading.Lock()
@@ -81,8 +80,8 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     rid = uuid.uuid4().hex[:16]
-    log.exception("[%s] 未处理异常", rid)
-    return envelope(50000, f"internal error: {exc}", rid, http_status=500)
+    log.error("[%s] 未处理异常: %s", rid, exc, exc_info=exc)
+    return envelope(50000, "internal error", rid, http_status=500)
 
 # ---------------- 响应信封 ----------------
 
@@ -204,7 +203,9 @@ class _CapturingClickSolver:
                 else None,
             }
         )
-        details = getattr(self._solver, "last_details", None)
+        details = getattr(result, "details", None)
+        if details is None:
+            details = getattr(self._solver, "last_details", None)
         if details is not None:
             record["details"] = details
         self._write_record(n, record)
@@ -501,52 +502,21 @@ def rate_limited(source: str) -> int | None:
     """返回 None 表示放行；否则返回建议的 Retry-After 秒数。"""
     if RATE_LIMIT_RPM <= 0:
         return None
-    now = time.monotonic()
-    window = _hits.setdefault(source, deque())
-    while window and now - window[0] >= 60:
-        window.popleft()
-    if len(window) >= RATE_LIMIT_RPM:
-        return max(1, math.ceil(60 - (now - window[0])))
-    window.append(now)
-    return None
+    return _rate_limiter.consume(source, RATE_LIMIT_RPM)
 
 
 def auth_fail_retry_after(source: str) -> int | None:
     """检查来源 IP 是否因连续无效 API Key 被临时限流。"""
     if AUTH_FAIL_MAX <= 0:
         return None
-    now = time.monotonic()
-    with _auth_fail_lock:
-        failures = _auth_fail_hits.get(source)
-        if not failures:
-            return None
-        while failures and now - failures[0] >= AUTH_FAIL_WINDOW:
-            failures.popleft()
-        if not failures:
-            _auth_fail_hits.pop(source, None)
-            return None
-        if len(failures) >= AUTH_FAIL_MAX:
-            return max(1, math.ceil(AUTH_FAIL_WINDOW - (now - failures[0])))
-    return None
+    return _auth_fail_limiter.retry_after(source, AUTH_FAIL_MAX)
 
 
 def record_auth_failure(source: str) -> None:
     """记录一次无效 API Key 尝试；仅用于防止暴力枚举和无效请求刷日志。"""
     if AUTH_FAIL_MAX <= 0:
         return
-    now = time.monotonic()
-    with _auth_fail_lock:
-        failures = _auth_fail_hits.setdefault(source, deque())
-        while failures and now - failures[0] >= AUTH_FAIL_WINDOW:
-            failures.popleft()
-        failures.append(now)
-        if len(_auth_fail_hits) > 2048:
-            for key in list(_auth_fail_hits):
-                dq = _auth_fail_hits[key]
-                while dq and now - dq[0] >= AUTH_FAIL_WINDOW:
-                    dq.popleft()
-                if not dq:
-                    _auth_fail_hits.pop(key, None)
+    _auth_fail_limiter.record(source)
 
 
 # ---------------- 管理后台路由与前端静态资源 ----------------
@@ -837,7 +807,7 @@ async def solve(request: Request):
             }
         return finish(
             50001,
-            f"solve failed: {exc}",
+            "solve failed",
             http_status=500,
             version=version,
             error=str(exc),

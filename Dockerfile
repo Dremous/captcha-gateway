@@ -24,7 +24,7 @@ RUN if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
       playwright install --with-deps chromium; \
     fi
 
-COPY main.py grid_solver.py gt_nine.py slide_browser.py errors.py admin.py access.py public.py landing.py storage.py labels.txt ./
+COPY main.py grid_solver.py gt_nine.py slide_browser.py errors.py admin.py access.py public.py landing.py storage.py rate_limit.py labels.txt ./
 COPY --from=webui-build /webui/dist ./webui_dist
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），

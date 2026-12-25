@@ -444,6 +444,7 @@ python test_capture.py
 python test_v3_direct_pass.py
 python test_grid_layout.py
 python test_health_stage.py
+python test_runtime.py
 
 # v4 内核参数兼容回归
 pip install wulu-geetest-bypass

@@ -417,6 +417,7 @@ class GridClickResult:
     m: int
     margin: float
     grid_indices: list[int]
+    details: dict | None = None
 
 
 class GridSolver:
@@ -580,7 +581,7 @@ class GridSolver:
             {"label": self.labels[j], "prob": round(float(prompt_probs[j]), 4)}
             for j in np.argsort(-prompt_probs)[:5]
         ]
-        self.last_details = {
+        details = {
             "solver": "grid",
             "model": self.model_name,
             "method": self.method,
@@ -610,6 +611,7 @@ class GridSolver:
             m=len(scores),
             margin=float(margin),
             grid_indices=list(selected),
+            details=details,
         )
 
 
@@ -625,7 +627,10 @@ class HybridClickSolver:
         if self._grid is not None:
             try:
                 result = self._grid.solve(image)
-                self.last_details = getattr(self._grid, "last_details", None)
+                details = getattr(result, "details", None)
+                if details is None:
+                    details = getattr(self._grid, "last_details", None)
+                self.last_details = details
                 return result
             except NotGridCaptchaError:
                 pass
