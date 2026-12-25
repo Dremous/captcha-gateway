@@ -6,8 +6,8 @@
 实现：
 1. 从图片中识别 3x3 网格与左下角提示图标；
 2. 用 ONNX CLIP 把提示图标和 9 个格子映射到物体标签词表；
-3. 用标签分布直方图交集（或图像向量相似度）打分；
-4. 按阈值选出匹配格子并返回 gtlv 的 ClickResult 坐标。
+3. 对提示图标和 9 个格子的 CLIP 标签概率分布做点积（dot，默认）打分；
+4. 按当前图最高分的相对比例阈值选出匹配格子并返回 gtlv 的 ClickResult 坐标。
 
 模型文件在 Docker 构建阶段下载并打包，运行时不访问外网。
 """
@@ -212,9 +212,10 @@ MODEL_SPECS: dict[str, dict] = {
         "photo_template": "a photo of a {}.",
         "icon_template": "a black and white line drawing icon of a {}.",
         "logit_scale": 100.0,
-        "default_temperature": 50.0,
-        "default_threshold": 0.5,
-        "default_method": "hist",
+        "default_temperature": 100.0,
+        "default_threshold": 0.25,
+        "default_method": "dot",
+        "default_threshold_mode": "relative_max",
     },
 }
 
@@ -376,10 +377,31 @@ class ClipBackbone:
 
 # ---------------- 九宫格求解器 ----------------
 
-def select_matches(scores: Sequence[float], threshold: float, max_matches: int = 5) -> list[int]:
-    """按阈值选出匹配格子；至少点 1 个，按网格顺序返回索引。"""
-    order = sorted(range(len(scores)), key=lambda i: float(scores[i]), reverse=True)
-    selected = [i for i in order if float(scores[i]) >= threshold][:max_matches]
+def select_matches(
+    scores: Sequence[float],
+    threshold: float,
+    max_matches: int = 5,
+    *,
+    mode: str = "absolute",
+) -> list[int]:
+    """按阈值选出匹配格子；至少点 1 个，按网格顺序返回索引。
+
+    mode="absolute"：分数 >= threshold；
+    mode="relative_max"：分数 >= max(scores) * threshold，避免不同图片
+    softmax 置信度尺度不同导致固定绝对阈值漂移。
+    """
+    values = [float(x) for x in scores]
+    if not values:
+        return []
+    if mode == "absolute":
+        cutoff = float(threshold)
+    elif mode == "relative_max":
+        top = max(values)
+        cutoff = top * float(threshold) if top > 0 else float(threshold)
+    else:
+        raise ValueError(f"unknown threshold mode: {mode}")
+    order = sorted(range(len(values)), key=lambda i: values[i], reverse=True)
+    selected = [i for i in order if values[i] >= cutoff][:max_matches]
     if not selected:
         selected = [order[0]]
     return sorted(selected)
@@ -398,6 +420,7 @@ class GridSolver:
         method: str | None = None,
         temperature: float | None = None,
         threshold: float | None = None,
+        threshold_mode: str | None = None,
         max_matches: int | None = None,
     ):
         self.model_name = model_name or os.getenv("GRID_MODEL_NAME", "clip-vit-base-patch32")
@@ -408,6 +431,8 @@ class GridSolver:
         self.backbone = ClipBackbone(self.model_name, self.model_dir, auto_download=auto_download)
         self.labels = self._load_labels(labels_path)
         self.method = method or os.getenv("GRID_SCORE_METHOD", spec["default_method"])
+        if self.method not in ("hist", "dot", "direct"):
+            raise ValueError(f"unknown grid score method: {self.method}")
         self.temperature = float(
             temperature
             if temperature is not None
@@ -418,6 +443,13 @@ class GridSolver:
             if threshold is not None
             else os.getenv("GRID_SCORE_THRESHOLD", spec["default_threshold"])
         )
+        self.threshold_mode = str(
+            threshold_mode
+            if threshold_mode is not None
+            else os.getenv("GRID_SCORE_THRESHOLD_MODE", spec["default_threshold_mode"])
+        )
+        if self.threshold_mode not in ("relative_max", "absolute"):
+            raise ValueError(f"unknown threshold mode: {self.threshold_mode}")
         self.max_matches = int(
             max_matches
             if max_matches is not None
@@ -521,7 +553,9 @@ class GridSolver:
     def solve(self, image: bytes):
         encoded = self.encode_grid(image)
         scores, prompt_probs, _, top_labels = self.scores_from_encoded(encoded)
-        selected = select_matches(scores, self.threshold, self.max_matches)
+        selected = select_matches(
+            scores, self.threshold, self.max_matches, mode=self.threshold_mode
+        )
         layout: GridLayout = encoded["layout"]
         centers = layout.centers
         coords = [(float(centers[i][0]), float(centers[i][1])) for i in selected]
@@ -540,6 +574,7 @@ class GridSolver:
             "method": self.method,
             "temperature": self.temperature,
             "threshold": self.threshold,
+            "threshold_mode": self.threshold_mode,
             "matched": selected,
             "scores": [round(float(x), 4) for x in scores],
             "margin": round(float(margin), 4),

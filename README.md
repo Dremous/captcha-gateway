@@ -6,7 +6,7 @@
 
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
-| v3 | [gtlv](https://pypi.org/project/gtlv/) | 点选 + 滑动本地求解，模型内嵌，无需训练；`solve()` 内置换图重试 |
+| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 | 经典点选/滑动走 gtlv；米游社 3×3 实景图片九宫格由 CLIP 标签分布匹配求解，非九宫格自动回退 gtlv |
 | v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python，slide / icon / word / phrase / match / winlinze / voice 等 10 类求解器 |
 
 > 仅供学习交流。请遵守米哈游 / 米游社相关用户协议及极验服务条款，勿用于商业用途。
@@ -20,7 +20,7 @@ cd miyoqian-captcha-server
 API_KEY=你的密钥 docker compose up -d --build
 ```
 
-首次构建需下载识别依赖（onnxruntime、opencv 等），镜像较大属正常现象。识别模型在首次使用时自动下载（v4 内核模型托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）。
+首次构建需下载识别依赖（onnxruntime、opencv 等）以及九宫格用的 CLIP 量化 ONNX 模型（约 154MB，固定 HuggingFace 提交与 sha256 校验，构建时同时预计算 1921 个物体标签的文本向量），镜像较大属正常现象。v4 内核模型在首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）；九宫格模型已打包进镜像，运行时无需联网。
 
 也可以直接使用 GitHub Actions 推送到 GHCR 的镜像（`main` 更新自动构建，标签 `latest` / `main` / `sha-<短提交>`）：
 
@@ -35,7 +35,9 @@ docker run -d --name miyoqian-captcha-server --restart unless-stopped \
 ```bash
 python3 -m venv .venv && source .venv/bin/activate   # 需 Python 3.11+
 pip install -r requirements.txt
-API_KEY=你的密钥 uvicorn main:app --host 0.0.0.0 --port 8000
+# 可选但推荐：提前下载九宫格 CLIP 模型并预计算文本向量；不执行会回退 gtlv 经典点选
+python grid_solver.py --prepare --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
+GRID_MODEL_DIR=$PWD/models/clip-vit-base-patch32 API_KEY=你的密钥 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
 ## 米游签配置
@@ -66,6 +68,14 @@ captcha:
 | `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测 |
 | `TLS_CA_CERT` | 未设时回退 `SSL_CERT_FILE` | 自定义 CA PEM 文件路径，用于 HTTPS 被代理拦截等 wreq 内置根证书不信任的环境 |
 | `CAPTURE_DIR` | 空 | 临时调试用：设置后在容器内该目录保存 v3 请求的原始下载图、送入点选模型的图片和每次求解结果/错误；留空关闭 |
+| `GRID_SOLVER_ENABLED` | `1` | `0` 关闭九宫格求解器，v3 全部走 gtlv 经典点选 |
+| `GRID_MODEL_NAME` | `clip-vit-base-patch32` | 九宫格 CLIP 模型规格名（当前仅内置该规格） |
+| `GRID_MODEL_DIR` | `/app/models/<模型名>` | 九宫格 ONNX 模型与文本向量缓存目录；模型缺失时自动回退 gtlv |
+| `GRID_SCORE_METHOD` | `dot` | 打分方式：`dot`（标签分布点积，默认/推荐）、`hist`（直方图交集）、`direct`（图像向量直接相似度） |
+| `GRID_SCORE_TEMPERATURE` | `100` | softmax 温度；`dot` 推荐 100（9 张真实样本正例相对分 ≥0.3，干扰项 ≤0.1 量级） |
+| `GRID_SCORE_THRESHOLD_MODE` | `relative_max` | 选格阈值模式：`relative_max`（按当前图最高分的相对比例，默认/推荐）或 `absolute` |
+| `GRID_SCORE_THRESHOLD` | `0.25` | 阈值；`relative_max` 下为最高分比例（如 0.25 表示 ≥ 最高分×0.25），`absolute` 下为绝对分数 |
+| `GRID_MAX_MATCHES` | `5` | 单张九宫格最多点击格数；阈值筛不出时至少点最高分 1 格 |
 
 ### 临时保存 v3 验证码样本
 
@@ -144,9 +154,20 @@ curl -H "X-API-Key: test" \
 3. 触发一次会出验证码的任务（游戏签到、米游币任务等返回 `1034` 时）；服务端日志出现 `[request_id] 开始识别 version=3/4` 即说明米游签已按规范调到本服务，随后看识别成功日志及米游签任务结果
 4. 米游社不一定每次下发验证码；没触发时只能验证到前两步
 
-### 4. 看 GitHub Actions
+### 4. 九宫格求解器离线评测
 
-仓库的 `smoke-test` 与 `docker` 两个工作流在每次推送时自动跑协议测试、镜像构建推送和容器启动检查，可在 Actions 页面直接查看结果。
+`tests/grid_samples/` 内置 9 张真实米游社 v3 九宫格样本（23 个正确格子），可在 GitHub Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
+
+```bash
+pip install -r requirements.txt
+python eval_grid.py --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
+```
+
+预期默认组合（`dot` + 温度 100 + `relative_max` 0.25）在这批样本上 9/9 精确匹配；脚本还会输出逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。注意样本量较小，真实结果仍以米游社端到端验证为准。
+
+### 5. 看 GitHub Actions
+
+仓库的 `smoke-test`、`eval-grid` 与 `docker` 工作流在每次推送时自动跑协议测试、九宫格评测、镜像构建推送和容器启动检查，可在 Actions 页面直接查看结果。
 
 ## 已知限制
 

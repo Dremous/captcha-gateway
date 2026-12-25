@@ -127,9 +127,9 @@ def sweep_relative(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
         if top > 0:
             ratios.update(round(float(x) / top, 4) for x in scores)
     ratios = sorted(ratios)
-    cands = [r / 2 for r in ratios[1:]] if len(ratios) > 1 else [0.0]
+    cands = [(ratios[i] + ratios[i + 1]) / 2 for i in range(len(ratios) - 1)]
     if ratios:
-        cands.append(max(0.0, ratios[0] - 0.01))
+        cands.append(ratios[-1])
     best = None
     for ratio in sorted(set(round(x, 4) for x in cands)):
         m = relative_threshold_metrics(samples, scores_list, ratio)

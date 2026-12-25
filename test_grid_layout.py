@@ -70,6 +70,37 @@ def test_select_matches():
     check("阈值筛选并保持网格顺序", gs.select_matches(scores, 0.5) == [1, 3, 5])
     check("阈值过高时至少返回最高分格", gs.select_matches(scores, 0.99) == [1])
     check("最多返回 max_matches 个", gs.select_matches(scores, 0.0, max_matches=2) == [1, 3])
+    check(
+        "相对阈值 0.45 选分数>=0.405 的格子",
+        gs.select_matches(scores, 0.45, mode="relative_max") == [1, 3, 5],
+    )
+    check(
+        "相对阈值 0.4 包含 0.4 分格",
+        gs.select_matches(scores, 0.4, mode="relative_max") == [1, 2, 3, 5],
+    )
+    check(
+        "相对阈值过高时至少返回最高分格",
+        gs.select_matches(scores, 0.99, mode="relative_max") == [1],
+    )
+    check(
+        "相对阈值下 max_matches 仍生效",
+        gs.select_matches(scores, 0.0, mode="relative_max", max_matches=2) == [1, 3],
+    )
+    try:
+        gs.select_matches(scores, 0.5, mode="bad")
+        bad_mode_ok = False
+    except ValueError:
+        bad_mode_ok = True
+    check("未知阈值模式报错", bad_mode_ok)
+    spec = gs.MODEL_SPECS["clip-vit-base-patch32"]
+    check(
+        "九宫格默认参数为 dot/T100/相对最高分 0.25",
+        spec["default_method"] == "dot"
+        and spec["default_temperature"] == 100.0
+        and spec["default_threshold_mode"] == "relative_max"
+        and spec["default_threshold"] == 0.25,
+        str({k: spec[k] for k in ("default_method", "default_temperature", "default_threshold_mode", "default_threshold")}),
+    )
 
 
 class FakeGrid:
