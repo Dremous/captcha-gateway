@@ -17,6 +17,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 默认镜像安装 Playwright 与 Chromium；构建轻量版可传 --build-arg INSTALL_PLAYWRIGHT=0
 ARG INSTALL_PLAYWRIGHT=1
 RUN if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
+      apt-get update && \
+      apt-get install -y --no-install-recommends libatomic1 && \
+      rm -rf /var/lib/apt/lists/* && \
       pip install --no-cache-dir playwright && \
       playwright install --with-deps chromium; \
     fi
