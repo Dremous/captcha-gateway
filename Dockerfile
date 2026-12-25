@@ -6,7 +6,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY main.py grid_solver.py labels.txt ./
+COPY main.py grid_solver.py gt_nine.py labels.txt ./
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），
 # 同时预计算标签文本向量，运行时无需访问外网。
