@@ -1,0 +1,165 @@
+"""极验 v3 点选（含「九宫格 nine」）协议适配。
+
+gtlv 0.1.6 的 ``click_w`` 只按图标点选/文字点选的 ``x_y``（0~10000 归一化）
+格式编码 ``a``，且不携带 ``pic`` 字段；而真实米游社 v3 九宫格返回
+``pic_type="nine"``，答案 ``a`` 必须是 1 基的 ``col_row``（例如 ``2_1,3_3``），
+且当前 click.3.1.2 载荷还要求带上 ``get.php`` 返回的 ``pic`` 路径。
+
+本模块在 gtlv.Client 上做最小扩展：
+- 记录每次 get.php / refresh.php 返回的 ``pic`` 与 ``pic_type``；
+- 九宫格使用 GridSolver 给出的格子索引编码 ``col_row``；
+- 其余题型（icon/icon1/文字点选）继续使用原来的 ``x_y`` 坐标编码；
+- 统一使用完整 challenge 计算 ``rp``（gt + challenge + passtime）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import time
+from typing import Any, Sequence
+
+from gtlv.client import Client, _LOCAL_SOLVE_ERRORS, _RetryableSolveError
+from gtlv.crypto import _click_key, _environment, _encrypt_payload
+
+
+def nine_answer(cells: Sequence[int]) -> str:
+    """把 0 基九宫格索引（行优先 0..8）编码为 nine 题型的 1 基 `col_row`。"""
+    if not cells:
+        raise ValueError("cells must not be empty")
+    points = []
+    for index in cells:
+        index = int(index)
+        if not 0 <= index < 9:
+            raise ValueError(f"grid index out of range: {index}")
+        col = index % 3 + 1
+        row = index // 3 + 1
+        points.append(f"{col}_{row}")
+    return ",".join(points)
+
+
+def build_click_payload(
+    *,
+    a: str,
+    pic: str,
+    gt: str,
+    challenge: str,
+    pass_time: int | None = None,
+    now_ms: int | None = None,
+) -> dict[str, Any]:
+    """构造点选 ajax.php 的明文载荷（字段顺序对齐 click.3.1.2）。"""
+    if not a:
+        raise ValueError("a must not be empty")
+    if not pic:
+        raise ValueError("pic must not be empty")
+    if not gt or not challenge:
+        raise ValueError("gt and challenge must not be empty")
+    if pass_time is None:
+        pass_time = 1300 + time.time_ns() % 700
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    rp = hashlib.md5(f"{gt}{challenge}{pass_time}".encode()).hexdigest()
+    return {
+        "lang": "zh-cn",
+        "passtime": pass_time,
+        "a": a,
+        "pic": pic,
+        "tt": "",
+        "ep": _environment(now_ms),
+        "h9s9": "1816378497",
+        "rp": rp,
+    }
+
+
+def click_w(
+    *,
+    result: Any,
+    pic: str,
+    pic_type: str,
+    gt: str,
+    challenge: str,
+) -> str:
+    """按题型生成点选验证码的 ``w``。"""
+    if pic_type == "nine":
+        cells = getattr(result, "grid_indices", None)
+        if not cells:
+            raise ValueError("nine captcha result is missing grid_indices")
+        a = nine_answer(cells)
+    else:
+        a = _click_key(list(result.coords))
+    payload = build_click_payload(a=a, pic=pic, gt=gt, challenge=challenge)
+    return _encrypt_payload(payload)
+
+
+class NineAwareClient(Client):
+    """记录 pic/pic_type 并按题型正确编码答案的 gtlv.Client。"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.pic_path = ""
+        self.pic_type = ""
+        self.last_answer = ""
+
+    def _remember_pic(self, data: dict) -> None:
+        pic = data.get("pic")
+        if isinstance(pic, str) and pic:
+            self.pic_path = pic
+        pic_type = data.get("pic_type")
+        if isinstance(pic_type, str) and pic_type:
+            self.pic_type = pic_type
+
+    async def _get_click_image(self, gt: str, challenge: str) -> str:
+        data = await self._get_jsonp(
+            self.visit_base_url + "/get.php",
+            self._image_params(gt, challenge, "click"),
+        )
+        self._remember_pic(data)
+        return self._image_url(data, "static_servers", "pic")
+
+    async def _refresh_click(self, gt: str, challenge: str) -> str:
+        data = await self._get_jsonp(
+            self.visit_base_url + "/refresh.php",
+            {"gt": gt, "challenge": challenge},
+        )
+        self._remember_pic(data)
+        return self._image_url(data, "image_servers", "pic")
+
+    async def _click_attempt(
+        self, gt: str, challenge: str, image_url: str, solver: Any
+    ) -> str:
+        issued = time.monotonic()
+        image = await self._download(image_url)
+        try:
+            result = await asyncio.to_thread(solver.solve, image)
+        except _LOCAL_SOLVE_ERRORS as exc:
+            raise _RetryableSolveError() from exc
+        coords = list(result.coords)
+        if not coords:
+            raise _RetryableSolveError() from RuntimeError("solver returned no matches")
+        if self.min_margin > 0.0:
+            margin = getattr(result, "margin", None)
+            if margin is not None and margin < self.min_margin:
+                from gtlv.exceptions import UnsolvableImageError
+
+                raise _RetryableSolveError() from UnsolvableImageError(
+                    "assignment margin {:.4f} below min_margin {:.4f}".format(
+                        margin, self.min_margin
+                    )
+                )
+        try:
+            w = click_w(
+                result=result,
+                pic=self.pic_path,
+                pic_type=self.pic_type,
+                gt=gt,
+                challenge=challenge,
+            )
+        except ValueError as exc:
+            raise _RetryableSolveError() from exc
+        if self.pic_type == "nine":
+            cells = getattr(result, "grid_indices", None) or []
+            self.last_answer = nine_answer(cells)
+        else:
+            self.last_answer = _click_key(coords)
+        await self._sleep_until(issued)
+        return await self._verify(gt, challenge, w)

@@ -6,7 +6,7 @@
 
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
-| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 | 经典点选/滑动走 gtlv；米游社 3×3 实景图片九宫格由 CLIP 标签分布匹配求解，非九宫格自动回退 gtlv |
+| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 经典点选/滑动走 gtlv；米游社 3×3 实景图片九宫格（`pic_type=nine`）由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案并携带 `pic` 校验，非九宫格自动回退 gtlv |
 | v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python，slide / icon / word / phrase / match / winlinze / voice 等 10 类求解器 |
 
 > 仅供学习交流。请遵守米哈游 / 米游社相关用户协议及极验服务条款，勿用于商业用途。
@@ -172,5 +172,5 @@ python eval_grid.py --model clip-vit-base-patch32 --model-dir models/clip-vit-ba
 ## 已知限制
 
 - 真实识别成功率取决于极验风控、出口 IP 质量与验证码类型，不作保证；v4 的 `pencil/space` 等类型内核暂不支持，会返回 `50001`
-- v3 内核 gtlv 面向标准 gt 站点流程；米游社若下发特殊变体可能失败，失败会如实返回非 0 码
+- v3 的 nine 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；icon/icon1/文字点选仍沿用 gtlv 的 `x_y` 编码。验证失败会如实返回非 0 码
 - 单机内存有限时请调低 `MAX_CONCURRENCY`

@@ -592,13 +592,16 @@ class GridSolver:
         }
         from gtlv import ClickResult
 
-        return ClickResult(
+        result = ClickResult(
             coords=coords,
             confidences=confidences,
             k=len(selected),
             m=len(scores),
             margin=float(margin),
         )
+        # nine 题型的 a 参数需要 1 基 col_row，保留 0 基格子索引供协议层编码。
+        result.grid_indices = list(selected)
+        return result
 
 
 class HybridClickSolver:

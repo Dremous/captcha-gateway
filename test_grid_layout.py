@@ -136,6 +136,58 @@ def test_hybrid_fallback():
     check("九宫格走 GridSolver 并暴露 details", res2 == {"grid": True} and hybrid_ok.last_details == {"solver": "grid"})
 
 
+def test_nine_protocol():
+    import hashlib
+
+    import gt_nine as gn
+
+    check("nine 答案编码为 1 基 col_row", gn.nine_answer([0, 1, 7]) == "1_1,2_1,2_3")
+    check("nine 答案编码单格", gn.nine_answer([4]) == "2_2")
+    try:
+        gn.nine_answer([])
+        empty_bad = False
+    except ValueError:
+        empty_bad = True
+    check("nine 空选格报错", empty_bad)
+
+    payload = gn.build_click_payload(
+        a="1_1,2_1,2_3",
+        pic="/captcha_v3/batch/v3/1/2026-12-25T09/nine/a.jpg",
+        gt="gt-test",
+        challenge="challenge-test",
+        pass_time=1600,
+        now_ms=1700000000000,
+    )
+    check(
+        "点选载荷包含 a/pic 且 rp 用完整 challenge",
+        payload["a"] == "1_1,2_1,2_3"
+        and payload["pic"].endswith("/nine/a.jpg")
+        and payload["rp"] == hashlib.md5(b"gt-testchallenge-test1600").hexdigest(),
+        str(payload),
+    )
+
+    class FakeResult:
+        coords = [(42.0, 88.0)]
+        grid_indices = [2, 5]
+
+    w = gn.click_w(
+        result=FakeResult(),
+        pic="/captcha_v3/batch/v3/1/2026-12-25T09/nine/a.jpg",
+        pic_type="nine",
+        gt="gt-test",
+        challenge="challenge-test",
+    )
+    check("nine 题型生成非空 w", isinstance(w, str) and len(w) > 50)
+    class NoIndex:
+        coords = [(42.0, 88.0)]
+    try:
+        gn.click_w(result=NoIndex(), pic="/nine/a.jpg", pic_type="nine", gt="g", challenge="c")
+        missing_bad = False
+    except ValueError:
+        missing_bad = True
+    check("nine 结果缺少 grid_indices 时报错", missing_bad)
+
+
 def test_main_builder_fallback():
     old_enabled = m.GRID_SOLVER_ENABLED
     m.GRID_SOLVER_ENABLED = False
@@ -150,6 +202,7 @@ if __name__ == "__main__":
     test_layouts()
     test_non_grid()
     test_select_matches()
+    test_nine_protocol()
     test_hybrid_fallback()
     test_main_builder_fallback()
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")

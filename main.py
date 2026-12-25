@@ -198,9 +198,9 @@ def _capturing_client_class():
     """返回会保存所有下载图片的 gtlv Client 子类（滑动/点选原图都保留）。"""
     global _CAPTURING_CLIENT_CLASS
     if _CAPTURING_CLIENT_CLASS is None:
-        from gtlv import Client
+        from gt_nine import NineAwareClient
 
-        class CapturingClient(Client):
+        class CapturingClient(NineAwareClient):
             def __init__(self, *args, capture_dir: Path, **kwargs):
                 super().__init__(*args, **kwargs)
                 self._capture_dir = capture_dir
@@ -281,12 +281,12 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
         if gt == "slow":
             await asyncio.sleep(SOLVE_TIMEOUT + 5)
         return {"challenge": challenge, "validate": "mockvalidate" + uuid.uuid4().hex[:22]}
-    from gtlv import Client
+    from gt_nine import NineAwareClient
 
     capture_dir = _make_capture_dir(rid, gt, challenge)
     click_solver = await asyncio.to_thread(_build_click_solver, capture_dir)
     kwargs: dict = {"max_attempts": 3, "click_solver": click_solver}
-    client_cls = Client
+    client_cls = NineAwareClient
     if capture_dir is not None:
         client_cls = _capturing_client_class()
         kwargs["capture_dir"] = capture_dir
@@ -306,6 +306,9 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
         {
             "ok": True,
             "captcha_type": getattr(result, "captcha_type", None),
+            "pic_type": client.pic_type,
+            "pic": client.pic_path,
+            "answer": client.last_answer,
             "challenge": result.challenge or challenge,
             "validate": result.validate,
         },
