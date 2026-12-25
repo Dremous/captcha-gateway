@@ -187,6 +187,31 @@ async def run():
             and any(item["attempted"] is True for item in all_items),
             str([(item["code"], item["attempted"]) for item in all_items]),
         )
+        r = await admin.get("/api/admin/requests", params={"scope": "attempted"})
+        j = r.json()
+        check(
+            "scope=attempted 只返回打码记录",
+            r.status_code == 200
+            and j["total"] == 1
+            and all(item["attempted"] is True for item in j["items"]),
+            str({k: j.get(k) for k in ("total", "items")}),
+        )
+        r = await admin.get("/api/admin/requests", params={"scope": "invalid"})
+        j = r.json()
+        check(
+            "scope=invalid 只返回未进入识别的错误日志",
+            r.status_code == 200
+            and j["total"] == 3
+            and all(item["attempted"] is False for item in j["items"])
+            and {item["code"] for item in j["items"]} == {40001, 40101},
+            str({k: j.get(k) for k in ("total", "items")}),
+        )
+        r = await admin.get(
+            "/api/admin/requests", params={"scope": "invalid", "version": "4"}
+        )
+        check("错误日志支持叠加版本筛选", r.status_code == 200 and r.json()["total"] == 0)
+        r = await admin.get("/api/admin/requests", params={"scope": "bad"})
+        check("非法 scope 返回 400", r.status_code == 400)
         r = await admin.get("/api/admin/requests", params={"status": "success"})
         j = r.json()
         check(

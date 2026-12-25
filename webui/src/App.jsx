@@ -11,7 +11,8 @@ import Settings from './components/Settings.jsx'
 const NAV = [
   { id: 'dashboard', label: '仪表盘', icon: 'dashboard', desc: '识别概览与趋势' },
   { id: 'keys', label: 'API Key', icon: 'key', desc: '下发与启停 API Key' },
-  { id: 'requests', label: '打码记录', icon: 'logs', desc: '打码明细与错误排查' },
+  { id: 'requests', label: '打码记录', icon: 'logs', desc: '已进入识别的打码记录' },
+  { id: 'errors', label: '错误日志', icon: 'alert', desc: '未进入识别的调用记录' },
   { id: 'settings', label: '系统设置', icon: 'settings', desc: '访问控制与免鉴权设置' },
 ]
 
@@ -122,7 +123,8 @@ function AdminApp() {
         <main className="content">
           {page === 'dashboard' && <Dashboard />}
           {page === 'keys' && <Keys />}
-          {page === 'requests' && <Requests />}
+          {page === 'requests' && <Requests scope="attempted" />}
+          {page === 'errors' && <Requests scope="invalid" />}
           {page === 'settings' && <Settings />}
         </main>
       </div>

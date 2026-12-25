@@ -480,10 +480,15 @@ def list_requests(
     version: str | None = None,
     status: str | None = None,
     key_id: int | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     _ensure_db()
     clauses: list[str] = []
     params: list[Any] = []
+    if scope == "attempted":
+        clauses.append("attempted = 1")
+    elif scope == "invalid":
+        clauses.append("attempted = 0")
     if version:
         clauses.append("version = ?")
         params.append(version)

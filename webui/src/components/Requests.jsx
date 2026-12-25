@@ -5,7 +5,12 @@ import Icon from './Icons.jsx'
 
 const PAGE_SIZE = 20
 
-export default function Requests() {
+export default function Requests({ scope = 'attempted' }) {
+  const isErrors = scope === 'invalid'
+  const title = isErrors ? '错误日志' : '打码记录'
+  const loadErrorText = isErrors ? '加载错误日志失败' : '加载打码记录失败'
+  const loadingText = isErrors ? '正在加载错误日志…' : '正在加载打码记录…'
+  const emptyText = isErrors ? '暂无符合条件的错误日志' : '暂无符合条件的打码记录'
   const [items, setItems] = useState([])
   const [total, setTotal] = useState(0)
   const [keys, setKeys] = useState([])
@@ -20,6 +25,7 @@ export default function Requests() {
       const data = await api.requests({
         limit: PAGE_SIZE,
         offset,
+        scope,
         version: filters.version,
         status: filters.status,
         key_id: filters.key_id,
@@ -28,11 +34,11 @@ export default function Requests() {
       setTotal(data.total || 0)
       setError('')
     } catch (err) {
-      setError(err.message || '加载打码记录失败')
+      setError(err.message || loadErrorText)
     } finally {
       setLoading(false)
     }
-  }, [filters, offset])
+  }, [filters, offset, scope, loadErrorText])
 
   useEffect(() => {
     load()
@@ -57,7 +63,7 @@ export default function Requests() {
 
   const page = Math.floor(offset / PAGE_SIZE) + 1
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const hasFilters = Boolean(filters.version || filters.status || filters.key_id)
+  const hasFilters = Boolean(filters.version || (!isErrors && filters.status) || filters.key_id)
 
   return (
     <div className="page-stack">
@@ -71,8 +77,12 @@ export default function Requests() {
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h2>打码记录</h2>
-            <p>共 {total} 条记录，含鉴权/参数错误等全部调用；仪表盘仅统计已进入识别流程的记录</p>
+            <h2>{title}</h2>
+            <p>
+              {isErrors
+                ? `共 ${total} 条未进入识别的调用，包含鉴权失败、缺少参数、限流与排队失败`
+                : `共 ${total} 条已进入识别流程的记录`}
+            </p>
           </div>
           <button
             type="button"
@@ -98,18 +108,20 @@ export default function Requests() {
               <option value="4">v4</option>
             </select>
           </label>
-          <label className="filter-field">
-            <span>结果</span>
-            <select
-              className="select"
-              value={filters.status}
-              onChange={(event) => updateFilter('status', event.target.value)}
-            >
-              <option value="">全部结果</option>
-              <option value="success">成功</option>
-              <option value="fail">失败</option>
-            </select>
-          </label>
+          {!isErrors && (
+            <label className="filter-field">
+              <span>结果</span>
+              <select
+                className="select"
+                value={filters.status}
+                onChange={(event) => updateFilter('status', event.target.value)}
+              >
+                <option value="">全部结果</option>
+                <option value="success">成功</option>
+                <option value="fail">失败</option>
+              </select>
+            </label>
+          )}
           <label className="filter-field">
             <span>API Key</span>
             <select
@@ -150,13 +162,13 @@ export default function Requests() {
               {loading && items.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="empty-cell">
-                    正在加载打码记录…
+                    {loadingText}
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="empty-cell">
-                    暂无符合条件的打码记录
+                    {emptyText}
                   </td>
                 </tr>
               ) : (

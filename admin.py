@@ -219,14 +219,18 @@ async def requests_list(
     version: str | None = None,
     status: str | None = None,
     key_id: int | None = None,
+    scope: str | None = None,
 ):
     if not _is_admin(request):
         return _unauthorized()
+    if scope and scope not in ("attempted", "invalid", "all"):
+        return _error("scope 参数只能是 attempted、invalid 或 all")
     data = storage.list_requests(
         limit=limit,
         offset=offset,
         version=version or None,
         status=status or None,
         key_id=key_id,
+        scope=scope or None,
     )
     return {"ok": True, **data}
