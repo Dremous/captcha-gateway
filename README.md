@@ -216,6 +216,7 @@ captcha:
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `API_KEY` | 空 | 固定调用 Key，设置后校验请求头 `X-API-Key`，不匹配返回 `40101`；与 WebUI Key 同时生效 |
+| `TZ` | `Asia/Shanghai`（Compose） | 容器时区 |
 | `ADMIN_USERNAME` | `admin` | 管理后台登录用户名 |
 | `ADMIN_PASSWORD` | 空 | 管理后台登录密码；留空则管理后台禁用 |
 | `ADMIN_SESSION_HOURS` | `24` | 管理后台会话有效期（小时） |
@@ -237,7 +238,9 @@ captcha:
 | `AUTH_FAIL_MAX` | `60` | 同一来源 IP 在时间窗内允许的无效 API Key 次数，超出返回 `42901` 且不写日志；`0` 关闭 |
 | `AUTH_FAIL_WINDOW` | `60` | 无效 API Key 限流统计窗口（秒） |
 | `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测和联调 |
+| `MOCK_DELAY` | `0` | Mock 模式下每次识别延迟（秒） |
 | `TLS_CA_CERT` | 未设时回退 `SSL_CERT_FILE` | 自定义 CA PEM 文件路径，用于代理拦截 HTTPS 等环境 |
+| `SSL_CERT_FILE` | 空 | 标准 CA 证书环境变量，作为 `TLS_CA_CERT` 的回退 |
 | `CAPTURE_DIR` | 空 | 临时调试：保存 v3 请求样本和求解结果；留空关闭 |
 | `GRID_SOLVER_ENABLED` | `1` | `0` 关闭九宫格求解器，v3 全部走 gtlv 经典点选 |
 | `GRID_MODEL_NAME` | `clip-vit-base-patch32` | 九宫格 CLIP 模型规格名 |
@@ -247,6 +250,7 @@ captcha:
 | `GRID_SCORE_THRESHOLD_MODE` | `relative_max` | 选格阈值模式：`relative_max`（最高分相对比例，推荐）或 `absolute` |
 | `GRID_SCORE_THRESHOLD` | `0.25` | 阈值；`relative_max` 下为最高分比例，`absolute` 下为绝对分数 |
 | `GRID_MAX_MATCHES` | `5` | 单张九宫格最多点击格数；阈值筛不出时至少点最高分 1 格 |
+| `GRID_ORT_THREADS` | `2` | ONNX Runtime 推理线程数 |
 
 ## 测试与验证
 

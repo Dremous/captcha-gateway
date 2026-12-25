@@ -6,23 +6,84 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # 调用方鉴权 Key；也可留空并在 /admin 后台下发持久化 API Key
+      # 容器时区，默认 Asia/Shanghai
+      TZ: "${TZ:-Asia/Shanghai}"
+
+      # 固定调用 Key；留空则使用后台下发的 Key 或进入开放模式
       API_KEY: "${API_KEY:-}"
+      # 管理后台登录用户名
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
       # 管理后台登录密码；留空则管理后台禁用
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
-      # 是否开启公开的自助申请 API Key 页面 /apply（1 开启，0 关闭）
+      # 管理后台登录会话有效期（小时）
+      ADMIN_SESSION_HOURS: "${ADMIN_SESSION_HOURS:-24}"
+      # 同一 IP 在窗口内允许的管理登录失败次数；0 = 关闭限流
+      ADMIN_LOGIN_MAX_FAILURES: "${ADMIN_LOGIN_MAX_FAILURES:-10}"
+      # 管理登录失败次数统计窗口（秒）
+      ADMIN_LOGIN_WINDOW: "${ADMIN_LOGIN_WINDOW:-300}"
+      # 1 = 会话 Cookie 仅通过 HTTPS 发送；纯 HTTP 部署保持 0
+      COOKIE_SECURE: "${COOKIE_SECURE:-0}"
+
+      # 1 = 开放 /apply 自助申请 API Key；0 = 关闭
       SELF_SERVICE_ENABLED: "${SELF_SERVICE_ENABLED:-0}"
-      # 每个来源 IP 每 24 小时最多自助申请的 Key 数量
+      # 同一 IP 每 24 小时最多自助申请的 Key 数量
       SELF_SERVICE_IP_DAILY_LIMIT: "${SELF_SERVICE_IP_DAILY_LIMIT:-1}"
-      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
-      DATA_DIR: "/app/data"
-      MAX_CONCURRENCY: "2"
-      QUEUE_TIMEOUT: "10"
-      SOLVE_TIMEOUT: "100"
-      RETRY_AFTER: "5"
-      RATE_LIMIT_RPM: "0"
-      LOG_RETENTION_DAYS: "30"
-      LOG_MAX_ROWS: "20000"
+
+      # SQLite 数据目录（需挂载持久化卷）
+      DATA_DIR: "${DATA_DIR:-/app/data}"
+      # SQLite 数据库文件路径（修改 DATA_DIR 时请同步修改）
+      DB_PATH: "${DB_PATH:-/app/data/captcha-gateway.db}"
+      # 前端静态资源目录（镜像内已内置，一般无需修改）
+      WEBUI_DIST: "${WEBUI_DIST:-/app/webui_dist}"
+      # 记录保留天数；0 = 不按时间清理
+      LOG_RETENTION_DAYS: "${LOG_RETENTION_DAYS:-30}"
+      # 打码记录和错误日志最多保留条数；0 = 不限制
+      LOG_MAX_ROWS: "${LOG_MAX_ROWS:-20000}"
+
+      # 同时识别的最大并发数
+      MAX_CONCURRENCY: "${MAX_CONCURRENCY:-2}"
+      # 并发已满时的排队等待秒数；0 = 不排队
+      QUEUE_TIMEOUT: "${QUEUE_TIMEOUT:-10}"
+      # 单次识别超时（秒），需小于客户端超时
+      SOLVE_TIMEOUT: "${SOLVE_TIMEOUT:-100}"
+      # 42901/50301/50302 响应的 Retry-After（秒）
+      RETRY_AFTER: "${RETRY_AFTER:-5}"
+      # 每 IP 每分钟请求上限；0 = 关闭
+      RATE_LIMIT_RPM: "${RATE_LIMIT_RPM:-0}"
+      # 同一 IP 在窗口内允许的无效 API Key 次数；0 = 关闭
+      AUTH_FAIL_MAX: "${AUTH_FAIL_MAX:-60}"
+      # 无效 API Key 限流统计窗口（秒）
+      AUTH_FAIL_WINDOW: "${AUTH_FAIL_WINDOW:-60}"
+
+      # 1 = Mock 模式，不加载真实识别内核（仅调试）
+      MOCK_MODE: "${MOCK_MODE:-0}"
+      # Mock 模式下每次识别延迟（秒）
+      MOCK_DELAY: "${MOCK_DELAY:-0}"
+      # 自定义 CA 证书路径；未设置时回退 SSL_CERT_FILE
+      TLS_CA_CERT: "${TLS_CA_CERT:-}"
+      # 标准 CA 证书环境变量，作为 TLS_CA_CERT 的回退
+      SSL_CERT_FILE: "${SSL_CERT_FILE:-}"
+      # 保存 v3 调试样本的目录；留空关闭，启用需另外挂载卷
+      CAPTURE_DIR: "${CAPTURE_DIR:-}"
+
+      # 1 = 启用九宫格求解器；0 = 全部回退 gtlv 经典点选
+      GRID_SOLVER_ENABLED: "${GRID_SOLVER_ENABLED:-1}"
+      # 九宫格 CLIP 模型规格名
+      GRID_MODEL_NAME: "${GRID_MODEL_NAME:-clip-vit-base-patch32}"
+      # 九宫格模型与向量缓存目录（镜像内已预置，修改模型名时需同步）
+      GRID_MODEL_DIR: "${GRID_MODEL_DIR:-/app/models/clip-vit-base-patch32}"
+      # 九宫格打分方式：dot / hist / direct
+      GRID_SCORE_METHOD: "${GRID_SCORE_METHOD:-dot}"
+      # 九宫格打分 softmax 温度
+      GRID_SCORE_TEMPERATURE: "${GRID_SCORE_TEMPERATURE:-100}"
+      # 九宫格选格阈值模式：relative_max / absolute
+      GRID_SCORE_THRESHOLD_MODE: "${GRID_SCORE_THRESHOLD_MODE:-relative_max}"
+      # 九宫格选格阈值（relative_max 下为最高分比例）
+      GRID_SCORE_THRESHOLD: "${GRID_SCORE_THRESHOLD:-0.25}"
+      # 单张九宫格最多点击格数
+      GRID_MAX_MATCHES: "${GRID_MAX_MATCHES:-5}"
+      # ONNX Runtime 推理线程数
+      GRID_ORT_THREADS: "${GRID_ORT_THREADS:-2}"
     volumes:
       - captcha-data:/app/data
 
