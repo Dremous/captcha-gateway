@@ -16,6 +16,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import threading
 import time
 import uuid
@@ -23,8 +24,12 @@ from collections import deque
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from admin import router as admin_router
+import storage
 
 # ---------------- 配置 ----------------
 API_KEY = os.getenv("API_KEY", "")                      # 为空则不校验 X-API-Key
@@ -414,33 +419,115 @@ def rate_limited(source: str) -> int | None:
     return None
 
 
+# ---------------- 管理后台路由与前端静态资源 ----------------
+
+app.include_router(admin_router)
+
+WEBUI_DIST = Path(os.getenv("WEBUI_DIST", str(Path(__file__).resolve().parent / "webui_dist")))
+if (WEBUI_DIST / "index.html").is_file():
+    _assets = WEBUI_DIST / "assets"
+    if _assets.is_dir():
+        app.mount("/admin/assets", StaticFiles(directory=str(_assets)), name="admin-assets")
+
+    @app.get("/admin")
+    @app.get("/admin/")
+    async def admin_page():
+        return FileResponse(WEBUI_DIST / "index.html")
+else:
+    @app.get("/admin")
+    @app.get("/admin/")
+    async def admin_page_missing():
+        return HTMLResponse(
+            "<!doctype html><meta charset='utf-8'><title>captcha-gateway</title>"
+            "<body style='font-family:sans-serif;padding:40px'>"
+            "<h3>管理后台前端尚未构建</h3>"
+            "<p>请进入 <code>webui/</code> 执行 <code>npm install && npm run build</code>，"
+            "或将构建产物放到 <code>webui_dist/</code>。</p></body>",
+            status_code=503,
+        )
+
+
 # ---------------- 主入口 ----------------
 # 路径不限：客户端按填写的完整地址原样请求，因此根路径与任意子路径都受理。
+
+def _authenticate_api_key(provided: str | None) -> tuple[bool, dict | None, bool]:
+    """校验调用方 Key：兼容环境变量 API_KEY 与 WebUI 下发的持久化 Key。"""
+    env_key = (API_KEY or "").strip()
+    auth_required = bool(env_key or storage.has_any_keys())
+    if not auth_required:
+        return True, {"id": None, "name": "匿名"}, False
+    if not provided:
+        return False, None, True
+    if env_key and secrets.compare_digest(provided, env_key):
+        return True, {"id": None, "name": "环境变量密钥"}, True
+    record = storage.resolve_api_key(provided)
+    if record is not None:
+        return True, record, True
+    return False, None, True
+
 
 @app.get("/")
 @app.get("/{path:path}")
 async def solve(request: Request, path: str = ""):
+    started = time.monotonic()
     rid = uuid.uuid4().hex[:16]
     q = request.query_params
     client_ip = request.client.host if request.client else "unknown"
+    requested_version = q.get("version", "3")
 
-    if API_KEY and request.headers.get("X-API-Key") != API_KEY:
+    auth_ok, key_info, _ = _authenticate_api_key(request.headers.get("X-API-Key"))
+
+    def finish(
+        code: int,
+        message: str,
+        data=None,
+        http_status: int = 200,
+        retry_after: int | None = None,
+        *,
+        version: str | None = None,
+        error: str | None = None,
+    ) -> JSONResponse:
+        resp = envelope(code, message, rid, data, http_status=http_status, retry_after=retry_after)
+        try:
+            storage.record_request(
+                request_id=rid,
+                key_id=(key_info or {}).get("id"),
+                key_name=(key_info or {}).get("name"),
+                version=version if version is not None else requested_version,
+                code=code,
+                http_status=http_status,
+                success=(code == 0),
+                latency_ms=(time.monotonic() - started) * 1000,
+                ip=client_ip,
+                error=error or (message if code else None),
+            )
+        except Exception:
+            log.exception("[%s] 写入请求日志失败", rid)
+        return resp
+
+    if not auth_ok:
         log.warning("[%s] 鉴权失败 ip=%s", rid, client_ip)
-        return envelope(40101, "invalid api key", rid, http_status=401)
+        return finish(40101, "invalid api key", http_status=401, error="invalid api key")
 
     version = q.get("version", "3")  # 旧版客户端不发送 version，缺省按 3 处理
     if version not in ("3", "4"):
-        return envelope(40002, f"unsupported version {version}", rid, http_status=400)
+        return finish(
+            40002,
+            f"unsupported version {version}",
+            http_status=400,
+            version=version,
+            error=f"unsupported version {version}",
+        )
 
     if version == "3":
         gt, challenge = q.get("gt"), q.get("challenge")
         if not gt or not challenge:
-            return envelope(40001, "missing gt or challenge", rid, http_status=400)
+            return finish(40001, "missing gt or challenge", http_status=400, version=version)
         task = lambda: solve_v3(gt, challenge, rid)
     else:
         captcha_id = q.get("captcha_id")
         if not captcha_id:
-            return envelope(40001, "missing captcha_id", rid, http_status=400)
+            return finish(40001, "missing captcha_id", http_status=400, version=version)
         # 空字符串等同未发送；有值时原样透传，不做 any 处理（risk_type 可能是带签名的串）
         task = lambda: solve_v4(captcha_id, q.get("risk_type") or None, q.get("user_info") or None)
 
@@ -448,30 +535,36 @@ async def solve(request: Request, path: str = ""):
     retry = rate_limited(client_ip)
     if retry is not None:
         log.warning("[%s] 触发限流 ip=%s", rid, client_ip)
-        return envelope(42901, "rate limited", rid, http_status=429, retry_after=retry)
+        return finish(42901, "rate limited", http_status=429, retry_after=retry, version=version)
 
     # 排队 / 并发控制：还没开始识别就拒绝时，才返回 42901/50301/50302 让客户端等待重试
     if QUEUE_TIMEOUT <= 0:
         if _semaphore.locked():
-            return envelope(50301, "service busy", rid, http_status=503)
+            return finish(50301, "service busy", http_status=503, version=version)
         await _semaphore.acquire()
     else:
         try:
             await asyncio.wait_for(_semaphore.acquire(), timeout=QUEUE_TIMEOUT)
         except asyncio.TimeoutError:
-            return envelope(50302, "queue timeout", rid, http_status=503)
+            return finish(50302, "queue timeout", http_status=503, version=version)
 
     log.info("[%s] 开始识别 version=%s ip=%s", rid, version, client_ip)
     try:
         data = await asyncio.wait_for(task(), timeout=SOLVE_TIMEOUT)
     except asyncio.TimeoutError:
         log.error("[%s] 识别超时", rid)
-        return envelope(50001, "solve timeout", rid, http_status=504)
+        return finish(50001, "solve timeout", http_status=504, version=version, error="solve timeout")
     except Exception as exc:  # 识别失败一律普通非 0 码，客户端不会原样重发
         log.error("[%s] 识别失败: %s", rid, exc)
-        return envelope(50001, f"solve failed: {exc}", rid, http_status=500)
+        return finish(
+            50001,
+            f"solve failed: {exc}",
+            http_status=500,
+            version=version,
+            error=str(exc),
+        )
     finally:
         _semaphore.release()
 
     log.info("[%s] 识别成功 version=%s", rid, version)
-    return envelope(0, "ok", rid, data)
+    return finish(0, "ok", data, version=version)

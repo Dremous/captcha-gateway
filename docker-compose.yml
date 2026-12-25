@@ -6,10 +6,21 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # 与上游「自定义接口」里填写的 API Key 保持一致；留空则不校验
+      # 调用方鉴权 Key；也可留空并在 /admin 后台下发持久化 API Key
       API_KEY: "${API_KEY:-}"
+      # 管理后台登录密码；留空则管理后台禁用
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      DATA_DIR: "/app/data"
       MAX_CONCURRENCY: "2"
       QUEUE_TIMEOUT: "10"
       SOLVE_TIMEOUT: "100"
       RETRY_AFTER: "5"
       RATE_LIMIT_RPM: "0"
+      LOG_RETENTION_DAYS: "30"
+      LOG_MAX_ROWS: "20000"
+    volumes:
+      - captcha-data:/app/data
+
+volumes:
+  captcha-data:

@@ -17,7 +17,7 @@
 
 ```bash
 cd captcha-gateway
-API_KEY=你的密钥 docker compose up -d --build
+ADMIN_PASSWORD=你的管理密码 API_KEY=你的密钥 docker compose up -d --build
 ```
 
 首次构建需下载识别依赖（onnxruntime、opencv 等）以及九宫格用的 CLIP 量化 ONNX 模型（约 154MB，固定 HuggingFace 提交与 sha256 校验，构建时同时预计算 1921 个物体标签的文本向量），镜像较大属正常现象。v4 内核模型在首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）；九宫格模型已打包进镜像，运行时无需联网。
@@ -25,20 +25,36 @@ API_KEY=你的密钥 docker compose up -d --build
 也可以直接使用 GitHub Actions 推送到 GHCR 的镜像（`main` 更新自动构建，标签 `latest` / `main` / `sha-<短提交>`）：
 
 ```bash
+docker volume create captcha-gateway-data
 docker run -d --name captcha-gateway --restart unless-stopped \
-  -p 8000:8000 -e API_KEY=你的密钥 \
+  -p 8000:8000 \
+  -e API_KEY=你的密钥 \
+  -e ADMIN_PASSWORD=你的管理密码 \
+  -v captcha-gateway-data:/app/data \
   ghcr.io/dremous/captcha-gateway:latest
 ```
 
+管理后台地址：`http://<服务器IP>:8000/admin`。
+
 ### 手动
 
+前后端分离开发，前端为 React 18 + Vite：
+
 ```bash
-python3 -m venv .venv && source .venv/bin/activate   # 需 Python 3.11+
+# 1. 构建管理后台静态资源（产物在 webui/dist，FastAPI 从 webui_dist 读取）
+cd webui && npm install && npm run build && cd ..
+
+# 2. 启动后端（需 Python 3.11+）
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+rm -rf webui_dist && cp -r webui/dist webui_dist
 # 可选但推荐：提前下载九宫格 CLIP 模型并预计算文本向量；不执行会回退 gtlv 经典点选
 python grid_solver.py --prepare --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
-GRID_MODEL_DIR=$PWD/models/clip-vit-base-patch32 API_KEY=你的密钥 uvicorn main:app --host 0.0.0.0 --port 8000
+ADMIN_PASSWORD=你的管理密码 GRID_MODEL_DIR=$PWD/models/clip-vit-base-patch32 \
+  API_KEY=你的密钥 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
+
+前端热更新开发：后端保持运行在 `8000`，另开终端执行 `cd webui && npm run dev`，访问 `http://127.0.0.1:5173/admin/`（Vite 已把 `/api` 代理到 `http://127.0.0.1:8000`）。
 
 ## 接入配置
 
@@ -55,11 +71,34 @@ captcha:
       timeout: 120
 ```
 
+## WebUI 管理后台
+
+访问 `http://<服务器IP>:8000/admin`，使用环境变量 `ADMIN_PASSWORD` 登录（`ADMIN_USERNAME` 默认 `admin`；未设置 `ADMIN_PASSWORD` 时管理后台禁用）。前端使用 React 18 + Vite 构建，产物由 FastAPI 直接托管，无需额外容器。
+
+包含三个页面：
+
+- **仪表盘**：今日请求数、成功率、平均耗时、启用 Key 数；24 小时 / 7 天请求趋势；v3/v4 版本分布、结果码分布与最近请求。
+- **API Key**：按名称下发新 Key（完整 Key 只在创建时显示一次，数据库只保存 SHA-256 哈希与前缀），支持启用、停用和撤销；列表展示累计调用次数、成功率、最后使用时间。
+- **请求日志**：按版本、结果、API Key 筛选，分页查看 request_id、返回码、耗时、来源 IP 与错误信息。
+
+调用方把下发的 Key 放到请求头 `X-API-Key: cgw_...`。环境变量 `API_KEY` 继续兼容，可作为固定调用 Key；`API_KEY` 为空且没有任何 WebUI Key 时，服务保持开放模式不校验调用方 Key。
+
+后台数据存储在 SQLite（默认 `/app/data/captcha-gateway.db`），Docker 部署请挂载 `/app/data` 持久化。请求日志默认保留 30 天、最多 20000 条，自动清理。
+
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `API_KEY` | 空 | 设置后校验请求头 `X-API-Key`，不匹配返回 `40101`；留空不校验 |
+| `API_KEY` | 空 | 固定调用 Key，设置后校验请求头 `X-API-Key`，不匹配返回 `40101`；与 WebUI 下发的 Key 同时生效 |
+| `ADMIN_USERNAME` | `admin` | 管理后台登录用户名 |
+| `ADMIN_PASSWORD` | 空 | 管理后台登录密码；留空则管理后台禁用 |
+| `ADMIN_SESSION_HOURS` | `24` | 管理后台会话有效期（小时） |
+| `COOKIE_SECURE` | `0` | `1` 时会话 Cookie 仅通过 HTTPS 发送；纯 HTTP 部署保持 `0` |
+| `DATA_DIR` | 项目目录下 `data`（镜像内 `/app/data`） | SQLite 数据目录 |
+| `DB_PATH` | `<DATA_DIR>/captcha-gateway.db` | 数据库文件路径，设置后覆盖 `DATA_DIR` 默认值 |
+| `WEBUI_DIST` | 项目目录下 `webui_dist`（镜像内 `/app/webui_dist`） | 管理后台前端构建产物目录 |
+| `LOG_RETENTION_DAYS` | `30` | 请求日志保留天数，`0` 表示不按时间清理 |
+| `LOG_MAX_ROWS` | `20000` | 请求日志最大保留条数，`0` 表示不限制 |
 | `MAX_CONCURRENCY` | `2` | 同时识别的最大请求数 |
 | `QUEUE_TIMEOUT` | `10` | 并发满时的排队秒数，超时返回 `50302`；`0` 表示不排队、直接返回 `50301` |
 | `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须小于客户端 120 秒超时 |
@@ -116,11 +155,12 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 
 ### 1. 协议自测（不触网、无需识别内核）
 
-验证协议信封 / 鉴权 / 错误码 / 排队行为：
+验证协议信封 / 鉴权 / 错误码 / 排队行为，以及管理后台登录、API Key 下发与启停、统计与日志：
 
 ```bash
 pip install fastapi uvicorn httpx
 python smoke_test.py
+python test_admin.py
 ```
 
 v4 内核兼容层回归测试（验证 `risk_type` / `user_info` 查询参数与 `resolve()` 返回字段提取，不发网络请求）：
@@ -168,7 +208,7 @@ python eval_grid.py --model clip-vit-base-patch32 --model-dir models/clip-vit-ba
 
 ### 5. 看 GitHub Actions
 
-仓库的 `smoke-test`、`eval-grid` 与 `docker` 工作流在每次推送时自动跑协议测试、九宫格评测、镜像构建推送和容器启动检查，可在 Actions 页面直接查看结果。
+仓库的 `smoke-test`、`eval-grid` 与 `docker` 工作流在每次推送时自动构建 React WebUI、运行协议/管理后台测试、九宫格评测、镜像构建推送和容器启动检查，可在 Actions 页面直接查看结果。
 
 ## 已知限制
 

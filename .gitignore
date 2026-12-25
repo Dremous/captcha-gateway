@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 .venv/
 .env
+data/
+webui/node_modules/
+webui/dist/
+*.db

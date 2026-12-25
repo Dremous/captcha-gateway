@@ -1,3 +1,11 @@
+FROM node:22-alpine AS webui-build
+
+WORKDIR /webui
+COPY webui/package*.json ./
+RUN npm install --no-audit --no-fund
+COPY webui/ ./
+RUN npm run build
+
 FROM python:3.11-slim
 
 WORKDIR /app
@@ -6,13 +14,16 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY main.py grid_solver.py gt_nine.py labels.txt ./
+COPY main.py grid_solver.py gt_nine.py admin.py storage.py labels.txt ./
+COPY --from=webui-build /webui/dist ./webui_dist
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），
 # 同时预计算标签文本向量，运行时无需访问外网。
 RUN python grid_solver.py --prepare \
       --model clip-vit-base-patch32 \
       --model-dir /app/models/clip-vit-base-patch32
+
+RUN mkdir -p /app/data
 
 ENV MAX_CONCURRENCY=2 \
     QUEUE_TIMEOUT=10 \
@@ -21,7 +32,13 @@ ENV MAX_CONCURRENCY=2 \
     RATE_LIMIT_RPM=0 \
     GRID_SOLVER_ENABLED=1 \
     GRID_MODEL_NAME=clip-vit-base-patch32 \
-    GRID_MODEL_DIR=/app/models/clip-vit-base-patch32
+    GRID_MODEL_DIR=/app/models/clip-vit-base-patch32 \
+    WEBUI_DIST=/app/webui_dist \
+    DATA_DIR=/app/data \
+    ADMIN_USERNAME=admin \
+    ADMIN_SESSION_HOURS=24 \
+    LOG_RETENTION_DAYS=30 \
+    LOG_MAX_ROWS=20000
 
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

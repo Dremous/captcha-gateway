@@ -1,0 +1,197 @@
+"""管理后台 API：管理员登录、API Key 下发、仪表盘与请求日志。"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import threading
+import time
+from typing import Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+import storage
+
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+ADMIN_SESSION_HOURS = float(os.getenv("ADMIN_SESSION_HOURS", "24"))
+COOKIE_NAME = "cgw_admin"
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0") == "1"
+
+router = APIRouter(prefix="/api/admin")
+
+_sessions: dict[str, float] = {}
+_session_lock = threading.Lock()
+
+
+def _admin_configured() -> bool:
+    return bool(ADMIN_PASSWORD)
+
+
+def _prune_sessions(now: float) -> None:
+    expired = [token for token, expires in _sessions.items() if expires <= now]
+    for token in expired:
+        _sessions.pop(token, None)
+
+
+def _create_session() -> str:
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    with _session_lock:
+        _prune_sessions(now)
+        _sessions[token] = now + ADMIN_SESSION_HOURS * 3600
+    return token
+
+
+def _is_admin(request: Request) -> bool:
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        return False
+    now = time.time()
+    with _session_lock:
+        expires = _sessions.get(token)
+        if expires is None:
+            return False
+        if expires <= now:
+            _sessions.pop(token, None)
+            return False
+    return True
+
+
+def _unauthorized() -> JSONResponse:
+    return JSONResponse({"ok": False, "error": "未登录或会话已过期"}, status_code=401)
+
+
+def _error(message: str, status_code: int = 400) -> JSONResponse:
+    return JSONResponse({"ok": False, "error": message}, status_code=status_code)
+
+
+async def _json_body(request: Request) -> dict[str, Any] | None:
+    try:
+        data = await request.json()
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+@router.post("/login")
+async def login(request: Request):
+    if not _admin_configured():
+        return _error("服务端未配置 ADMIN_PASSWORD，管理后台已禁用", 503)
+    body = await _json_body(request)
+    password = str((body or {}).get("password") or "")
+    if len(password) > 512 or not secrets.compare_digest(password, ADMIN_PASSWORD):
+        return _error("密码错误", 401)
+    token = _create_session()
+    response = JSONResponse({"ok": True, "username": ADMIN_USERNAME})
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        max_age=int(ADMIN_SESSION_HOURS * 3600),
+        httponly=True,
+        samesite="lax",
+        secure=COOKIE_SECURE,
+        path="/",
+    )
+    return response
+
+
+@router.post("/logout")
+async def logout(request: Request):
+    token = request.cookies.get(COOKIE_NAME)
+    if token:
+        with _session_lock:
+            _sessions.pop(token, None)
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return response
+
+
+@router.get("/me")
+async def me(request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    auth_enabled = bool(os.getenv("API_KEY", "").strip() or storage.has_any_keys())
+    return {"ok": True, "username": ADMIN_USERNAME, "auth_enabled": auth_enabled}
+
+
+@router.get("/keys")
+async def keys_list(request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    return {"ok": True, "keys": storage.list_api_keys()}
+
+
+@router.post("/keys")
+async def keys_create(request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    body = await _json_body(request)
+    name = str((body or {}).get("name") or "").strip()
+    if not name:
+        return _error("请填写 Key 名称")
+    if len(name) > 64:
+        return _error("Key 名称不能超过 64 个字符")
+    record, full_key = storage.create_api_key(name)
+    return {"ok": True, "key": full_key, "record": record}
+
+
+@router.post("/keys/{key_id}/toggle")
+async def keys_toggle(key_id: int, request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    body = await _json_body(request)
+    enabled = bool((body or {}).get("enabled", True))
+    record = storage.set_api_key_enabled(key_id, enabled)
+    if record is None:
+        return _error("API Key 不存在", 404)
+    return {"ok": True, "record": record}
+
+
+@router.delete("/keys/{key_id}")
+async def keys_delete(key_id: int, request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    if not storage.delete_api_key(key_id):
+        return _error("API Key 不存在", 404)
+    return {"ok": True}
+
+
+@router.get("/stats/overview")
+async def stats_overview(request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    data = storage.overview()
+    data["auth_enabled"] = bool(os.getenv("API_KEY", "").strip() or storage.has_any_keys())
+    return {"ok": True, **data}
+
+
+@router.get("/stats/timeseries")
+async def stats_timeseries(request: Request, range: str = "24h"):
+    if not _is_admin(request):
+        return _unauthorized()
+    if range not in ("24h", "7d"):
+        range = "24h"
+    return {"ok": True, **storage.timeseries(range)}
+
+
+@router.get("/requests")
+async def requests_list(
+    request: Request,
+    limit: int = 20,
+    offset: int = 0,
+    version: str | None = None,
+    status: str | None = None,
+    key_id: int | None = None,
+):
+    if not _is_admin(request):
+        return _unauthorized()
+    data = storage.list_requests(
+        limit=limit,
+        offset=offset,
+        version=version or None,
+        status=status or None,
+        key_id=key_id,
+    )
+    return {"ok": True, **data}

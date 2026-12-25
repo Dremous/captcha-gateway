@@ -12,10 +12,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build React WebUI
+        working-directory: webui
+        run: npm install --no-audit --no-fund && npm run build
       - name: Install test deps
         run: pip install fastapi uvicorn httpx numpy pillow gtlv
       - name: Run protocol smoke test (mock mode)
         run: python smoke_test.py
+      - name: Run WebUI admin API test
+        run: python test_admin.py
       - name: Run v3 capture debug test
         run: python test_capture.py
       - name: Run grid captcha geometry test
