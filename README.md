@@ -85,11 +85,37 @@ captcha:
 
 后台数据存储在 SQLite（默认 `/app/data/captcha-gateway.db`），Docker 部署请挂载 `/app/data` 持久化。请求日志默认保留 30 天、最多 20000 条，自动清理。
 
+### 调用方免鉴权（本机 / IP 白名单）
+
+打码接口默认校验 `X-API-Key`，但以下来源可跳过鉴权，方便本机脚本和内网调用：
+
+- **本机回环地址**：`AUTH_BYPASS_LOCALHOST=1`（默认开启）时，来源为 `127.0.0.0/8`、`::1` 或 IPv4 映射地址的请求免 Key；设为 `0` 关闭。
+- **IP 子网白名单**：设置 `AUTH_BYPASS_CIDRS`，逗号或空格分隔，支持 IPv4/IPv6 CIDR 和单个 IP，例如 `AUTH_BYPASS_CIDRS=192.168.0.0/24,10.0.0.0/8,fd00::/8`。非法项会在启动日志中告警并忽略。
+
+```bash
+docker run -d --name captcha-gateway --restart unless-stopped \
+  -p 8000:8000 \
+  -e API_KEY=你的密钥 -e ADMIN_PASSWORD=你的管理密码 \
+  -e AUTH_BYPASS_LOCALHOST=1 \
+  -e AUTH_BYPASS_CIDRS="192.168.0.0/24,10.0.0.0/8" \
+  -v captcha-gateway-data:/app/data \
+  ghcr.io/dremous/captcha-gateway:latest
+```
+
+说明：
+
+- 免鉴权只作用于打码接口 `/` 与任意子路径；`/admin` 和 `/api/admin` 始终要求管理员登录，不受影响。
+- 只按实际 TCP 连接来源 IP 判断，不读取可伪造的 `X-Forwarded-For`；服务放在反向代理后时，看到的是代理地址，应把代理地址/子网加入白名单或让代理透传连接信息。
+- 命中免鉴权的请求在「请求日志」中 Key 名称显示为「本机免鉴权」或「IP 白名单免鉴权」，不占用任何 API Key 计数。
+- Docker 默认 `-p 8000:8000` 端口映射下，宿主机访问容器端口时来源 IP 通常是 Docker 网桥网关（如 `172.17.0.1`），不会被识别为回环地址。需要本机免鉴权时，可使用 `--network host` 运行容器，或把对应 Docker 子网（如 `172.17.0.0/16`）加入 `AUTH_BYPASS_CIDRS`；注意只放行可信子网。
+
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `API_KEY` | 空 | 固定调用 Key，设置后校验请求头 `X-API-Key`，不匹配返回 `40101`；与 WebUI 下发的 Key 同时生效 |
+| `AUTH_BYPASS_LOCALHOST` | `1` | `1` 时本机回环地址（`127.0.0.0/8`、`::1`）调用打码接口跳过鉴权；`0` 关闭 |
+| `AUTH_BYPASS_CIDRS` | 空 | 免鉴权 IP 子网白名单，逗号/空格分隔 CIDR 或单个 IP，支持 IPv4/IPv6；不信任 `X-Forwarded-For` |
 | `ADMIN_USERNAME` | `admin` | 管理后台登录用户名 |
 | `ADMIN_PASSWORD` | 空 | 管理后台登录密码；留空则管理后台禁用 |
 | `ADMIN_SESSION_HOURS` | `24` | 管理后台会话有效期（小时） |
@@ -155,12 +181,13 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 
 ### 1. 协议自测（不触网、无需识别内核）
 
-验证协议信封 / 鉴权 / 错误码 / 排队行为，以及管理后台登录、API Key 下发与启停、统计与日志：
+验证协议信封 / 鉴权 / 错误码 / 排队行为，以及管理后台登录、API Key 下发与启停、统计与日志、本机与 IP 子网免鉴权：
 
 ```bash
 pip install fastapi uvicorn httpx
 python smoke_test.py
 python test_admin.py
+python test_auth_bypass.py
 ```
 
 v4 内核兼容层回归测试（验证 `risk_type` / `user_info` 查询参数与 `resolve()` 返回字段提取，不发网络请求）：
@@ -208,7 +235,7 @@ python eval_grid.py --model clip-vit-base-patch32 --model-dir models/clip-vit-ba
 
 ### 5. 看 GitHub Actions
 
-仓库的 `smoke-test`、`eval-grid` 与 `docker` 工作流在每次推送时自动构建 React WebUI、运行协议/管理后台测试、九宫格评测、镜像构建推送和容器启动检查，可在 Actions 页面直接查看结果。
+仓库的 `smoke-test`、`eval-grid` 与 `docker` 工作流在每次推送时自动构建 React WebUI、运行协议/管理后台/免鉴权测试、九宫格评测、镜像构建推送和容器启动检查，可在 Actions 页面直接查看结果。
 
 ## 已知限制
 
