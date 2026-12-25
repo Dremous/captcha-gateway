@@ -195,6 +195,11 @@ async def run():
         r = await admin.post(f"/api/admin/keys/{key_id}/toggle", json={"enabled": True})
         check("重新启用 Key 成功", r.status_code == 200 and r.json()["record"]["enabled"] is True)
 
+        r = await admin.post("/api/admin/keys", json={"name": "保留 Key"})
+        check("创建第二个 Key", r.status_code == 200 and r.json()["ok"] is True)
+        second_id = r.json()["record"]["id"]
+        second_key = r.json()["key"]
+
         r = await admin.delete(f"/api/admin/keys/{key_id}")
         check("撤销 Key 成功", r.status_code == 200 and r.json()["ok"] is True)
         async with client_for("10.1.0.4") as caller:
@@ -202,8 +207,15 @@ async def run():
                 "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": full_key}
             )
             check("撤销后的 Key 返回 40101", r.json()["code"] == 40101)
+        r = await admin.delete(f"/api/admin/keys/{second_id}")
+        check("撤销第二个 Key 成功", r.status_code == 200)
         r = await admin.get("/api/admin/me")
         check("无可用 Key 后回到开放模式", r.json()["auth_enabled"] is False)
+        async with client_for("10.1.0.5") as caller:
+            r = await caller.get(
+                "/", params={"gt": "g", "challenge": "c"}, headers={"X-API-Key": second_key}
+            )
+            check("开放模式下请求可正常识别", r.status_code == 200 and r.json()["code"] == 0)
 
         # 7. 退出登录
         r = await admin.post("/api/admin/logout")
