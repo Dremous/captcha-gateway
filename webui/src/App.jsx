@@ -11,7 +11,7 @@ import Settings from './components/Settings.jsx'
 const NAV = [
   { id: 'dashboard', label: '仪表盘', icon: 'dashboard', desc: '识别概览与趋势' },
   { id: 'keys', label: 'API Key', icon: 'key', desc: '下发与启停 API Key' },
-  { id: 'requests', label: '请求日志', icon: 'logs', desc: '调用明细与错误排查' },
+  { id: 'requests', label: '打码记录', icon: 'logs', desc: '打码明细与错误排查' },
   { id: 'settings', label: '系统设置', icon: 'settings', desc: '访问控制与免鉴权设置' },
 ]
 

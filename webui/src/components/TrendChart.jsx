@@ -64,7 +64,7 @@ export default function TrendChart({ buckets, range }) {
             <g key={`${item.label}-${index}`}>
               <title>
                 {`${item.label}：共 ${item.total} 次，成功 ${success}，失败 ${failed}${
-                  item.success_rate === null ? '' : `，成功率 ${(item.success_rate * 100).toFixed(1)}%`
+                  item.success_rate === null ? '' : `，打码成功率 ${(item.success_rate * 100).toFixed(1)}%`
                 }`}
               </title>
               {item.total === 0 && (

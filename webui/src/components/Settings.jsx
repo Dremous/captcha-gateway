@@ -147,7 +147,7 @@ export default function Settings() {
         <ul className="settings-list">
           <li>免鉴权只作用于打码接口及其子路径；<code>/admin</code> 和 <code>/api/admin</code> 始终需要管理员登录。</li>
           <li>只按实际连接来源 IP 判断，不读取可伪造的 <code>X-Forwarded-For</code> 请求头。</li>
-          <li>命中免鉴权的请求在「请求日志」中显示为「本机免鉴权」或「IP 白名单免鉴权」。</li>
+          <li>命中免鉴权的请求在「打码记录」中显示为「本机免鉴权」或「IP 白名单免鉴权」。</li>
           <li>设置在保存后立即生效，并持久化到 SQLite 数据卷，重启容器不会丢失。</li>
           <li>
             Docker 默认端口映射下，宿主机访问容器端口通常显示为网桥网关 IP；需要本机免鉴权时

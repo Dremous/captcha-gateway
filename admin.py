@@ -1,4 +1,4 @@
-"""管理后台 API：管理员登录、API Key 下发、仪表盘与请求日志。"""
+"""管理后台 API：管理员登录、API Key 下发、仪表盘与打码记录。"""
 
 from __future__ import annotations
 

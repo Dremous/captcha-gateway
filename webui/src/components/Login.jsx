@@ -43,7 +43,7 @@ export default function Login({ onLogin }) {
           </div>
         </div>
         <h1>管理员登录</h1>
-        <p className="login-desc">登录后可查看识别仪表盘、管理 API Key 与请求日志。</p>
+        <p className="login-desc">登录后可查看识别仪表盘、管理 API Key 与打码记录。</p>
 
         <label className="field-label" htmlFor="admin-password">
           管理员密码

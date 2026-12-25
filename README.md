@@ -86,13 +86,13 @@ captcha:
 
 包含三个页面：
 
-- **仪表盘**：今日请求数、成功率、平均耗时、启用 Key 数；24 小时 / 7 天请求趋势；v3/v4 版本分布、结果码分布与最近请求。
-- **API Key**：按名称下发新 Key（完整 Key 只在创建时显示一次，数据库只保存 SHA-256 哈希与前缀），支持启用、停用和撤销；列表展示累计调用次数、成功率、最后使用时间。
-- **请求日志**：按版本、结果、API Key 筛选，分页查看 request_id、返回码、耗时、来源 IP 与错误信息。
+- **仪表盘**：今日打码数、今日打码成功率、平均耗时、启用 Key 数；24 小时 / 7 天打码趋势；v3/v4 版本分布、结果码分布与最近打码记录。
+- **API Key**：按名称下发新 Key（完整 Key 只在创建时显示一次，数据库只保存 SHA-256 哈希与前缀），支持启用、停用和撤销；列表展示累计调用次数、打码成功率、最后使用时间。
+- **打码记录**：按版本、结果、API Key 筛选，分页查看 request_id、返回码、耗时、来源 IP 与错误信息。
 
 调用方把下发的 Key 放到请求头 `X-API-Key: cgw_...`。环境变量 `API_KEY` 继续兼容，可作为固定调用 Key；`API_KEY` 为空且没有任何 WebUI Key 时，服务保持开放模式不校验调用方 Key。
 
-后台数据存储在 SQLite（默认 `/app/data/captcha-gateway.db`），Docker 部署请挂载 `/app/data` 持久化。请求日志默认保留 30 天、最多 20000 条，自动清理。
+后台数据存储在 SQLite（默认 `/app/data/captcha-gateway.db`），Docker 部署请挂载 `/app/data` 持久化。打码记录默认保留 30 天、最多 20000 条，自动清理。
 
 ### 自助申请 API Key
 
@@ -126,7 +126,7 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 
 - 免鉴权只作用于打码接口 `/` 与任意子路径；`/admin` 和 `/api/admin` 始终要求管理员登录，不受影响。
 - 只按实际 TCP 连接来源 IP 判断，不读取可伪造的 `X-Forwarded-For`；服务放在反向代理后时，看到的是代理地址，应把代理地址/子网加入白名单或让代理透传连接信息。
-- 命中免鉴权的请求在「请求日志」中 Key 名称显示为「本机免鉴权」或「IP 白名单免鉴权」，不占用任何 API Key 计数。
+- 命中免鉴权的请求在「打码记录」中 Key 名称显示为「本机免鉴权」或「IP 白名单免鉴权」，不占用任何 API Key 计数。
 - Docker 默认 `-p 8000:8000` 端口映射下，宿主机访问容器端口时来源 IP 通常是 Docker 网桥网关（如 `172.17.0.1`），不会被识别为回环地址。需要本机免鉴权时，可使用 `--network host` 运行容器，或在后台把对应 Docker 子网（如 `172.17.0.0/16`）加入白名单；注意只放行可信子网。
 - 旧的 `AUTH_BYPASS_LOCALHOST`、`AUTH_BYPASS_CIDRS` 环境变量已移除，不再读取；已有部署升级后默认保持「本机免鉴权开启、白名单为空」。
 
@@ -144,8 +144,8 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 | `DATA_DIR` | 项目目录下 `data`（镜像内 `/app/data`） | SQLite 数据目录 |
 | `DB_PATH` | `<DATA_DIR>/captcha-gateway.db` | 数据库文件路径，设置后覆盖 `DATA_DIR` 默认值 |
 | `WEBUI_DIST` | 项目目录下 `webui_dist`（镜像内 `/app/webui_dist`） | 管理后台前端构建产物目录 |
-| `LOG_RETENTION_DAYS` | `30` | 请求日志保留天数，`0` 表示不按时间清理 |
-| `LOG_MAX_ROWS` | `20000` | 请求日志最大保留条数，`0` 表示不限制 |
+| `LOG_RETENTION_DAYS` | `30` | 打码记录保留天数，`0` 表示不按时间清理 |
+| `LOG_MAX_ROWS` | `20000` | 打码记录最大保留条数，`0` 表示不限制 |
 | `MAX_CONCURRENCY` | `2` | 同时识别的最大请求数 |
 | `QUEUE_TIMEOUT` | `10` | 并发满时的排队秒数，超时返回 `50302`；`0` 表示不排队、直接返回 `50301` |
 | `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须小于客户端 120 秒超时 |

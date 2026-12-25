@@ -95,14 +95,14 @@ export default function Dashboard() {
 
       <div className="stat-grid">
         <StatCard
-          label="今日请求"
+          label="今日打码"
           value={today.total ?? 0}
-          foot={`累计请求 ${all.total ?? 0} 次`}
+          foot={`累计打码 ${all.total ?? 0} 次`}
           tone="indigo"
           icon="dashboard"
         />
         <StatCard
-          label="今日成功率"
+          label="今日打码成功率"
           value={formatPercent(today.success_rate)}
           foot={`成功 ${today.success ?? 0} · 失败 ${today.failed ?? 0}`}
           tone="green"
@@ -127,7 +127,7 @@ export default function Dashboard() {
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h2>请求趋势</h2>
+            <h2>打码趋势</h2>
             <p>
               {range === '24h' ? '最近 24 小时按小时统计' : '最近 7 天按天统计'}
               {updatedAt ? ` · 更新于 ${updatedAt.toLocaleTimeString('zh-CN', { hour12: false })}` : ''}
@@ -200,7 +200,7 @@ export default function Dashboard() {
                 </div>
               )
             })}
-            {versionTotal === 0 && <div className="empty-inline">今日暂无识别请求</div>}
+            {versionTotal === 0 && <div className="empty-inline">今日暂无打码记录</div>}
           </div>
         </section>
 
@@ -212,7 +212,7 @@ export default function Dashboard() {
             </div>
           </div>
           {codes.length === 0 ? (
-            <div className="empty-inline">今日暂无请求记录</div>
+            <div className="empty-inline">今日暂无打码记录</div>
           ) : (
             <div className="code-list">
               {codes.slice(0, 6).map((item) => (
@@ -238,8 +238,8 @@ export default function Dashboard() {
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h2>最近请求</h2>
-            <p>最新 8 条调用记录</p>
+            <h2>最近打码记录</h2>
+            <p>最新 8 条打码记录</p>
           </div>
         </div>
         <div className="table-wrap">
@@ -258,7 +258,7 @@ export default function Dashboard() {
               {recent.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="empty-cell">
-                    暂无请求记录
+                    暂无打码记录
                   </td>
                 </tr>
               ) : (

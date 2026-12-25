@@ -28,7 +28,7 @@ export default function Requests() {
       setTotal(data.total || 0)
       setError('')
     } catch (err) {
-      setError(err.message || '加载请求日志失败')
+      setError(err.message || '加载打码记录失败')
     } finally {
       setLoading(false)
     }
@@ -71,7 +71,7 @@ export default function Requests() {
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h2>请求记录</h2>
+            <h2>打码记录</h2>
             <p>共 {total} 条记录，可按版本、结果与 API Key 筛选</p>
           </div>
           <button
@@ -150,13 +150,13 @@ export default function Requests() {
               {loading && items.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="empty-cell">
-                    正在加载请求日志…
+                    正在加载打码记录…
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="empty-cell">
-                    暂无符合条件的请求记录
+                    暂无符合条件的打码记录
                   </td>
                 </tr>
               ) : (
