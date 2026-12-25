@@ -4,13 +4,13 @@ import { ADMIN_URL, copyToClipboard } from '../utils'
 import Icon from './Icons.jsx'
 
 export default function Apply() {
-  const [status, setStatus] = useState({ loading: true, enabled: false, ip_daily_limit: 1, error: '' })
+  const [status, setStatus] = useState({ loading: true, enabled: false, ip_daily_limit: 1, public_base_url: '', error: '' })
   const [name, setName] = useState('')
   const [purpose, setPurpose] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
-  const [copied, setCopied] = useState(false)
+  const [copiedTarget, setCopiedTarget] = useState('')
 
   useEffect(() => {
     document.title = '申请 API Key · captcha-gateway'
@@ -23,6 +23,7 @@ export default function Apply() {
           loading: false,
           enabled: Boolean(data.enabled),
           ip_daily_limit: data.ip_daily_limit || 1,
+          public_base_url: data.public_base_url || '',
           error: '',
         })
       })
@@ -32,6 +33,7 @@ export default function Apply() {
           loading: false,
           enabled: false,
           ip_daily_limit: 1,
+          public_base_url: '',
           error: err.message || '无法获取申请状态',
         })
       })
@@ -52,7 +54,7 @@ export default function Apply() {
     try {
       const data = await publicApi.apply(trimmedName, purpose.trim())
       setResult({ key: data.key, record: data.record })
-      setCopied(false)
+      setCopiedTarget('')
     } catch (err) {
       setError(err.message || '申请 API Key 失败')
     } finally {
@@ -60,19 +62,23 @@ export default function Apply() {
     }
   }
 
-  async function copyKey() {
-    if (!result) return
+  async function copyText(text, target) {
     try {
-      await copyToClipboard(result.key)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 2000)
+      await copyToClipboard(text)
+      setCopiedTarget(target)
+      window.setTimeout(() => setCopiedTarget((value) => (value === target ? '' : value)), 2000)
     } catch {
       setError('浏览器不允许自动复制，请手动选中复制')
     }
   }
 
+  const apiBase = (status.public_base_url || window.location.origin).replace(/\/+$/, '')
+  const apiEndpoint = `${apiBase}/solve`
   const exampleKey = result?.key || '你的APIKey'
-  const exampleUrl = `${window.location.origin}/solve?version=4&captcha_id=你的captcha_id&risk_type=slide`
+  const exampleUrl = `${apiEndpoint}?version=4&captcha_id=你的captcha_id&risk_type=slide`
+  const bundleText = result
+    ? `接口地址：${apiEndpoint}\nAPI Key：${result.key}\n请求头：X-API-Key: ${result.key}`
+    : ''
 
   return (
     <div className="login-page">
@@ -94,6 +100,24 @@ export default function Apply() {
           填写应用名称后立即发放一个「cgw_」开头的 Key，用于在请求头 <code>X-API-Key</code>{' '}
           中调用打码服务。完整 Key 只显示一次，请及时保存。
         </p>
+
+        <div className="apply-endpoint">
+          <div className="field-label">接口地址</div>
+          <div className="secret-box">
+            <code>{apiEndpoint}</code>
+            <button
+              type="button"
+              className="button button-ghost button-small"
+              onClick={() => copyText(apiEndpoint, 'endpoint')}
+            >
+              <Icon name={copiedTarget === 'endpoint' ? 'check' : 'copy'} size={16} />
+              {copiedTarget === 'endpoint' ? '已复制' : '复制接口地址'}
+            </button>
+          </div>
+          <div className="hint-line">
+            域名由管理员在后台「系统设置」中配置；未配置时使用当前访问域名。
+          </div>
+        </div>
 
         {status.loading ? (
           <div className="page-loading apply-loading">
@@ -122,6 +146,7 @@ export default function Apply() {
                 className="button button-ghost button-small"
                 onClick={() => {
                   setResult(null)
+                  setCopiedTarget('')
                   setError('')
                 }}
               >
@@ -130,9 +155,23 @@ export default function Apply() {
             </div>
             <div className="secret-box">
               <code>{result.key}</code>
-              <button type="button" className="button button-primary" onClick={copyKey}>
-                <Icon name={copied ? 'check' : 'copy'} size={17} />
-                {copied ? '已复制' : '复制 Key'}
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => copyText(result.key, 'key')}
+              >
+                <Icon name={copiedTarget === 'key' ? 'check' : 'copy'} size={17} />
+                {copiedTarget === 'key' ? '已复制' : '复制 Key'}
+              </button>
+            </div>
+            <div className="apply-copy-row">
+              <button
+                type="button"
+                className="button button-primary button-block"
+                onClick={() => copyText(bundleText, 'bundle')}
+              >
+                <Icon name={copiedTarget === 'bundle' ? 'check' : 'copy'} size={17} />
+                {copiedTarget === 'bundle' ? '已复制接口地址和 Key' : '一键复制接口地址和 API Key'}
               </button>
             </div>
             <div className="secret-meta">
@@ -196,7 +235,7 @@ export default function Apply() {
           <div className="apply-usage-title">调用示例</div>
           <p>拿到 Key 后，在请求头中携带它调用打码接口：</p>
           <pre>{`curl -H "X-API-Key: ${exampleKey}" \\\n  "${exampleUrl}"`}</pre>
-          <p className="apply-usage-note">接口地址固定为 <code>/solve</code>，请保持路径一致。</p>
+          <p className="apply-usage-note">接口地址固定为 <code>/solve</code>，域名可在管理后台「系统设置」中配置。</p>
         </div>
 
         <div className="login-foot">

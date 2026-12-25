@@ -103,6 +103,7 @@ captcha:
 - 用户填写应用名称和用途说明（可选）后立即发放 `cgw_` 开头的 Key，完整 Key 只显示一次。
 - 同一来源 IP 每 24 小时默认最多申请 1 个 Key，可用 `SELF_SERVICE_IP_DAILY_LIMIT` 调整。
 - 只按实际来源 IP 限频，不信任 `X-Forwarded-For`；放在反向代理后时注意所有请求可能共享代理 IP。
+- 「申请 API Key」页面展示当前接口地址，支持一键复制接口地址、API Key，或一次复制两者；接口地址优先使用后台「系统设置」配置的域名。
 - 管理员可在「API Key」列表中看到来源标签「自助申请」、用途说明和申请 IP，并可随时停用或撤销。
 - 该开关默认关闭；`/api/public/keys` 只负责创建 Key，不能查询列表、统计或其他用户数据。
 
@@ -116,6 +117,8 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 ```
 
 ### 调用方免鉴权（WebUI 系统设置）
+
+管理后台「系统设置」可配置**接口访问域名**（例如 `https://captcha.example.com`），用于 `/apply` 和导航页展示、复制接口地址；留空时使用当前访问页面的域名，裸域名会自动补全 `https://`，最终接口地址为 `<域名>/solve`。
 
 打码接口默认校验 `X-API-Key`，但以下来源可在管理后台「系统设置」页面配置免鉴权，修改后立即生效并持久化到 SQLite：
 

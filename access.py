@@ -6,11 +6,13 @@ import ipaddress
 import json
 import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import storage
 
 LOCALHOST_KEY = "localhost_bypass"
 CIDRS_KEY = "ip_bypass_cidrs"
+PUBLIC_BASE_URL_KEY = "public_base_url"
 MAX_CIDRS = 100
 
 
@@ -49,6 +51,43 @@ def normalize_cidrs(value: Any) -> list[str]:
     return networks
 
 
+def normalize_public_base_url(value: Any) -> str:
+    """规范化对外访问域名：允许留空、完整 http(s) 地址或裸域名，不允许路径/参数。"""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("public_base_url 必须是字符串")
+    text = value.strip()
+    if not text:
+        return ""
+    if len(text) > 300:
+        raise ValueError("接口访问域名过长")
+    if "://" not in text:
+        text = "https://" + text
+    parts = urlsplit(text)
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ValueError("接口访问域名只支持 http 或 https")
+    if parts.username or parts.password:
+        raise ValueError("接口访问域名不能包含用户名或密码")
+    if parts.path not in ("", "/"):
+        raise ValueError("接口访问域名不能包含路径，请只填写协议、域名和可选端口")
+    if parts.query or parts.fragment:
+        raise ValueError("接口访问域名不能包含查询参数或锚点")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("接口访问域名端口无效") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError("接口访问域名端口无效")
+    host = parts.hostname
+    if not host:
+        raise ValueError("接口访问域名格式无效")
+    host_for_url = f"[{host}]" if ":" in host else host
+    netloc = host_for_url + (f":{port}" if port is not None else "")
+    return urlunsplit((scheme, netloc, "", "", ""))
+
+
 def _parse_networks(cidrs: list[str]) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
     networks = []
     for text in cidrs:
@@ -67,13 +106,22 @@ def get_settings() -> dict[str, Any]:
         cidrs = normalize_cidrs(json.loads(raw.get(CIDRS_KEY, "[]")))
     except Exception:
         cidrs = []
-    return {"localhost_bypass": localhost_bypass, "ip_bypass_cidrs": cidrs}
+    try:
+        public_base_url = normalize_public_base_url(raw.get(PUBLIC_BASE_URL_KEY, ""))
+    except ValueError:
+        public_base_url = ""
+    return {
+        "localhost_bypass": localhost_bypass,
+        "ip_bypass_cidrs": cidrs,
+        "public_base_url": public_base_url,
+    }
 
 
 def update_settings(
     *,
     localhost_bypass: bool | None = None,
     ip_bypass_cidrs: Any = None,
+    public_base_url: Any = None,
 ) -> dict[str, Any]:
     """校验并一次性写入设置；校验失败时不写入任何字段。"""
     updates: dict[str, str] = {}
@@ -84,6 +132,8 @@ def update_settings(
     if ip_bypass_cidrs is not None:
         cidrs = normalize_cidrs(ip_bypass_cidrs)
         updates[CIDRS_KEY] = json.dumps(cidrs, ensure_ascii=False)
+    if public_base_url is not None:
+        updates[PUBLIC_BASE_URL_KEY] = normalize_public_base_url(public_base_url)
     if updates:
         storage.set_settings(updates)
     return get_settings()

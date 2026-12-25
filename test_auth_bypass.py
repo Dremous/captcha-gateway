@@ -83,7 +83,7 @@ async def run():
         check(
             "默认设置：本机免鉴权开启、白名单为空",
             r.status_code == 200
-            and j.get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": []},
+            and j.get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": [], "public_base_url": ""},
             str(j),
         )
 
@@ -99,7 +99,7 @@ async def run():
         r = await admin.get("/api/admin/settings")
         check(
             "非法提交不会部分保存",
-            r.json().get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": []},
+            r.json().get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": [], "public_base_url": ""},
         )
 
         # 4. 默认本机回环地址免鉴权
@@ -196,9 +196,53 @@ async def run():
         check(
             "管理后台重新开启本机免鉴权并清空白名单",
             r.status_code == 200
-            and j.get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": []},
+            and j.get("settings")
+            == {"localhost_bypass": True, "ip_bypass_cidrs": [], "public_base_url": ""},
             str(j),
         )
+
+        # 10.1 对外接口域名设置与公开状态
+        r = await admin.put(
+            "/api/admin/settings", json={"public_base_url": "captcha.example.com/"}
+        )
+        j = r.json()
+        check(
+            "裸域名自动补全 https 并去除末尾斜杠",
+            r.status_code == 200
+            and j.get("settings", {}).get("public_base_url")
+            == "https://captcha.example.com",
+            str(j),
+        )
+        r = await admin.get("/api/public/status")
+        j = r.json()
+        check(
+            "公开状态接口返回配置的接口域名",
+            r.status_code == 200
+            and j.get("public_base_url") == "https://captcha.example.com"
+            and j.get("api_url") == "https://captcha.example.com/solve",
+            str(j),
+        )
+        r = await admin.put(
+            "/api/admin/settings", json={"public_base_url": "https://example.com/path"}
+        )
+        check("域名不允许包含路径", r.status_code == 400)
+        r = await admin.put(
+            "/api/admin/settings", json={"public_base_url": "ftp://example.com"}
+        )
+        check("域名只允许 http/https", r.status_code == 400)
+        r = await admin.get("/api/admin/settings")
+        check(
+            "非法域名不会覆盖已保存域名",
+            r.json().get("settings", {}).get("public_base_url")
+            == "https://captcha.example.com",
+        )
+        r = await admin.put("/api/admin/settings", json={"public_base_url": ""})
+        check(
+            "可清空接口域名恢复使用当前访问域名",
+            r.status_code == 200
+            and r.json().get("settings", {}).get("public_base_url") == "",
+        )
+
         r = await solve_request("127.0.0.1")
         check("重新开启后回环地址免 Key 识别成功", r.json()["code"] == 0)
         r = await solve_request("10.20.1.5")
@@ -210,7 +254,8 @@ async def run():
         storage._INITIALIZED = False
         check(
             "设置持久化在 SQLite 中",
-            access.get_settings() == {"localhost_bypass": True, "ip_bypass_cidrs": []},
+            access.get_settings()
+            == {"localhost_bypass": True, "ip_bypass_cidrs": [], "public_base_url": ""},
         )
 
 

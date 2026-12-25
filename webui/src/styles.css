@@ -1614,3 +1614,16 @@ code,
     width: 100%;
   }
 }
+
+.apply-endpoint {
+  margin-bottom: 18px;
+}
+
+.apply-endpoint .field-label {
+  display: block;
+  margin-bottom: 7px;
+}
+
+.apply-copy-row {
+  margin-top: 10px;
+}

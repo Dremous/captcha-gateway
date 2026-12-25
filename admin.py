@@ -131,7 +131,7 @@ async def settings_update(request: Request):
     body = await _json_body(request)
     if body is None:
         return _error("请求格式错误，请提交 JSON 对象")
-    if "localhost_bypass" not in body and "ip_bypass_cidrs" not in body:
+    if not ({"localhost_bypass", "ip_bypass_cidrs", "public_base_url"} & set(body)):
         return _error("没有可更新的设置")
     try:
         kwargs: dict[str, Any] = {}
@@ -145,6 +145,11 @@ async def settings_update(request: Request):
             if not isinstance(cidrs_value, (str, list)):
                 raise ValueError("ip_bypass_cidrs 必须是 CIDR 字符串或字符串数组")
             kwargs["ip_bypass_cidrs"] = cidrs_value
+        if "public_base_url" in body:
+            base_value = body["public_base_url"]
+            if not isinstance(base_value, str):
+                raise ValueError("public_base_url 必须是字符串")
+            kwargs["public_base_url"] = base_value
         settings = access.update_settings(**kwargs)
     except ValueError as exc:
         return _error(str(exc), 400)

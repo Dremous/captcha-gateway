@@ -8,6 +8,7 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+import access
 import storage
 
 log = logging.getLogger("captcha-server")
@@ -29,10 +30,14 @@ def _error(message: str, status_code: int = 400) -> JSONResponse:
 
 @router.get("/status")
 async def public_status():
+    settings = access.get_settings()
+    public_base_url = settings.get("public_base_url", "")
     return {
         "ok": True,
         "enabled": SELF_SERVICE_ENABLED,
         "ip_daily_limit": SELF_SERVICE_IP_DAILY_LIMIT,
+        "public_base_url": public_base_url,
+        "api_url": f"{public_base_url}/solve" if public_base_url else "/solve",
     }
 
 

@@ -460,7 +460,10 @@ async def webui_page():
 
 @app.get("/")
 async def landing_page():
-    return HTMLResponse(render_landing(public.SELF_SERVICE_ENABLED))
+    settings = access.get_settings()
+    return HTMLResponse(
+        render_landing(public.SELF_SERVICE_ENABLED, settings.get("public_base_url", ""))
+    )
 
 
 def auth_bypass_reason(client_ip: str | None) -> str | None:

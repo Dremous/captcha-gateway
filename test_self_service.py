@@ -74,7 +74,11 @@ async def run():
         j = r.json()
         check(
             "公开状态接口返回申请开关与限额",
-            r.status_code == 200 and j.get("enabled") is True and j.get("ip_daily_limit") == 1,
+            r.status_code == 200
+            and j.get("enabled") is True
+            and j.get("ip_daily_limit") == 1
+            and j.get("public_base_url") == ""
+            and j.get("api_url") == "/solve",
             str(j),
         )
 

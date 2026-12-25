@@ -5,6 +5,7 @@ import Icon from './Icons.jsx'
 export default function Settings() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [publicBaseUrl, setPublicBaseUrl] = useState('')
   const [localhostBypass, setLocalhostBypass] = useState(true)
   const [cidrsText, setCidrsText] = useState('')
   const [error, setError] = useState('')
@@ -16,6 +17,7 @@ export default function Settings() {
     try {
       const data = await api.settings()
       const settings = data.settings || {}
+      setPublicBaseUrl(settings.public_base_url || '')
       setLocalhostBypass(Boolean(settings.localhost_bypass))
       setCidrsText((settings.ip_bypass_cidrs || []).join('\n'))
     } catch (err) {
@@ -36,10 +38,12 @@ export default function Settings() {
     setSaved('')
     try {
       const data = await api.updateSettings({
+        public_base_url: publicBaseUrl,
         localhost_bypass: localhostBypass,
         ip_bypass_cidrs: cidrsText,
       })
       const settings = data.settings || {}
+      setPublicBaseUrl(settings.public_base_url || '')
       setLocalhostBypass(Boolean(settings.localhost_bypass))
       setCidrsText((settings.ip_bypass_cidrs || []).join('\n'))
       setSaved('设置已保存，立即生效')
@@ -62,8 +66,8 @@ export default function Settings() {
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h2>访问控制</h2>
-            <p>控制哪些来源 IP 调用打码接口时可以跳过 X-API-Key 校验。</p>
+            <h2>系统设置</h2>
+            <p>配置对外接口域名与调用方免鉴权规则。</p>
           </div>
           <button
             type="button"
@@ -83,6 +87,25 @@ export default function Settings() {
           </div>
         ) : (
           <form className="settings-form" onSubmit={save}>
+            <div className="field-group">
+              <label className="field-label" htmlFor="public-base-url">
+                接口访问域名
+              </label>
+              <input
+                id="public-base-url"
+                className="input"
+                value={publicBaseUrl}
+                maxLength={300}
+                spellCheck={false}
+                onChange={(event) => setPublicBaseUrl(event.target.value)}
+                placeholder="https://captcha.example.com"
+              />
+              <div className="hint-line">
+                用于自助申请页和导航页展示、复制接口地址，最终地址为「域名/solve」。
+                可填写完整 http(s) 地址或裸域名，裸域名自动补全 https://；留空则使用当前访问页面的域名。
+              </div>
+            </div>
+
             <div className="setting-row">
               <div className="setting-copy">
                 <div className="setting-title">本机免鉴权</div>
@@ -145,7 +168,8 @@ export default function Settings() {
           </div>
         </div>
         <ul className="settings-list">
-          <li>免鉴权只作用于打码接口及其子路径；<code>/admin</code> 和 <code>/api/admin</code> 始终需要管理员登录。</li>
+          <li>接口访问域名只在页面展示和复制时使用，不会改变服务实际监听地址；留空时使用当前访问域名。</li>
+          <li>免鉴权只作用于打码接口 <code>/solve</code>；<code>/admin</code> 和 <code>/api/admin</code> 始终需要管理员登录。</li>
           <li>只按实际连接来源 IP 判断，不读取可伪造的 <code>X-Forwarded-For</code> 请求头。</li>
           <li>命中免鉴权的请求在「打码记录」中显示为「本机免鉴权」或「IP 白名单免鉴权」。</li>
           <li>设置在保存后立即生效，并持久化到 SQLite 数据卷，重启容器不会丢失。</li>
