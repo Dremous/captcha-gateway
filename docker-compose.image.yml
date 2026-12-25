@@ -31,12 +31,6 @@ services:
       # 同一 IP 每 24 小时最多自助申请的 Key 数量
       SELF_SERVICE_IP_DAILY_LIMIT: "${SELF_SERVICE_IP_DAILY_LIMIT:-1}"
 
-      # SQLite 数据目录（需挂载持久化卷）
-      DATA_DIR: "${DATA_DIR:-/app/data}"
-      # SQLite 数据库文件路径（修改 DATA_DIR 时请同步修改）
-      DB_PATH: "${DB_PATH:-/app/data/captcha-gateway.db}"
-      # 前端静态资源目录（镜像内已内置，一般无需修改）
-      WEBUI_DIST: "${WEBUI_DIST:-/app/webui_dist}"
       # 记录保留天数；0 = 不按时间清理
       LOG_RETENTION_DAYS: "${LOG_RETENTION_DAYS:-30}"
       # 打码记录和错误日志最多保留条数；0 = 不限制
