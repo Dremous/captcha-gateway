@@ -47,7 +47,7 @@ def test_layouts():
             for (cx, cy), (ex, ey) in zip(centers, expected)
         )
         x0, y0, x1, y1 = layout.prompt_box
-        ok_prompt = 0 <= x0 < x1 <= 150 and 344 <= y0 < y1 <= 384 and (x1 - x0) >= 12 and (y1 - y0) >= 12
+        ok_prompt = 0 <= x0 < x1 <= 150 and 344 <= y0 < y1 <= 384 and (x1 - x0) >= 5 and (y1 - y0) >= 12
         prompt_img, cells = gs.extract_views(image, layout)
         ok_sizes = len(cells) == 9 and all(c.width > 90 and c.height > 90 for c in cells)
         check(

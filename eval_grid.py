@@ -98,6 +98,76 @@ def topk_metrics(samples: list[dict], scores_list: list[np.ndarray]) -> tuple[in
     return exact, hit, total
 
 
+
+def relative_threshold_metrics(samples: list[dict], scores_list: list[np.ndarray], ratio: float) -> dict:
+    """按 max(score) 的相对比例选格，避免不同图片 softmax 置信度尺度差异。"""
+    exact = 0
+    tp = fp = fn = 0
+    predicted_sets = []
+    for sample, scores in zip(samples, scores_list):
+        top = float(max(scores))
+        th = top * ratio if top > 0 else ratio
+        pred = set(select_matches(scores, th))
+        predicted_sets.append(pred)
+        true = sample["matches"]
+        exact += int(pred == true)
+        tp += len(pred & true)
+        fp += len(pred - true)
+        fn += len(true - pred)
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return {"threshold": ratio, "exact": exact, "precision": precision, "recall": recall, "f1": f1, "predicted": predicted_sets}
+
+
+def sweep_relative(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
+    ratios = {0.0}
+    for scores in scores_list:
+        top = float(max(scores))
+        if top > 0:
+            ratios.update(round(float(x) / top, 4) for x in scores)
+    ratios = sorted(ratios)
+    cands = [r / 2 for r in ratios[1:]] if len(ratios) > 1 else [0.0]
+    if ratios:
+        cands.append(max(0.0, ratios[0] - 0.01))
+    best = None
+    for ratio in sorted(set(round(x, 4) for x in cands)):
+        m = relative_threshold_metrics(samples, scores_list, ratio)
+        key = (m["exact"], round(m["f1"], 4), ratio)
+        if best is None or key > best[0]:
+            best = (key, m)
+    return best[1]
+
+
+def gap_select(scores: np.ndarray, max_matches: int = 4) -> set[int]:
+    """按排序后相邻分数的最大断层决定点击数量（1~max_matches）。"""
+    order = sorted(range(len(scores)), key=lambda i: float(scores[i]), reverse=True)
+    vals = [float(scores[i]) for i in order]
+    gaps = []
+    for k in range(1, min(max_matches, len(scores) - 1) + 1):
+        gaps.append((vals[k - 1] - vals[k], k))
+    _, k = max(gaps)
+    return set(order[:k])
+
+
+def gap_metrics(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
+    exact = 0
+    tp = fp = fn = 0
+    predicted_sets = []
+    for sample, scores in zip(samples, scores_list):
+        pred = gap_select(scores)
+        predicted_sets.append(pred)
+        true = sample["matches"]
+        exact += int(pred == true)
+        tp += len(pred & true)
+        fp += len(pred - true)
+        fn += len(true - pred)
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return {"threshold": None, "exact": exact, "precision": precision, "recall": recall, "f1": f1, "predicted": predicted_sets}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="clip-vit-base-patch32", choices=sorted(MODEL_SPECS))
@@ -144,11 +214,10 @@ def main() -> int:
         method, _, temp = args.single.partition(":")
         variants = [(method, float(temp or solver.temperature))]
     else:
-        for method in ("hist", "dot", "direct"):
-            for temp in (10.0, 20.0, 30.0, 50.0, 75.0, 100.0):
-                if method == "direct" and temp != 10.0:
-                    continue
+        for method in ("hist", "dot"):
+            for temp in (10.0, 20.0, 30.0, 50.0, 75.0, 100.0, 150.0, 200.0):
                 variants.append((method, temp))
+        variants.append(("direct", 10.0))
 
     results = []
     score_cache: dict[tuple[str, float], list[np.ndarray]] = {}
@@ -158,29 +227,40 @@ def main() -> int:
         score_cache[(method, temp)] = scores_list
         best = sweep_threshold(samples, scores_list)
         exact_k, hit, total = topk_metrics(samples, scores_list)
-        results.append((best["exact"], best["f1"], method, temp, best, exact_k, hit, total))
+        rel = sweep_relative(samples, scores_list)
+        gap = gap_metrics(samples, scores_list)
+        pick_key = max(
+            [("abs", best), ("rel", rel), ("gap", gap)],
+            key=lambda kv: (kv[1]["exact"], round(kv[1]["f1"], 4)),
+        )
+        mode, pick = pick_key
+        results.append((pick["exact"], pick["f1"], method, temp, pick, exact_k, hit, total, mode, best, rel, gap))
         print(
             f"{method:<6} T={temp:<5}  "
-            f"最佳阈值={best['threshold']:<7} exact={best['exact']}/{len(samples)} "
-            f"F1={best['f1']:.3f} P={best['precision']:.3f} R={best['recall']:.3f}  "
+            f"abs_thr={best['threshold']:<7} exact={best['exact']}/{len(samples)} F1={best['f1']:.3f} | "
+            f"rel_thr={rel['threshold']:<5} exact={rel['exact']}/{len(samples)} F1={rel['f1']:.3f} | "
+            f"gap exact={gap['exact']}/{len(samples)} F1={gap['f1']:.3f} | "
             f"topK_exact={exact_k}/{len(samples)} hit={hit}/{total}"
         )
 
     results.sort(key=lambda x: (x[0], x[1]), reverse=True)
     print("\n按 exact / F1 排序前 5:")
-    for exact, f1, method, temp, best, exact_k, hit, total in results[:5]:
+    for exact, f1, method, temp, best, exact_k, hit, total, mode, abs_m, rel_m, gap_m in results[:8]:
         print(
-            f"  {method} T={temp}: exact={exact}/9 F1={f1:.3f} thr={best['threshold']} "
-            f"topK_exact={exact_k}/9 hit={hit}/{total}"
+            f"  {method} T={temp} [{mode}]: exact={exact}/9 F1={f1:.3f} "
+            f"abs={abs_m['exact']}/9@{abs_m['threshold']} rel={rel_m['exact']}/9@{rel_m['threshold']} "
+            f"gap={gap_m['exact']}/9 topK_exact={exact_k}/9 hit={hit}/{total}"
         )
 
     if results:
-        _, _, method, temp, best, _, _, _ = results[0]
-        print(f"\n最佳方案 {method} T={temp} 逐样本（阈值 {best['threshold']}）:")
-        for sample, pred in zip(samples, best["predicted"]):
+        _, _, method, temp, best, _, _, _, mode, abs_m, rel_m, gap_m = results[0]
+        print(f"\n最佳方案 {method} T={temp} [{mode}] 逐样本:")
+        for sample, pred, pred_abs, pred_rel, pred_gap in zip(samples, best["predicted"], abs_m["predicted"], rel_m["predicted"], gap_m["predicted"]):
             true = sample["matches"]
-            ok = "OK" if pred == true else "XX"
-            print(f"  {ok} {sample['file']} true={sorted(true)} pred={sorted(pred)}")
+            print(
+                f"  {sample['file']} true={sorted(true)} pick={sorted(pred)} "
+                f"abs={sorted(pred_abs)} rel={sorted(pred_rel)} gap={sorted(pred_gap)}"
+            )
         print("\n最佳方案逐格分数:")
         for sample, scores in zip(samples, score_cache[(method, temp)]):
             print(
