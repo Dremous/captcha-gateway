@@ -129,7 +129,7 @@ def detect_grid_layout(image: Image.Image) -> GridLayout | None:
 
     # 底部白底提示框：通常在最左侧；先找到从左起连续的白色列，避免裁到右侧黑底区域
     strip = gray[grid_bottom:, :]
-    white_cols = (strip > 225).mean(axis=0) > 0.7
+    white_cols = (strip[:3, :] > 225).mean(axis=0) > 0.6
     white_w = 0
     while white_w < len(white_cols) and white_cols[white_w]:
         white_w += 1

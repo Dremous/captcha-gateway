@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install eval deps
-        run: pip install numpy pillow onnxruntime tokenizers
+        run: pip install numpy pillow onnxruntime 'tokenizers>=0.20,<1.0'
       - name: Cache grid model
         uses: actions/cache@v4
         with:
