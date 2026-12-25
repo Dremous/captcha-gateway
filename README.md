@@ -20,7 +20,16 @@ cd captcha-gateway
 ADMIN_PASSWORD=你的管理密码 API_KEY=你的密钥 docker compose up -d --build
 ```
 
-首次构建需下载识别依赖（onnxruntime、opencv 等）以及九宫格用的 CLIP 量化 ONNX 模型（约 154MB，固定 HuggingFace 提交与 sha256 校验，构建时同时预计算 1921 个物体标签的文本向量），镜像较大属正常现象。v4 内核模型在首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）；九宫格模型已打包进镜像，运行时无需联网。
+也可以不本地构建，直接使用 GHCR 镜像版 `docker-compose.image.yml`（配置项与本地构建版一致，启动时自动拉取 `latest`）：
+
+```bash
+ADMIN_PASSWORD=你的管理密码 API_KEY=你的密钥 \
+  docker compose -f docker-compose.image.yml up -d
+```
+
+需要固定版本时，把 `docker-compose.image.yml` 中的镜像改为 `ghcr.io/dremous/captcha-gateway:sha-<短提交>`。
+
+使用本地构建版时，首次构建需下载识别依赖（onnxruntime、opencv 等）以及九宫格用的 CLIP 量化 ONNX 模型（约 154MB，固定 HuggingFace 提交与 sha256 校验，构建时同时预计算 1921 个物体标签的文本向量），镜像较大属正常现象。v4 内核模型在首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）；九宫格模型已打包进镜像，运行时无需联网。
 
 也可以直接使用 GitHub Actions 推送到 GHCR 的镜像（`main` 更新自动构建，标签 `latest` / `main` / `sha-<短提交>`）：
 
