@@ -252,6 +252,22 @@ def main() -> int:
             f"gap={gap_m['exact']}/9 topK_exact={exact_k}/9 hit={hit}/{total}"
         )
 
+    # 固定相对阈值敏感度 + 每个格子的相对分数（用于判断 0.5 的余量）
+    for method, temp in (("dot", 75.0), ("dot", 100.0)):
+        if (method, temp) not in score_cache:
+            continue
+        sl = score_cache[(method, temp)]
+        print(f"\n固定相对阈值 exact（{method} T={temp}）: " + " ".join(
+            f"{r}:{relative_threshold_metrics(samples, sl, r)['exact']}/9"
+            for r in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
+        ))
+        print(f"逐格相对分数（{method} T={temp}，*=正确）:")
+        for sample, scores in zip(samples, sl):
+            top = float(max(scores)) or 1.0
+            print("  " + sample["file"] + ": " + " ".join(
+                f"{i}:{float(scores[i])/top:.2f}{'*' if i in sample['matches'] else ''}" for i in range(9)
+            ))
+
     if results:
         _, _, method, temp, best, _, _, _, mode, abs_m, rel_m, gap_m = results[0]
         print(f"\n最佳方案 {method} T={temp} [{mode}] 逐样本:")
