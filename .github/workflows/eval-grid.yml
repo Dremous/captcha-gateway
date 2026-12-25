@@ -31,5 +31,5 @@ jobs:
         with:
           path: ~/.cache/grid-models
           key: grid-model-${{ inputs.model }}
-      - name: Evaluate on real Miyoushe samples
+      - name: Evaluate on real nine-grid samples
         run: python eval_grid.py --model "${{ inputs.model }}" ${{ inputs.extra_args }}

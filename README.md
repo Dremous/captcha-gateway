@@ -1,22 +1,22 @@
-# miyoqian-captcha-server
+# captcha-gateway
 
-按 [MiyoQian《自定义打码接口规范》](https://github.com/Marchen-orz/MiyoQian/blob/master/miyouqian/webui/custom-captcha-api.md) 实现的开源打码适配服务。同一地址同时支持极验三代（v3）与四代（v4），可直接填入米游签 Web 控制台「验证码识别 → 自定义接口」。
+实现「自定义打码接口规范」的开源验证码适配服务。同一地址同时支持极验三代（v3）与四代（v4），通过 `version` 参数分流，可直接接入兼容该规范的上游业务系统。
 
 识别内核均为开源项目：
 
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
-| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 经典点选/滑动走 gtlv；米游社 3×3 实景图片九宫格（`pic_type=nine`）由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案并携带 `pic` 校验，非九宫格自动回退 gtlv |
+| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 经典点选/滑动走 gtlv；3×3 实景图片九宫格（`pic_type=nine`）由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案并携带 `pic` 校验，非九宫格自动回退 gtlv |
 | v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python，slide / icon / word / phrase / match / winlinze / voice 等 10 类求解器 |
 
-> 仅供学习交流。请遵守米哈游 / 米游社相关用户协议及极验服务条款，勿用于商业用途。
+> 仅供学习交流。请遵守极验及相关服务条款，勿用于商业用途。
 
 ## 部署
 
 ### Docker（推荐）
 
 ```bash
-cd miyoqian-captcha-server
+cd captcha-gateway
 API_KEY=你的密钥 docker compose up -d --build
 ```
 
@@ -25,9 +25,9 @@ API_KEY=你的密钥 docker compose up -d --build
 也可以直接使用 GitHub Actions 推送到 GHCR 的镜像（`main` 更新自动构建，标签 `latest` / `main` / `sha-<短提交>`）：
 
 ```bash
-docker run -d --name miyoqian-captcha-server --restart unless-stopped \
+docker run -d --name captcha-gateway --restart unless-stopped \
   -p 8000:8000 -e API_KEY=你的密钥 \
-  ghcr.io/dremous/miyoqian-captcha-server:latest
+  ghcr.io/dremous/captcha-gateway:latest
 ```
 
 ### 手动
@@ -40,9 +40,9 @@ python grid_solver.py --prepare --model clip-vit-base-patch32 --model-dir models
 GRID_MODEL_DIR=$PWD/models/clip-vit-base-patch32 API_KEY=你的密钥 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-## 米游签配置
+## 接入配置
 
-Web 控制台勾选「自定义接口」，接口地址填 `http://<服务器IP>:8000/`（路径不限，任意子路径也受理），API Key 与服务端 `API_KEY` 一致。等价 YAML：
+在上游业务系统中勾选「自定义接口」，接口地址填 `http://<服务器IP>:8000/`（路径不限，任意子路径也受理），API Key 与服务端 `API_KEY` 一致。等价 YAML：
 
 ```yaml
 captcha:
@@ -72,7 +72,7 @@ captcha:
 | `GRID_MODEL_NAME` | `clip-vit-base-patch32` | 九宫格 CLIP 模型规格名（当前仅内置该规格） |
 | `GRID_MODEL_DIR` | `/app/models/<模型名>` | 九宫格 ONNX 模型与文本向量缓存目录；模型缺失时自动回退 gtlv |
 | `GRID_SCORE_METHOD` | `dot` | 打分方式：`dot`（标签分布点积，默认/推荐）、`hist`（直方图交集）、`direct`（图像向量直接相似度） |
-| `GRID_SCORE_TEMPERATURE` | `100` | softmax 温度；`dot` 推荐 100（9 张真实样本正例相对分 ≥0.3，干扰项 ≤0.1 量级） |
+| `GRID_SCORE_TEMPERATURE` | `100` | softmax 温度；`dot` 推荐 100（真实样本正例相对分 ≥0.3，干扰项 ≤0.1 量级） |
 | `GRID_SCORE_THRESHOLD_MODE` | `relative_max` | 选格阈值模式：`relative_max`（按当前图最高分的相对比例，默认/推荐）或 `absolute` |
 | `GRID_SCORE_THRESHOLD` | `0.25` | 阈值；`relative_max` 下为最高分比例（如 0.25 表示 ≥ 最高分×0.25），`absolute` 下为绝对分数 |
 | `GRID_MAX_MATCHES` | `5` | 单张九宫格最多点击格数；阈值筛不出时至少点最高分 1 格 |
@@ -82,11 +82,12 @@ captcha:
 排查真实 v3 点选识别失败时，可挂载一个目录并设置 `CAPTURE_DIR`：
 
 ```bash
-docker run -d --name miyoqian-captcha-server --restart unless-stopped \
-  --network miyoqian-net -p 8000:8000 \
+docker network create captcha-gateway-net 2>/dev/null || true
+docker run -d --name captcha-gateway --restart unless-stopped \
+  --network captcha-gateway-net -p 8000:8000 \
   -e API_KEY=你的密钥 -e CAPTURE_DIR=/captures \
   -v /root/captcha-samples:/captures \
-  ghcr.io/dremous/miyoqian-captcha-server:latest
+  ghcr.io/dremous/captcha-gateway:latest
 ```
 
 每个 v3 请求会生成一个子目录，包含 `meta.json`、`download_XX.*`（gtlv 下载原图）、`click_XX.*`（实际送入点选模型的图）、`click_XX.json`（检测/指派结果）、`outcome.json`（最终成功或失败原因）。调试完成后去掉 `CAPTURE_DIR` 即可关闭。
@@ -133,7 +134,7 @@ python test_v4_compat.py
 
 ```bash
 docker run -d --name captcha-test -p 8000:8000 -e API_KEY=test \
-  ghcr.io/dremous/miyoqian-captcha-server:latest
+  ghcr.io/dremous/captcha-gateway:latest
 ```
 
 用极验官方 v4 演示（<https://gt4.geetest.com/demov4/slide-float-en.html>）的 `captcha_id` 做一次真实滑动识别：
@@ -145,25 +146,25 @@ curl -H "X-API-Key: test" \
 
 期望返回 `"code":0` 且 `data` 内含 `lot_number / captcha_output / pass_token / gen_time` 等五字段（通常 1–5 秒）。演示 `captcha_id` 若失效，从演示页 F12 的 `/load` 请求里重新取。顺带可验证错误路径：去掉或改错 `X-API-Key` 应得 `40101`，把 `version` 改成 `9` 应得 `40002`。
 
-> 只做联调时可加 `-e MOCK_MODE=1`：服务返回模拟成功结果，用来确认米游签是否按规范调通并解析响应；模拟值过不了米游社的真实验证，不能替代真实识别。
+> 只做联调时可加 `-e MOCK_MODE=1`：服务返回模拟成功结果，用来确认上游系统是否按规范调通并解析响应；模拟值不能通过真实校验，不能替代真实识别。
 
-### 3. 接入米游签做端到端测试
+### 3. 接入上游业务系统做端到端测试
 
-1. 把服务部署到米游签能访问的地址（同机 Docker 直接用 `http://宿主机IP:8000/`）
-2. 米游签 Web 控制台勾选「自定义接口」：地址填 `http://<IP>:8000/`，API Key 与服务端 `API_KEY` 一致
-3. 触发一次会出验证码的任务（游戏签到、米游币任务等返回 `1034` 时）；服务端日志出现 `[request_id] 开始识别 version=3/4` 即说明米游签已按规范调到本服务，随后看识别成功日志及米游签任务结果
-4. 米游社不一定每次下发验证码；没触发时只能验证到前两步
+1. 把服务部署到上游系统能访问的地址（同机 Docker 直接用 `http://宿主机IP:8000/`）
+2. 上游系统勾选「自定义接口」：地址填 `http://<IP>:8000/`，API Key 与服务端 `API_KEY` 一致
+3. 触发一次会下发验证码的任务；服务端日志出现 `[request_id] 开始识别 version=3/4` 即说明上游系统已按规范调到本服务，随后看识别成功日志及上游任务结果
+4. 上游业务不一定每次下发验证码；没触发时只能验证到前两步
 
 ### 4. 九宫格求解器离线评测
 
-`tests/grid_samples/` 内置 9 张真实米游社 v3 九宫格样本（23 个正确格子），可在 GitHub Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
+`tests/grid_samples/` 内置 9 张真实 3×3 九宫格验证码样本（23 个正确格子），可在 GitHub Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
 
 ```bash
 pip install -r requirements.txt
 python eval_grid.py --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
 ```
 
-预期默认组合（`dot` + 温度 100 + `relative_max` 0.25）在这批样本上 9/9 精确匹配；脚本还会输出逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。注意样本量较小，真实结果仍以米游社端到端验证为准。
+预期默认组合（`dot` + 温度 100 + `relative_max` 0.25）在这批样本上 9/9 精确匹配；脚本还会输出逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。注意样本量较小，真实结果仍以端到端验证为准。
 
 ### 5. 看 GitHub Actions
 

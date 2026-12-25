@@ -20,7 +20,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/dremous/miyoqian-captcha-server
+          images: ghcr.io/dremous/captcha-gateway
           tags: |
             type=ref,event=branch
             type=ref,event=pr

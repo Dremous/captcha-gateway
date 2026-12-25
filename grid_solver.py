@@ -1,4 +1,4 @@
-"""米游社 v3「九宫格图片点选」验证码求解器。
+"""极验 v3「九宫格图片点选」验证码求解器。
 
 题型：344x384 图片，上方 3x3 九张实景照片，左下角白底黑线提示图标；
 需要点击九宫格中所有与提示图标物体相同的图片（答案数量 1~4 个不等）。
@@ -241,7 +241,7 @@ def ensure_model_files(model_name: str, model_dir: str | Path) -> Path:
         url = f"{HF_BASE}/{spec['repo']}/resolve/{spec['revision']}/{meta['remote']}"
         log.info("下载九宫格模型文件 %s -> %s", url, path)
         tmp = path.with_suffix(path.suffix + ".part")
-        req = urllib.request.Request(url, headers={"User-Agent": "miyoqian-captcha-server"})
+        req = urllib.request.Request(url, headers={"User-Agent": "captcha-gateway"})
         with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as out:
             while True:
                 chunk = resp.read(1024 * 1024)

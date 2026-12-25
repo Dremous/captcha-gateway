@@ -1,6 +1,6 @@
-"""MiyoQian 自定义打码接口适配服务。
+"""自定义打码接口适配服务（captcha-gateway）。
 
-按 MiyoQian《自定义打码接口规范》(miyouqian/webui/custom-captcha-api.md) 实现：
+按「自定义打码接口规范」实现：
 同一地址同时支持极验三代 (v3) 与四代 (v4)，通过 version 参数分流，缺省按 3 处理。
 
 识别内核：
@@ -45,7 +45,7 @@ GRID_MODEL_DIR = os.getenv("GRID_MODEL_DIR", f"/app/models/{GRID_MODEL_NAME}")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("captcha-server")
 
-app = FastAPI(title="miyoqian-captcha-server")
+app = FastAPI(title="captcha-gateway")
 _semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
 _hits: dict[str, deque] = {}
 _GEETEST_V4_CLASS = None
