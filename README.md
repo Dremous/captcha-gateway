@@ -416,14 +416,22 @@ X-API-Key: <你的Key>
 
 </details>
 
+<details open>
+<summary><b>样本捕获</b>（1 项）</summary>
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `CAPTURE_DIR` | 空 | v3 验证码样本保存目录；设置后所有进入识别流程的 v3 请求（成功与失败）都会保存样本、点选图和结果；留空关闭。目录需可写，Compose 已预留 `./captures:/app/captures` 挂载，设置 `CAPTURE_DIR=/app/captures` 即可启用 |
+
+</details>
+
 <details>
-<summary><b>网络、Mock 与调试</b>（5 项）</summary>
+<summary><b>网络、Mock 与调试</b>（4 项）</summary>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `TLS_CA_CERT` | 未设时回退 `SSL_CERT_FILE` | 自定义 CA PEM 文件路径，用于代理拦截 HTTPS 等环境 |
 | `SSL_CERT_FILE` | 空 | 标准 CA 证书环境变量，作为 `TLS_CA_CERT` 的回退 |
-| `CAPTURE_DIR` | 空 | 临时调试：保存 v3 请求样本和求解结果；留空关闭 |
 | `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测和联调 |
 | `MOCK_DELAY` | `0` | Mock 模式下每次识别延迟（秒） |
 
