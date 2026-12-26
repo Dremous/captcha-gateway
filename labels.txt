@@ -1568,6 +1568,7 @@ smartphone
 smartwatch
 smoke
 smoker
+smoking pipe
 Snack
 Snail
 Snake
@@ -1890,6 +1891,7 @@ Waste container
 Watch
 water bottle
 water buffalo
+water fountain
 water jug
 water ouzel
 water snake

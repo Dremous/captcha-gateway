@@ -354,14 +354,20 @@ def main() -> int:
             f"gap={gap_m['exact']}/{n_samples} topK_exact={exact_k}/{n_samples} hit={hit}/{total}"
         )
 
-    calibration_key = (solver.method, solver.temperature)
+    calibration_key = variants[0] if args.single else (solver.method, solver.temperature)
     calibration_scores = score_cache.get(calibration_key)
     if calibration_scores is None:
         calibration_scores = [compute_scores(enc, *calibration_key) for enc in encoded_list]
+    calibration_method, calibration_temp = calibration_key
     print(
-        f"\n================ 选格规则校准（{solver.method} T={solver.temperature:g}，答案数量 1~4） ================"
+        f"\n================ 选格规则校准（{calibration_method} T={calibration_temp:g}，答案数量 1~4） ================"
     )
     for cap in (4, 5):
+        abs_best = sweep_threshold(samples, calibration_scores, max_matches=cap)
+        print(
+            f"max={cap} absolute={abs_best['threshold']}: exact={abs_best['exact']}/{n_samples} "
+            f"P={abs_best['precision']:.3f} R={abs_best['recall']:.3f} F1={abs_best['f1']:.3f} avg_clicks={abs_best['avg_clicks']:.2f}"
+        )
         for ratio in (0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6):
             m = relative_threshold_metrics(samples, calibration_scores, ratio, max_matches=cap)
             print(
@@ -373,11 +379,16 @@ def main() -> int:
             f"max={cap} gap: exact={gm['exact']}/{n_samples} "
             f"P={gm['precision']:.3f} R={gm['recall']:.3f} F1={gm['f1']:.3f} avg_clicks={gm['avg_clicks']:.2f}"
         )
-    production = relative_threshold_metrics(
-        samples, calibration_scores, solver.threshold, max_matches=solver.max_matches
-    )
+    if solver.threshold_mode == "relative_max":
+        production = relative_threshold_metrics(
+            samples, calibration_scores, solver.threshold, max_matches=solver.max_matches
+        )
+    else:
+        production = threshold_metrics(
+            samples, calibration_scores, solver.threshold, max_matches=solver.max_matches
+        )
     print(
-        f"当前默认配置: mode={solver.threshold_mode} threshold={solver.threshold} "
+        f"当前规则: mode={solver.threshold_mode} threshold={solver.threshold} "
         f"max_matches={solver.max_matches} -> exact={production['exact']}/{n_samples} "
         f"P={production['precision']:.3f} R={production['recall']:.3f} F1={production['f1']:.3f} "
         f"avg_clicks={production['avg_clicks']:.2f}"
