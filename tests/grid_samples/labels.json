@@ -1,5 +1,30 @@
 [
   {
+    "file": "083217_click_01.jpg",
+    "prompt": "drill",
+    "matches": [
+      4
+    ]
+  },
+  {
+    "file": "083217_click_02.jpg",
+    "prompt": "soccer ball",
+    "matches": [
+      7,
+      8
+    ]
+  },
+  {
+    "file": "083225_click_01.jpg",
+    "prompt": "motorcycle",
+    "matches": [
+      1,
+      2,
+      4,
+      8
+    ]
+  },
+  {
     "file": "091003_click_01.jpg",
     "prompt": "drill",
     "matches": [
