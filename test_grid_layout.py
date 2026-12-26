@@ -98,11 +98,11 @@ def test_select_matches():
     check("未知阈值模式报错", bad_mode_ok)
     spec = gs.MODEL_SPECS["clip-vit-base-patch32"]
     check(
-        "九宫格默认参数为 dot/T100/相对最高分 0.25/最多 4 格",
+        "九宫格默认参数为 dot/T150/绝对分数 0.003/最多 4 格",
         spec["default_method"] == "dot"
-        and spec["default_temperature"] == 100.0
-        and spec["default_threshold_mode"] == "relative_max"
-        and spec["default_threshold"] == 0.25
+        and spec["default_temperature"] == 150.0
+        and spec["default_threshold_mode"] == "absolute"
+        and spec["default_threshold"] == 0.003
         and spec["default_max_matches"] == 4,
         str({k: spec[k] for k in ("default_method", "default_temperature", "default_threshold_mode", "default_threshold", "default_max_matches")}),
     )

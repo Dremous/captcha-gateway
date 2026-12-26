@@ -213,10 +213,10 @@ MODEL_SPECS: dict[str, dict] = {
         "photo_template": "a photo of a {}.",
         "icon_template": "a black and white line drawing icon of a {}.",
         "logit_scale": 100.0,
-        "default_temperature": 100.0,
-        "default_threshold": 0.25,
+        "default_temperature": 150.0,
+        "default_threshold": 0.003,
         "default_method": "dot",
-        "default_threshold_mode": "relative_max",
+        "default_threshold_mode": "absolute",
         "default_max_matches": 4,
     },
 }

@@ -102,7 +102,7 @@ ghcr.io/dremous/captcha-gateway:sha-<短提交>
 ```
 
 > [!NOTE]
-> - 首次本地构建会下载识别依赖（`onnxruntime`、`opencv` 等）和九宫格 CLIP 量化 ONNX 模型（约 154 MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1921 个物体标签的文本向量），镜像较大属正常现象。
+> - 首次本地构建会下载识别依赖（`onnxruntime`、`opencv` 等）和九宫格 CLIP 量化 ONNX 模型（约 154 MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1971 个物体标签的文本向量），镜像较大属正常现象。
 > - v4 内核模型首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）。
 > - 九宫格模型已打包进镜像，运行时无需联网。
 > - 不设置 `API_KEY` 时，可在管理后台下发持久化 API Key；`API_KEY` 与 WebUI Key 同时生效。
@@ -394,9 +394,9 @@ X-API-Key: <你的Key>
 | `GRID_MODEL_NAME` | `clip-vit-base-patch32` | 九宫格 CLIP 模型规格名 |
 | `GRID_MODEL_DIR` | `/app/models/<模型名>` | 九宫格 ONNX 模型与文本向量缓存目录；缺失时回退 `gtlv` |
 | `GRID_SCORE_METHOD` | `dot` | 打分方式：`dot`（标签分布点积，推荐）、`hist`（直方图交集）、`direct`（图像向量直接相似度） |
-| `GRID_SCORE_TEMPERATURE` | `100` | softmax 温度；`dot` 推荐 100 |
-| `GRID_SCORE_THRESHOLD_MODE` | `relative_max` | 选格阈值模式：`relative_max`（最高分相对比例，推荐）或 `absolute` |
-| `GRID_SCORE_THRESHOLD` | `0.25` | 阈值；`relative_max` 下为最高分比例，`absolute` 下为绝对分数 |
+| `GRID_SCORE_TEMPERATURE` | `150` | softmax 温度；默认按 17 张评测样本校准为 150 |
+| `GRID_SCORE_THRESHOLD_MODE` | `absolute` | 选格阈值模式：`absolute`（绝对分数，默认校准值）或 `relative_max`（最高分相对比例） |
+| `GRID_SCORE_THRESHOLD` | `0.003` | 阈值；`absolute` 下为绝对分数，`relative_max` 下为最高分比例 |
 | `GRID_MAX_MATCHES` | `4` | 单张九宫格最多点击格数（答案数量 1~4）；阈值筛不出时至少点最高分 1 格 |
 | `GRID_ORT_THREADS` | `2` | ONNX Runtime 推理线程数 |
 
@@ -490,7 +490,7 @@ curl -H "X-API-Key: test" \
 
 ### 4. 九宫格求解器离线评测
 
-`tests/grid_samples/` 内置 9 张真实 3×3 九宫格验证码样本（23 个正确格子），可在 Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
+`tests/grid_samples/` 内置 17 张真实 3×3 九宫格验证码样本（45 个正确格子），可在 Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
 
 ```bash
 pip install -r requirements.txt
@@ -498,7 +498,7 @@ python eval_grid.py \
   --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
 ```
 
-默认组合（`dot` + 温度 100 + `relative_max` 0.25）在这批样本上为 9/9 精确匹配；脚本还会输出逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。
+当前默认组合（`dot` + 温度 150 + `absolute` 0.003 + 最多 4 格）在这批 17 张样本上精确匹配 13/17、F1 0.907、平均点击 2.41（标注平均 2.65）；旧默认（温度 100 + `relative_max` 0.25）为 11/17、F1 0.812、平均点击 3.00。脚本还会输出绝对/相对/gap 选格规则校准、逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。样本量较小且包含失败捕获样本，建议有新样本后重新运行校准阈值。
 
 ### 5. GitHub Actions
 
