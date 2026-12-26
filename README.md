@@ -397,7 +397,7 @@ X-API-Key: <你的Key>
 | `GRID_SCORE_TEMPERATURE` | `150` | softmax 温度；默认按 17 张评测样本校准为 150 |
 | `GRID_SCORE_THRESHOLD_MODE` | `absolute` | 选格阈值模式：`absolute`（绝对分数，默认校准值）或 `relative_max`（最高分相对比例） |
 | `GRID_SCORE_THRESHOLD` | `0.003` | 阈值；`absolute` 下为绝对分数，`relative_max` 下为最高分比例 |
-| `GRID_MAX_MATCHES` | `4` | 单张九宫格最多点击格数（答案数量 1~4）；阈值筛不出时至少点最高分 1 格 |
+| `GRID_MAX_MATCHES` | `5` | 单张九宫格最多点击格数（兼容最多 5 个正确答案）；阈值筛不出时至少点最高分 1 格 |
 | `GRID_ORT_THREADS` | `2` | ONNX Runtime 推理线程数 |
 
 </details>
@@ -498,7 +498,7 @@ python eval_grid.py \
   --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
 ```
 
-当前默认组合（`dot` + 温度 150 + `absolute` 0.003 + 最多 4 格）在这批 17 张样本上精确匹配 13/17、F1 0.907、平均点击 2.41（标注平均 2.65）；旧默认（温度 100 + `relative_max` 0.25）为 11/17、F1 0.812、平均点击 3.00。脚本还会输出绝对/相对/gap 选格规则校准、逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。样本量较小且包含失败捕获样本，建议有新样本后重新运行校准阈值。
+当前默认组合（`dot` + 温度 150 + `absolute` 0.003 + 最多 5 格）在这批 17 张样本上精确匹配 13/17、F1 0.907、平均点击 2.41（标注平均 2.65）；旧默认（温度 100 + `relative_max` 0.25）为 11/17、F1 0.812、平均点击 3.00。脚本还会输出绝对/相对/gap 选格规则校准、逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。样本量较小且包含失败捕获样本，建议有新样本后重新运行校准阈值。
 
 ### 5. GitHub Actions
 

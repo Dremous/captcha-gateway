@@ -1,13 +1,13 @@
 """极验 v3「九宫格图片点选」验证码求解器。
 
 题型：344x384 图片，上方 3x3 九张实景照片，左下角白底黑线提示图标；
-需要点击九宫格中所有与提示图标物体相同的图片（答案数量 1~4 个不等）。
+需要点击九宫格中所有与提示图标物体相同的图片（答案数量因题目而异，最多不超过 5 个）。
 
 实现：
 1. 从图片中识别 3x3 网格与左下角提示图标；
 2. 用 ONNX CLIP 把提示图标和 9 个格子映射到物体标签词表；
 3. 对提示图标和 9 个格子的 CLIP 标签概率分布做点积（dot，默认）打分；
-4. 按当前图最高分的相对比例阈值选出匹配格子（最多 4 个，答案数量 1~4）并返回点击结果（含 0 基格子索引）。
+4. 按校准后的阈值（默认绝对分数，兼容相对最高分比例模式）选出匹配格子（最多 5 个）并返回点击结果（含 0 基格子索引）。
 
 模型文件在 Docker 构建阶段下载并打包，运行时不访问外网。
 """
@@ -217,7 +217,7 @@ MODEL_SPECS: dict[str, dict] = {
         "default_threshold": 0.003,
         "default_method": "dot",
         "default_threshold_mode": "absolute",
-        "default_max_matches": 4,
+        "default_max_matches": 5,
     },
 }
 
@@ -417,7 +417,7 @@ class ClipBackbone:
 def select_matches(
     scores: Sequence[float],
     threshold: float,
-    max_matches: int = 4,
+    max_matches: int = 5,
     *,
     mode: str = "absolute",
 ) -> list[int]:
@@ -503,7 +503,7 @@ class GridSolver:
         self.max_matches = int(
             max_matches
             if max_matches is not None
-            else os.getenv("GRID_MAX_MATCHES", str(spec.get("default_max_matches", 4)))
+            else os.getenv("GRID_MAX_MATCHES", str(spec.get("default_max_matches", 5)))
         )
         self._text_photo, self._text_icon = self._text_embeddings()
 

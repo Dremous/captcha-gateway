@@ -71,8 +71,8 @@ def test_select_matches():
     check("阈值过高时至少返回最高分格", gs.select_matches(scores, 0.99) == [1])
     check("最多返回 max_matches 个", gs.select_matches(scores, 0.0, max_matches=2) == [1, 3])
     check(
-        "默认最多返回 4 个格（九宫格答案数量 1~4）",
-        gs.select_matches([0.9, 0.8, 0.7, 0.6, 0.5], 0.0) == [0, 1, 2, 3],
+        "默认最多返回 5 个格",
+        gs.select_matches([0.9, 0.8, 0.7, 0.6, 0.5, 0.4], 0.0) == [0, 1, 2, 3, 4],
     )
     check(
         "相对阈值 0.45 选分数>=0.405 的格子",
@@ -98,12 +98,12 @@ def test_select_matches():
     check("未知阈值模式报错", bad_mode_ok)
     spec = gs.MODEL_SPECS["clip-vit-base-patch32"]
     check(
-        "九宫格默认参数为 dot/T150/绝对分数 0.003/最多 4 格",
+        "九宫格默认参数为 dot/T150/绝对分数 0.003/最多 5 格",
         spec["default_method"] == "dot"
         and spec["default_temperature"] == 150.0
         and spec["default_threshold_mode"] == "absolute"
         and spec["default_threshold"] == 0.003
-        and spec["default_max_matches"] == 4,
+        and spec["default_max_matches"] == 5,
         str({k: spec[k] for k in ("default_method", "default_temperature", "default_threshold_mode", "default_threshold", "default_max_matches")}),
     )
 

@@ -43,7 +43,7 @@ def compute_scores(encoded: dict, method: str, temperature: float) -> np.ndarray
 
 
 def threshold_metrics(
-    samples: list[dict], scores_list: list[np.ndarray], threshold: float, max_matches: int = 4
+    samples: list[dict], scores_list: list[np.ndarray], threshold: float, max_matches: int = 5
 ) -> dict:
     exact = 0
     tp = fp = fn = 0
@@ -72,7 +72,7 @@ def threshold_metrics(
 
 
 def sweep_threshold(
-    samples: list[dict], scores_list: list[np.ndarray], max_matches: int = 4
+    samples: list[dict], scores_list: list[np.ndarray], max_matches: int = 5
 ) -> dict:
     all_scores = sorted({round(float(v), 4) for scores in scores_list for v in scores})
     candidates = [round(all_scores[0] - 0.01, 4)] if all_scores else [0.0]
@@ -106,7 +106,7 @@ def topk_metrics(samples: list[dict], scores_list: list[np.ndarray]) -> tuple[in
 
 
 def relative_threshold_metrics(
-    samples: list[dict], scores_list: list[np.ndarray], ratio: float, max_matches: int = 4
+    samples: list[dict], scores_list: list[np.ndarray], ratio: float, max_matches: int = 5
 ) -> dict:
     """按 max(score) 的相对比例选格，避免不同图片 softmax 置信度尺度差异。"""
     exact = 0
@@ -138,7 +138,7 @@ def relative_threshold_metrics(
 
 
 def sweep_relative(
-    samples: list[dict], scores_list: list[np.ndarray], max_matches: int = 4
+    samples: list[dict], scores_list: list[np.ndarray], max_matches: int = 5
 ) -> dict:
     ratios = {0.0}
     for scores in scores_list:
@@ -158,7 +158,7 @@ def sweep_relative(
     return best[1]
 
 
-def gap_select(scores: np.ndarray, max_matches: int = 4) -> set[int]:
+def gap_select(scores: np.ndarray, max_matches: int = 5) -> set[int]:
     """按排序后相邻分数的最大断层决定点击数量（1~max_matches）。"""
     order = sorted(range(len(scores)), key=lambda i: float(scores[i]), reverse=True)
     vals = [float(scores[i]) for i in order]
@@ -170,7 +170,7 @@ def gap_select(scores: np.ndarray, max_matches: int = 4) -> set[int]:
 
 
 def gap_metrics(
-    samples: list[dict], scores_list: list[np.ndarray], max_matches: int = 4
+    samples: list[dict], scores_list: list[np.ndarray], max_matches: int = 5
 ) -> dict:
     exact = 0
     tp = fp = fn = 0
@@ -360,7 +360,7 @@ def main() -> int:
         calibration_scores = [compute_scores(enc, *calibration_key) for enc in encoded_list]
     calibration_method, calibration_temp = calibration_key
     print(
-        f"\n================ 选格规则校准（{calibration_method} T={calibration_temp:g}，答案数量 1~4） ================"
+        f"\n================ 选格规则校准（{calibration_method} T={calibration_temp:g}，最多 5 格） ================"
     )
     for cap in (4, 5):
         abs_best = sweep_threshold(samples, calibration_scores, max_matches=cap)
