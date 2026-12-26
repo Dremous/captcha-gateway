@@ -62,6 +62,7 @@ Arabian camel
 Arctic fox
 Armadillo
 armchair
+arrow
 Artichoke
 ashcan
 assault rifle
@@ -91,6 +92,7 @@ ballpoint
 Banana
 Band Aid
 Band-aid
+bandage
 banded gecko
 Banjo
 bank
@@ -179,6 +181,7 @@ black swan
 black widow
 black-and-tan coonhound
 black-footed ferret
+blade
 blanket
 Blender
 Blenheim spaniel
@@ -198,6 +201,7 @@ bolete
 bolo tie
 bolt
 Bomb
+bone
 bonnet
 Book
 book jacket
@@ -229,6 +233,7 @@ boxing
 Boy
 Brabancon griffon
 bracelet
+brain
 brain coral
 brambling
 brass
@@ -237,6 +242,7 @@ Bread
 breakwater
 breastplate
 briard
+brick
 bridge
 Briefcase
 Brittany spaniel
@@ -293,6 +299,7 @@ Canoe
 Cantaloupe
 canvas
 cap
+capsule
 capuchin
 Car
 car mirror
@@ -336,6 +343,7 @@ Chainsaw
 Chair
 chalk
 chambered nautilus
+check mark
 checkers
 Cheese
 cheeseburger
@@ -374,8 +382,10 @@ Clock
 clog
 Closet
 clothes
+clothes hanger
 clothespin
 Clothing
+cloud
 clover
 club
 clumber
@@ -455,6 +465,7 @@ crayfish
 crayon
 Cream
 credit
+credit card
 crib
 cricket
 Cricket ball
@@ -500,6 +511,7 @@ diamondback
 Diaper
 diary
 Dice
+dictionary
 Digital clock
 digital watch
 dingo
@@ -540,6 +552,7 @@ Drink
 Drinking straw
 drive
 drone
+droplet
 Drum
 drumstick
 dryer
@@ -616,10 +629,12 @@ fire screen
 fireboat
 Fireplace
 Fish
+fist
 fitness
 Fixed-wing aircraft
 Flag
 flagpole
+flame
 flamingo
 flash
 Flashlight
@@ -628,6 +643,7 @@ flat-coated retriever
 flatworm
 floss
 Flower
+flower pot
 Flowerpot
 Flute
 fly
@@ -639,6 +655,7 @@ Food processor
 foosball
 Football
 Football helmet
+footprint
 Footwear
 Fork
 forklift
@@ -663,6 +680,7 @@ Frying pan
 fur coat
 Furniture
 game
+game controller
 gar
 garbage
 garbage truck
@@ -683,6 +701,7 @@ gear
 German shepherd
 German short-haired pointer
 geyser
+ghost
 giant
 giant panda
 giant schnauzer
@@ -791,6 +810,7 @@ hen
 hen-of-the-woods
 hermit crab
 high
+high heel
 High heels
 highlighter
 Hiking equipment
@@ -972,6 +992,7 @@ Light bulb
 Light switch
 lighter
 Lighthouse
+lightning
 Lily
 Limousine
 limpkin
@@ -985,6 +1006,7 @@ Lizard
 llama
 Loafer
 Lobster
+location pin
 lock
 lockbox
 loggerhead
@@ -1007,6 +1029,7 @@ magazine
 magnet
 magnetic compass
 magnifying
+magnifying glass
 Magpie
 mailbag
 mailbox
@@ -1042,6 +1065,7 @@ Measuring cup
 meat loaf
 mechanical
 Mechanical fan
+medal
 Medical equipment
 medicine chest
 meerkat
@@ -1083,6 +1107,7 @@ mongoose
 monitor
 Monkey
 monument
+moon
 mop
 moped
 mortar
@@ -1110,6 +1135,7 @@ Mug
 Mule
 museum
 Mushroom
+music note
 Musical instrument
 Musical keyboard
 muzzle
@@ -1181,6 +1207,7 @@ panpipe
 paper
 Paper cutter
 Paper towel
+paperclip
 papillon
 Parachute
 parallel bars
@@ -1235,6 +1262,7 @@ pier
 Pig
 piggy
 piggy bank
+pill
 pill bottle
 Pillow
 pin
@@ -1242,6 +1270,7 @@ Pineapple
 ping
 ping-pong ball
 pinwheel
+pipe
 pipette
 pirate
 pitcher
@@ -1251,6 +1280,7 @@ Pizza
 Pizza cutter
 piñata
 plane
+planet
 planetarium
 planner
 Plant
@@ -1307,6 +1337,7 @@ proboscis monkey
 projectile
 projector
 promontory
+propeller
 protective
 protractor
 pruning
@@ -1338,6 +1369,7 @@ Radish
 raft
 rain
 rain barrel
+rainbow
 raincoat
 rake
 ram
@@ -1381,6 +1413,7 @@ Ring binder
 ringlet
 ringneck snake
 road
+road sign
 robin
 robot
 rock beauty
@@ -1389,6 +1422,7 @@ rock python
 Rocket
 rocking chair
 roller
+roller skate
 Roller skates
 rolling
 rope
@@ -1518,6 +1552,7 @@ skis
 Skull
 Skunk
 Skyscraper
+sled
 sleeping
 sleeping bag
 slide
@@ -1541,6 +1576,7 @@ sneaker
 snorkel
 snow leopard
 Snowboard
+snowflake
 Snowman
 Snowmobile
 Snowplow
@@ -1561,11 +1597,13 @@ soup bowl
 space bar
 space heater
 space shuttle
+spaceship
 spade
 spaghetti squash
 Sparrow
 Spatula
 speaker
+speech bubble
 speedboat
 Spice rack
 Spider
@@ -1599,6 +1637,7 @@ standard poodle
 standard schnauzer
 staple
 Stapler
+star
 Starfish
 station
 Stationary bicycle
@@ -1638,6 +1677,7 @@ Suit
 Suitcase
 sulphur butterfly
 sulphur-crested cockatoo
+sun
 Sun hat
 sundial
 sunflower
@@ -1696,6 +1736,7 @@ Tennis racket
 Tent
 terrapin
 test
+test tube
 thatch
 the
 theater curtain
@@ -1710,6 +1751,7 @@ Tiara
 Tibetan mastiff
 Tibetan terrier
 Tick
+ticket
 Tie
 Tiger
 tiger beetle
@@ -1732,6 +1774,7 @@ Tomato
 tongs
 Tool
 toolbox
+tooth
 Toothbrush
 toothpaste
 top
@@ -1750,6 +1793,7 @@ toyshop
 tracker
 tractor
 traffic
+traffic cone
 Traffic light
 Traffic sign
 trailer truck
@@ -1776,6 +1820,7 @@ triumphal arch
 trolley
 trolleybus
 Trombone
+trophy
 Trousers
 trowel
 Truck
@@ -1793,6 +1838,7 @@ Turtle
 tusker
 tv
 typewriter keyboard
+UFO
 Umbrella
 Unicycle
 upright
@@ -1812,6 +1858,7 @@ vending
 vending machine
 vestment
 viaduct
+video camera
 vine snake
 vinyl
 Violin
@@ -1849,6 +1896,7 @@ water snake
 water tower
 Watercraft
 watering
+watering can
 Watermelon
 watermill
 Weapon

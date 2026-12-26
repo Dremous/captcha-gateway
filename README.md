@@ -397,7 +397,7 @@ X-API-Key: <你的Key>
 | `GRID_SCORE_TEMPERATURE` | `100` | softmax 温度；`dot` 推荐 100 |
 | `GRID_SCORE_THRESHOLD_MODE` | `relative_max` | 选格阈值模式：`relative_max`（最高分相对比例，推荐）或 `absolute` |
 | `GRID_SCORE_THRESHOLD` | `0.25` | 阈值；`relative_max` 下为最高分比例，`absolute` 下为绝对分数 |
-| `GRID_MAX_MATCHES` | `5` | 单张九宫格最多点击格数；阈值筛不出时至少点最高分 1 格 |
+| `GRID_MAX_MATCHES` | `4` | 单张九宫格最多点击格数（答案数量 1~4）；阈值筛不出时至少点最高分 1 格 |
 | `GRID_ORT_THREADS` | `2` | ONNX Runtime 推理线程数 |
 
 </details>

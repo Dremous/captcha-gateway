@@ -42,13 +42,15 @@ def compute_scores(encoded: dict, method: str, temperature: float) -> np.ndarray
     raise ValueError(method)
 
 
-def threshold_metrics(samples: list[dict], scores_list: list[np.ndarray], threshold: float) -> dict:
+def threshold_metrics(
+    samples: list[dict], scores_list: list[np.ndarray], threshold: float, max_matches: int = 4
+) -> dict:
     exact = 0
     tp = fp = fn = 0
     predicted_sets = []
     for sample, scores in zip(samples, scores_list):
         true = sample["matches"]
-        pred = set(select_matches(scores, threshold))
+        pred = set(select_matches(scores, threshold, max_matches=max_matches))
         predicted_sets.append(pred)
         exact += int(pred == true)
         tp += len(pred & true)
@@ -59,15 +61,19 @@ def threshold_metrics(samples: list[dict], scores_list: list[np.ndarray], thresh
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     return {
         "threshold": threshold,
+        "max_matches": max_matches,
         "exact": exact,
         "precision": precision,
         "recall": recall,
         "f1": f1,
+        "avg_clicks": sum(len(p) for p in predicted_sets) / len(predicted_sets) if predicted_sets else 0.0,
         "predicted": predicted_sets,
     }
 
 
-def sweep_threshold(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
+def sweep_threshold(
+    samples: list[dict], scores_list: list[np.ndarray], max_matches: int = 4
+) -> dict:
     all_scores = sorted({round(float(v), 4) for scores in scores_list for v in scores})
     candidates = [round(all_scores[0] - 0.01, 4)] if all_scores else [0.0]
     for a, b in zip(all_scores, all_scores[1:]):
@@ -76,7 +82,7 @@ def sweep_threshold(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
         candidates.append(round(all_scores[-1] + 0.01, 4))
     best = None
     for th in candidates:
-        m = threshold_metrics(samples, scores_list, th)
+        m = threshold_metrics(samples, scores_list, th, max_matches=max_matches)
         key = (m["exact"], round(m["f1"], 4), -abs(th - 0.5))
         if best is None or key > best[0]:
             best = (key, m)
@@ -99,7 +105,9 @@ def topk_metrics(samples: list[dict], scores_list: list[np.ndarray]) -> tuple[in
 
 
 
-def relative_threshold_metrics(samples: list[dict], scores_list: list[np.ndarray], ratio: float) -> dict:
+def relative_threshold_metrics(
+    samples: list[dict], scores_list: list[np.ndarray], ratio: float, max_matches: int = 4
+) -> dict:
     """按 max(score) 的相对比例选格，避免不同图片 softmax 置信度尺度差异。"""
     exact = 0
     tp = fp = fn = 0
@@ -107,7 +115,7 @@ def relative_threshold_metrics(samples: list[dict], scores_list: list[np.ndarray
     for sample, scores in zip(samples, scores_list):
         top = float(max(scores))
         th = top * ratio if top > 0 else ratio
-        pred = set(select_matches(scores, th))
+        pred = set(select_matches(scores, th, max_matches=max_matches))
         predicted_sets.append(pred)
         true = sample["matches"]
         exact += int(pred == true)
@@ -117,10 +125,21 @@ def relative_threshold_metrics(samples: list[dict], scores_list: list[np.ndarray
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-    return {"threshold": ratio, "exact": exact, "precision": precision, "recall": recall, "f1": f1, "predicted": predicted_sets}
+    return {
+        "threshold": ratio,
+        "max_matches": max_matches,
+        "exact": exact,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "avg_clicks": sum(len(p) for p in predicted_sets) / len(predicted_sets) if predicted_sets else 0.0,
+        "predicted": predicted_sets,
+    }
 
 
-def sweep_relative(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
+def sweep_relative(
+    samples: list[dict], scores_list: list[np.ndarray], max_matches: int = 4
+) -> dict:
     ratios = {0.0}
     for scores in scores_list:
         top = float(max(scores))
@@ -132,7 +151,7 @@ def sweep_relative(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
         cands.append(ratios[-1])
     best = None
     for ratio in sorted(set(round(x, 4) for x in cands)):
-        m = relative_threshold_metrics(samples, scores_list, ratio)
+        m = relative_threshold_metrics(samples, scores_list, ratio, max_matches=max_matches)
         key = (m["exact"], round(m["f1"], 4), ratio)
         if best is None or key > best[0]:
             best = (key, m)
@@ -150,12 +169,14 @@ def gap_select(scores: np.ndarray, max_matches: int = 4) -> set[int]:
     return set(order[:k])
 
 
-def gap_metrics(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
+def gap_metrics(
+    samples: list[dict], scores_list: list[np.ndarray], max_matches: int = 4
+) -> dict:
     exact = 0
     tp = fp = fn = 0
     predicted_sets = []
     for sample, scores in zip(samples, scores_list):
-        pred = gap_select(scores)
+        pred = gap_select(scores, max_matches=max_matches)
         predicted_sets.append(pred)
         true = sample["matches"]
         exact += int(pred == true)
@@ -165,7 +186,16 @@ def gap_metrics(samples: list[dict], scores_list: list[np.ndarray]) -> dict:
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-    return {"threshold": None, "exact": exact, "precision": precision, "recall": recall, "f1": f1, "predicted": predicted_sets}
+    return {
+        "threshold": None,
+        "max_matches": max_matches,
+        "exact": exact,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "avg_clicks": sum(len(p) for p in predicted_sets) / len(predicted_sets) if predicted_sets else 0.0,
+        "predicted": predicted_sets,
+    }
 
 
 
@@ -206,12 +236,12 @@ def template_experiment(solver: GridSolver, samples: list[dict], encoded_list: l
             cell_p = _softmax(enc["cell_cos"] * 100.0, axis=1)
             sl.append(cell_p @ prompt_p)
         print("    dot T=100 固定相对阈值 exact: " + " ".join(
-            f"{r}:{relative_threshold_metrics(samples, sl, r)['exact']}/9"
+            f"{r}:{relative_threshold_metrics(samples, sl, r, max_matches=solver.max_matches)['exact']}/{len(samples)}"
             for r in (0.1, 0.2, 0.3, 0.4, 0.5)
         ))
-        best_rel = sweep_relative(samples, sl)
-        best_abs = sweep_threshold(samples, sl)
-        print(f"    best rel exact={best_rel['exact']}/9@{best_rel['threshold']} F1={best_rel['f1']:.3f}; abs exact={best_abs['exact']}/9@{best_abs['threshold']} F1={best_abs['f1']:.3f}")
+        best_rel = sweep_relative(samples, sl, max_matches=solver.max_matches)
+        best_abs = sweep_threshold(samples, sl, max_matches=solver.max_matches)
+        print(f"    best rel exact={best_rel['exact']}/{len(samples)}@{best_rel['threshold']} F1={best_rel['f1']:.3f}; abs exact={best_abs['exact']}/{len(samples)}@{best_abs['threshold']} F1={best_abs['f1']:.3f}")
 
     # 平均全部/部分模板再匹配
     for subset in (("line_icon", "line_drawing", "simple_line", "simple_icon", "photo", "clipart"),
@@ -226,11 +256,11 @@ def template_experiment(solver: GridSolver, samples: list[dict], encoded_list: l
             cell_p = _softmax(enc["cell_cos"] * 100.0, axis=1)
             sl.append(cell_p @ prompt_p)
         print(f"\n平均模板 {subset} dot T=100 固定相对阈值 exact: " + " ".join(
-            f"{r}:{relative_threshold_metrics(samples, sl, r)['exact']}/9"
+            f"{r}:{relative_threshold_metrics(samples, sl, r, max_matches=solver.max_matches)['exact']}/{len(samples)}"
             for r in (0.1, 0.2, 0.3, 0.4, 0.5)
         ))
-        rel = sweep_relative(samples, sl)
-        print(f"  best rel exact={rel['exact']}/9@{rel['threshold']} F1={rel['f1']:.3f}")
+        rel = sweep_relative(samples, sl, max_matches=solver.max_matches)
+        print(f"  best rel exact={rel['exact']}/{len(samples)}@{rel['threshold']} F1={rel['f1']:.3f}")
 
 
 def main() -> int:
@@ -291,14 +321,16 @@ def main() -> int:
 
     results = []
     score_cache: dict[tuple[str, float], list[np.ndarray]] = {}
+    n_samples = len(samples)
+    max_matches = solver.max_matches
     print("\n================ 评测结果 ================")
     for method, temp in variants:
         scores_list = [compute_scores(enc, method, temp) for enc in encoded_list]
         score_cache[(method, temp)] = scores_list
-        best = sweep_threshold(samples, scores_list)
+        best = sweep_threshold(samples, scores_list, max_matches=max_matches)
         exact_k, hit, total = topk_metrics(samples, scores_list)
-        rel = sweep_relative(samples, scores_list)
-        gap = gap_metrics(samples, scores_list)
+        rel = sweep_relative(samples, scores_list, max_matches=max_matches)
+        gap = gap_metrics(samples, scores_list, max_matches=max_matches)
         pick_key = max(
             [("abs", best), ("rel", rel), ("gap", gap)],
             key=lambda kv: (kv[1]["exact"], round(kv[1]["f1"], 4)),
@@ -307,28 +339,57 @@ def main() -> int:
         results.append((pick["exact"], pick["f1"], method, temp, pick, exact_k, hit, total, mode, best, rel, gap))
         print(
             f"{method:<6} T={temp:<5}  "
-            f"abs_thr={best['threshold']:<7} exact={best['exact']}/{len(samples)} F1={best['f1']:.3f} | "
-            f"rel_thr={rel['threshold']:<5} exact={rel['exact']}/{len(samples)} F1={rel['f1']:.3f} | "
-            f"gap exact={gap['exact']}/{len(samples)} F1={gap['f1']:.3f} | "
-            f"topK_exact={exact_k}/{len(samples)} hit={hit}/{total}"
+            f"abs_thr={best['threshold']:<7} exact={best['exact']}/{n_samples} F1={best['f1']:.3f} | "
+            f"rel_thr={rel['threshold']:<5} exact={rel['exact']}/{n_samples} F1={rel['f1']:.3f} | "
+            f"gap exact={gap['exact']}/{n_samples} F1={gap['f1']:.3f} | "
+            f"topK_exact={exact_k}/{n_samples} hit={hit}/{total}"
         )
 
     results.sort(key=lambda x: (x[0], x[1]), reverse=True)
     print("\n按 exact / F1 排序前 5:")
     for exact, f1, method, temp, best, exact_k, hit, total, mode, abs_m, rel_m, gap_m in results[:8]:
         print(
-            f"  {method} T={temp} [{mode}]: exact={exact}/9 F1={f1:.3f} "
-            f"abs={abs_m['exact']}/9@{abs_m['threshold']} rel={rel_m['exact']}/9@{rel_m['threshold']} "
-            f"gap={gap_m['exact']}/9 topK_exact={exact_k}/9 hit={hit}/{total}"
+            f"  {method} T={temp} [{mode}]: exact={exact}/{n_samples} F1={f1:.3f} "
+            f"abs={abs_m['exact']}/{n_samples}@{abs_m['threshold']} rel={rel_m['exact']}/{n_samples}@{rel_m['threshold']} "
+            f"gap={gap_m['exact']}/{n_samples} topK_exact={exact_k}/{n_samples} hit={hit}/{total}"
         )
 
-    # 固定相对阈值敏感度 + 每个格子的相对分数（用于判断 0.5 的余量）
+    calibration_key = (solver.method, solver.temperature)
+    calibration_scores = score_cache.get(calibration_key)
+    if calibration_scores is None:
+        calibration_scores = [compute_scores(enc, *calibration_key) for enc in encoded_list]
+    print(
+        f"\n================ 选格规则校准（{solver.method} T={solver.temperature:g}，答案数量 1~4） ================"
+    )
+    for cap in (4, 5):
+        for ratio in (0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6):
+            m = relative_threshold_metrics(samples, calibration_scores, ratio, max_matches=cap)
+            print(
+                f"max={cap} relative={ratio:.2f}: exact={m['exact']}/{n_samples} "
+                f"P={m['precision']:.3f} R={m['recall']:.3f} F1={m['f1']:.3f} avg_clicks={m['avg_clicks']:.2f}"
+            )
+        gm = gap_metrics(samples, calibration_scores, max_matches=cap)
+        print(
+            f"max={cap} gap: exact={gm['exact']}/{n_samples} "
+            f"P={gm['precision']:.3f} R={gm['recall']:.3f} F1={gm['f1']:.3f} avg_clicks={gm['avg_clicks']:.2f}"
+        )
+    production = relative_threshold_metrics(
+        samples, calibration_scores, solver.threshold, max_matches=solver.max_matches
+    )
+    print(
+        f"当前默认配置: mode={solver.threshold_mode} threshold={solver.threshold} "
+        f"max_matches={solver.max_matches} -> exact={production['exact']}/{n_samples} "
+        f"P={production['precision']:.3f} R={production['recall']:.3f} F1={production['f1']:.3f} "
+        f"avg_clicks={production['avg_clicks']:.2f}"
+    )
+
+    # 固定相对阈值敏感度 + 每个格子的相对分数（用于判断余量）
     for method, temp in (("dot", 75.0), ("dot", 100.0)):
         if (method, temp) not in score_cache:
             continue
         sl = score_cache[(method, temp)]
-        print(f"\n固定相对阈值 exact（{method} T={temp}）: " + " ".join(
-            f"{r}:{relative_threshold_metrics(samples, sl, r)['exact']}/9"
+        print(f"\n固定相对阈值 exact（{method} T={temp}, max={max_matches}）: " + " ".join(
+            f"{r}:{relative_threshold_metrics(samples, sl, r, max_matches=max_matches)['exact']}/{n_samples}"
             for r in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
         ))
         print(f"逐格相对分数（{method} T={temp}，*=正确）:")
