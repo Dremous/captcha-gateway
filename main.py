@@ -108,6 +108,8 @@ _auth_fail_limiter = SlidingWindowLimiter(AUTH_FAIL_WINDOW, max_keys=2048)
 _GEETEST_V4_CLASS = None
 _GRID_SOLVER = None
 _GRID_SOLVER_LOCK = threading.Lock()
+# 这些 v4 题型内核未实现或明确不支持，直接在入口拒绝，避免内部异常/资源下载。
+_V4_UNSUPPORTED_RISK_TYPES = frozenset({"canvas", "pencil", "space"})
 
 
 # ---------------- 统一异常：任何失败都返回 JSON 信封 ----------------
@@ -453,6 +455,12 @@ def _geetest_v4_class():
                     query["user_info"] = self._user_info
                 return await super()._get_jsonp(path, query, what)
 
+            async def _load_resource(self, path: str) -> bytes:
+                # wreq 0.13+ 的 Response.bytes() 返回 memoryview，而内核按 bytes 使用
+                # （如 svg_icon / voice 会触发 decode / ctype 异常），这里统一归一化。
+                data = await super()._load_resource(path)
+                return bytes(data)
+
         _GEETEST_V4_CLASS = GeetestV4Compat
     return _GEETEST_V4_CLASS
 
@@ -477,6 +485,13 @@ def _kernel_field(sec, key: str):
     return getattr(sec, key, None)
 
 
+def _v4_risk_name(risk_type: str | None) -> str:
+    """取 risk_type 的基础题型名（去掉 | 签名串，不修改原始透传值）。"""
+    if not isinstance(risk_type, str):
+        return ""
+    return risk_type.split("|", 1)[0].strip().lower()
+
+
 async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None) -> dict:
     if MOCK_MODE:
         await asyncio.sleep(MOCK_DELAY)
@@ -495,6 +510,15 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
             "pass_token": uuid.uuid4().hex,
             "gen_time": str(int(time.time())),
         }
+    risk_name = _v4_risk_name(risk_type)
+    if risk_name in _V4_UNSUPPORTED_RISK_TYPES:
+        raise SolveFailure(
+            f"unsupported risk_type: {risk_name}",
+            stage="unsupported",
+            captcha_type="v4",
+            challenge_expired=False,
+            solver="none",
+        )
     # risk_type 可能是带签名串（icon|ts|nonce|hmac），原样透传，不截断不校验枚举
     extra = {}
     client_options = _v4_client_options()
@@ -508,6 +532,23 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
     except Exception as exc:
         name = type(exc).__name__.lower()
         text = str(exc).lower()
+        if risk_name == "nine" and ("401" in text or "unauthorized" in text):
+            raise SolveFailure(
+                "v4 nine model unavailable: 401 Unauthorized when downloading nine.onnx; "
+                "provide WULU_NINE_MODEL_PATH or HF_TOKEN",
+                stage="load",
+                captcha_type="v4",
+                challenge_expired=False,
+                solver="wulu",
+            ) from exc
+        if risk_name == "icon" and "not a known direction asset" in text:
+            raise SolveFailure(
+                f"v4 icon unavailable: upstream direction asset missing ({exc})",
+                stage="recognize",
+                captcha_type="v4",
+                challenge_expired=False,
+                solver="wulu",
+            ) from exc
         if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
             stage, expired = "timeout", False
         elif "verify" in name or "verify" in text or "fail" in text:

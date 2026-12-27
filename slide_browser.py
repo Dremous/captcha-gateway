@@ -1,8 +1,8 @@
-"""可选的 Playwright 滑块兜底求解器。
+"""可选的 Playwright 滑块求解器。
 
 默认启用（SLIDE_PLAYWRIGHT_FALLBACK=1），默认镜像已安装 Playwright、Chromium、
-Xvfb 与 xdotool。仅在 v3 滑块协议求解失败或返回空 validate 时，由浏览器加载
-极验官方 JS 生成 w 参数，再用 canvas 缺口/拼图块形状匹配和拟人拖动完成验证。
+Xvfb 与 xdotool。开启时作为 v3 滑块首选：由浏览器加载极验官方 JS 生成 w 参数，
+再用 canvas 缺口/拼图块形状匹配和拟人拖动完成验证；关闭开关时改走 gtlv。
 """
 
 from __future__ import annotations

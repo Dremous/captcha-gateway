@@ -191,21 +191,15 @@ class NineAwareClient(Client):
             return Validation(gt, challenge, validate, "click")
         if captcha_type == "slide":
             self.last_captcha_type = "slide"
-            self.last_solver = "gtlv"
-            self.last_stage = "load"
-            try:
-                final_challenge, validate = await self._slide_validate(gt, challenge)
-            except Exception as protocol_exc:
-                self.last_stage = _classify_slide_protocol_error(protocol_exc)
-                self.last_challenge_expired = self.last_stage == "verify"
-                from slide_browser import (
-                    map_result_stage,
-                    slide_fallback_enabled,
-                    solve_slide_with_playwright,
-                )
+            from slide_browser import (
+                map_result_stage,
+                slide_fallback_enabled,
+                solve_slide_with_playwright,
+            )
 
-                if not slide_fallback_enabled():
-                    raise
+            # 开启 Playwright 时直接作为 v3 滑块首选：gtlv 先走 _slide_validate
+            # 会在失败时消耗 challenge，随后浏览器回退只能拿到 old challenge。
+            if slide_fallback_enabled():
                 self.last_solver = "playwright"
                 self.last_stage = "load"
                 self.last_challenge_expired = False
@@ -226,14 +220,23 @@ class NineAwareClient(Client):
                 )
                 self.last_stage = stage
                 self.last_challenge_expired = expired
-                detail = result.get("error") or f"protocol: {protocol_exc}"
+                detail = result.get("error") or "unknown error"
                 raise SolveFailure(
-                    f"playwright fallback failed: {detail}",
+                    f"playwright slide failed: {detail}",
                     stage=stage,
                     captcha_type="slide",
                     challenge_expired=expired,
                     solver="playwright",
-                ) from protocol_exc
+                )
+
+            self.last_solver = "gtlv"
+            self.last_stage = "load"
+            try:
+                final_challenge, validate = await self._slide_validate(gt, challenge)
+            except Exception as protocol_exc:
+                self.last_stage = _classify_slide_protocol_error(protocol_exc)
+                self.last_challenge_expired = self.last_stage == "verify"
+                raise
             self.last_stage = "verify"
             return Validation(gt, final_challenge, validate, "slide")
         self.last_captcha_type = str(captcha_type) if captcha_type else None

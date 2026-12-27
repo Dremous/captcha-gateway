@@ -22,13 +22,13 @@
 
 | 快速上手 | 配置与参考 |
 | --- | --- |
-| [功能与入口](#features)<br>[架构与流程](#architecture)<br>[快速开始](#quick-start)<br>[接入说明](#integration)<br>[WebUI 管理后台](#webui)<br>[健康检查](#health) | [环境变量](#env)<br>[测试与验证](#testing)<br>[调试保存验证码样本](#debug-capture)<br>[Playwright 滑块兜底](#playwright)<br>[已知限制](#limits) |
+| [功能与入口](#features)<br>[架构与流程](#architecture)<br>[快速开始](#quick-start)<br>[接入说明](#integration)<br>[WebUI 管理后台](#webui)<br>[健康检查](#health) | [环境变量](#env)<br>[测试与验证](#testing)<br>[调试保存验证码样本](#debug-capture)<br>[Playwright 滑块求解](#playwright)<br>[已知限制](#limits) |
 
 <a id="features"></a>
 ## 功能与入口
 
 - **统一接口**：`GET /solve` 兼容 v3/v4，支持 `X-API-Key`、本机免鉴权、IP 子网白名单和无效 Key 限流。
-- **多内核求解**：v3 由 `gtlv` + 自建 CLIP 九宫格求解器 + Playwright 滑块兜底组成；v4 使用 `wulu-geetest-bypass`。
+- **多内核求解**：v3 由 `gtlv` + 自建 CLIP 九宫格求解器 + Playwright 滑块求解组成；v4 使用 `wulu-geetest-bypass` 并在兼容层补齐 `wreq 0.13+` 的 `memoryview` 响应处理。
 - **管理后台**：React 18 + Vite，提供仪表盘、API Key 管理、打码记录、错误日志和系统设置。
 - **自助申请**：可选开放 `/apply`，访客可自助领取 `cgw_` API Key。
 - **可观测性**：`/health` 健康检查、失败阶段字段、SQLite 持久化与自动日志清理。
@@ -48,8 +48,8 @@
 
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
-| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 经典点选/滑动走 `gtlv`；3×3 实景图片九宫格（`pic_type=nine`）由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案并携带 `pic` 校验，非九宫格自动回退 `gtlv` |
-| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python，`slide` / `icon` / `word` / `phrase` / `match` / `winlinze` / `voice` 等 10 类求解器 |
+| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 经典点选走 `gtlv`；滑块在开启 `SLIDE_PLAYWRIGHT_FALLBACK` 时直接由 Playwright 求解（避免 gtlv 先消耗 challenge 导致 `old challenge`），关闭开关时走 `gtlv`；3×3 实景图片九宫格（`pic_type=nine`）由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案并携带 `pic` 校验 |
+| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python；已实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed`；`svg_icon` / `voice` 已做 `wreq 0.13+` 的 `memoryview` 兼容；`icon` 依赖上游方向资源、`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 明确不支持 |
 
 <a id="architecture"></a>
 ## 架构与流程
@@ -64,15 +64,15 @@ flowchart LR
     Auth --> V4["v4 适配层"]
     V3 --> GTLV["gtlv<br/>经典点选 / 滑块"]
     V3 --> Grid["CLIP 九宫格求解器<br/>本地 ONNX"]
-    V3 --> PW["Playwright<br/>滑块兜底"]
+    V3 --> PW["Playwright<br/>滑块求解"]
     V4 --> Wulu["wulu-geetest-bypass"]
     Gateway --> SQLite[("SQLite<br/>Key / 记录 / 设置")]
     Gateway --> Health["/health"]
     Gateway --> Pages["/ · /admin · /apply"]
 ```
 
-- **v3 调用链**：`gtlv` 负责协议与经典题型；遇到九宫格交给本地 CLIP 求解器；滑块在 `gtlv` 失败或返回空 `validate` 时由 Playwright 兜底。
-- **v4 调用链**：由 `wulu-geetest-bypass` 统一求解，首次使用时会自动下载所需模型（国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）。
+- **v3 调用链**：`gtlv` 负责协议与经典题型；遇到九宫格交给本地 CLIP 求解器；滑块在 `SLIDE_PLAYWRIGHT_FALLBACK=1`（默认）时直接交给 Playwright 求解，设为 `0` 时改走 `gtlv`。
+- **v4 调用链**：由 `wulu-geetest-bypass` 统一求解，首次使用时会自动下载所需模型（国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）；`canvas` / `pencil` / `space` 在入口直接返回 `error_stage=unsupported`，不消耗上游验证码。
 - **数据面**：API Key、打码记录、错误日志和系统设置保存在 SQLite；管理后台通过 `/api/admin/*` 访问，自助申请走 `/api/public/*`。
 
 <a id="quick-start"></a>
@@ -192,7 +192,7 @@ captcha:
 | `version` | v3 / v4 | 缺省按 `3` 处理 |
 | `gt`、`challenge` | v3 | 极验三代验证参数，例如 `GET /solve?version=3&gt=...&challenge=...` |
 | `captcha_id`、`risk_type`、`user_info` | v4 | 极验四代验证参数，例如 `GET /solve?version=4&captcha_id=...&risk_type=...&user_info=...` |
-| `risk_type` | v4 | 有值时原样发送，不做截断和枚举校验；未传时不发送（签名串格式见下方说明） |
+| `risk_type` | v4 | 有值时原样发送，不做截断；基础题型为 `canvas` / `pencil` / `space`（含签名串）时在入口直接返回 `error_stage=unsupported`，其余不做枚举校验；未传时不发送（签名串格式见下方说明） |
 | `user_info` | v4 | 有值时在 v4 `load` 请求中原样作为查询参数带上；未传时不发送（兼容层补齐了 `wulu-geetest-bypass` 0.5.x 未实现该参数的问题） |
 
 `risk_type` 的签名串形如 `icon|<ts>|<nonce>|<hmac>`，会原样发送。
@@ -403,18 +403,28 @@ X-API-Key: <你的Key>
 </details>
 
 <details>
-<summary><b>Playwright 滑块兜底</b>（8 项）</summary>
+<summary><b>Playwright 滑块求解</b>（8 项）</summary>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `SLIDE_PLAYWRIGHT_FALLBACK` | `1` | v3 滑块 Playwright 浏览器兜底开关，默认开启；`0` 关闭。默认镜像已安装 Playwright/Chromium；`gtlv` 协议失败或返回空 validate 时触发 |
+| `SLIDE_PLAYWRIGHT_FALLBACK` | `1` | v3 滑块 Playwright 浏览器开关，默认开启；开启时作为滑块首选求解，`0` 关闭并改走 `gtlv`。默认镜像已安装 Playwright/Chromium |
 | `PLAYWRIGHT_MOUSE_BACKEND` | `auto` | 鼠标输入后端：`auto` 在镜像内自动启用 `Xvfb + xdotool` 系统级鼠标；`xdotool` 强制启用；`cdp` 使用 Playwright/CDP 合成鼠标（无 Xvfb 环境会自动回退 `cdp`） |
 | `PLAYWRIGHT_HEADLESS` | `1` | `cdp` 模式下是否无头运行；系统级 `xdotool` 模式会忽略该值并在 Xvfb 中有头运行，需无头时请同时设置 `PLAYWRIGHT_MOUSE_BACKEND=cdp` |
-| `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 滑块单次兜底超时（秒） |
+| `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 滑块单次求解超时（秒） |
 | `PLAYWRIGHT_CHROMIUM_PATH` | 空 | 自定义 Chromium/Chrome 可执行文件路径；留空自动探测 |
-| `PLAYWRIGHT_LOADER_JS` | `https://static.geetest.com/static/js/gt.0.4.9.js` | 浏览器兜底加载的极验加载器 JS 地址 |
-| `PLAYWRIGHT_CORE_JS` | `https://static.geetest.com/static/js/geetest.6.0.9.js` | 浏览器兜底加载的极验核心 JS 地址 |
+| `PLAYWRIGHT_LOADER_JS` | `https://static.geetest.com/static/js/gt.0.4.9.js` | 浏览器求解加载的极验加载器 JS 地址 |
+| `PLAYWRIGHT_CORE_JS` | `https://static.geetest.com/static/js/geetest.6.0.9.js` | 浏览器求解加载的极验核心 JS 地址 |
 | `PLAYWRIGHT_API_SERVER` | `apiv6.geetest.com` | 浏览器初始化极验组件时使用的 `api_server`；不同站点/版本可能不同 |
+
+</details>
+
+<details>
+<summary><b>v4 资源与模型</b>（2 项）</summary>
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `WULU_NINE_MODEL_PATH` | 空 | 第三方合法获取的 v4 `nine.onnx` 本地路径；设置后 `wulu-geetest-bypass-nine` 直接使用该文件，不再联网下载 |
+| `HF_TOKEN` | 空 | 可选 HuggingFace 只读 Token；用于下载上游受权限保护的 v4 模型文件（如 `nine.onnx`） |
 
 </details>
 
@@ -537,7 +547,7 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 调试完成后去掉 `CAPTURE_DIR` 即可关闭。项目中的 `docker-compose.yml` 与 `docker-compose.image.yml` 已预留 `CAPTURE_DIR` 和 `./captures:/app/captures` 挂载，设置 `CAPTURE_DIR=/app/captures` 后重新创建容器即可启用。
 
 <a id="playwright"></a>
-## Playwright 滑块兜底
+## Playwright 滑块求解
 
 默认开启（`SLIDE_PLAYWRIGHT_FALLBACK=1`），默认镜像已安装 Playwright 与 Chromium。默认启动即可使用：
 
@@ -556,21 +566,26 @@ docker run -d --name captcha-gateway -p 8000:8000 \
   captcha-gateway:slim
 ```
 
-- 仅在 v3 题型为 `slide`、且 `gtlv` 协议求解失败或返回空 `validate` 时触发
+- 开启时 v3 滑块直接使用 Playwright，不再先调用 gtlv 的 `_slide_validate`；避免 gtlv 协议失败消耗 challenge 后浏览器回退收到 `old challenge`/`error_02`
+- 仅在 `SLIDE_PLAYWRIGHT_FALLBACK=0` 时才走 gtlv 原生滑块流程；关闭浏览器安装时可配合关闭开关使用轻量镜像
 - 浏览器通过真实 HTTP 源加载极验官方 JS 生成 `w`，使用 canvas 缺口/拼图块轮廓掩码匹配定位目标并模拟拖动，读取 `getValidate()`
 - 默认在镜像内用 `Xvfb` 虚拟显示运行有头 Chromium，并通过 `xdotool` 发送系统级鼠标移动/按下/抬起事件（`PLAYWRIGHT_MOUSE_BACKEND=auto`）；主机缺少 `Xvfb`/`xdotool` 时自动回退新版无头 CDP 模式（`--headless=new`）
 - 无头 CDP 模式按实际 Chromium 主版本生成普通 UA，避免旧无头 UA、自动化启动标记和过度指纹伪装触发异常流程
-- 兜底结果包含 `mouse_backend` 字段（`xdotool` 或 `cdp`），便于确认真实请求使用的鼠标后端
-- 首次触发时启动 Chromium 并常驻复用，每次兜底只新建/关闭独立 context 与 page；浏览器断开或操作异常时自动重启
+- 求解结果包含 `mouse_backend` 字段（`xdotool` 或 `cdp`），便于确认真实请求使用的鼠标后端
+- 首次触发时启动 Chromium 并常驻复用，每次只新建/关闭独立 context 与 page；浏览器断开或操作异常时自动重启
 - 内置缺口检测详情（`detect`）与拖动位移自检（`slider_moved`），便于区分坐标识别错误和行为校验失败；同一 challenge 失败后不重试，交由调用方重新获取 challenge
 - `PLAYWRIGHT_LOADER_JS`、`PLAYWRIGHT_CORE_JS`、`PLAYWRIGHT_API_SERVER` 可配置；极验 JS 地址和 `api_server` 与具体站点相关，接入前请用真实滑块验证
-- 兜底也失败时，`/solve` 返回 `50001`，`error_stage`、`captcha_type=slide`、`challenge_expired`、`solver=playwright` 会标明失败阶段
-- 可设置 `SLIDE_PLAYWRIGHT_FALLBACK=0` 关闭兜底；Compose 默认未列出上述 Playwright 变量，需要在 Compose 中关闭或调整时自行加入 `environment`
+- Playwright 失败时 `/solve` 返回 `50001`，`error_stage`、`captcha_type=slide`、`challenge_expired`、`solver=playwright` 会标明失败阶段，且不会再用已消耗的 challenge 重试 gtlv
+- 可设置 `SLIDE_PLAYWRIGHT_FALLBACK=0` 关闭 Playwright 流程；Compose 默认未列出上述 Playwright 变量，需要在 Compose 中关闭或调整时自行加入 `environment`
 
 <a id="limits"></a>
 ## 已知限制
 
-- 真实识别成功率取决于极验风控、出口 IP 质量和验证码类型，不作保证；v4 的 `pencil/space` 等类型内核暂不支持，会返回 `50001`。
+- 真实识别成功率取决于极验风控、出口 IP 质量和验证码类型，不作保证。
+- v4 的 `canvas` / `pencil` / `space` 当前不支持：入口直接返回 `50001`，`error_stage=unsupported`、`solver=none`，错误信息为 `unsupported risk_type: <类型>`。
+- v4 的 `icon` 依赖上游方向资源表；遇到未知题目 MD5 时返回 `50001`、`error_stage=recognize`，错误信息以 `v4 icon unavailable:` 开头。
+- v4 的 `nine` 需要可用的 `nine.onnx` 模型：可通过 `WULU_NINE_MODEL_PATH` 挂载合法获取的模型，或设置 `HF_TOKEN` 让内核从上游下载；模型不可用时返回 `50001`、`error_stage=load`，错误信息以 `v4 nine model unavailable:` 开头。
+- `wreq 0.13+` 的 `Response.bytes()` 可能返回 `memoryview`；兼容层会将 v4 资源响应统一转换为 `bytes`，避免 `svg_icon` / `voice` 等题型出现 `decode` 或 `ctype` 错误。
 - v3 的 `nine` 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；`icon` / `icon1` / 文字点选仍沿用 `gtlv` 的 `x_y` 编码。验证失败会如实返回非 0 码。
 - 单机内存有限时请调低 `MAX_CONCURRENCY`。
 

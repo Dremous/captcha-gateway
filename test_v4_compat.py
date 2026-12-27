@@ -1,9 +1,11 @@
-"""v4 内核兼容层回归测试：验证 load/verify 查询参数符合规范。
+"""v4 内核兼容层回归测试：验证查询参数、资源 bytes 归一化与错误分类。
 
 - risk_type 有值（含签名串）原样发送；缺省时不发送（不能变成 'ai'）
 - user_info 仅在 load 中原样发送；缺省时不发送
+- wreq 0.13+ 的 memoryview 响应在兼容层统一转换为 bytes
+- canvas/pencil/space 前置返回 unsupported；nine/icon 上游错误有明确语义
 
-不发起网络请求：替换基类 _get_jsonp 以记录查询参数。需要安装 wulu-geetest-bypass。
+不发起网络请求：替换基类 _get_jsonp 与 client 以模拟内核响应。需要安装 wulu-geetest-bypass。
 """
 
 import asyncio
@@ -13,6 +15,7 @@ import sys
 os.environ.setdefault("MOCK_MODE", "1")  # 仅避免意外加载真实求解，不影响兼容层类
 
 import main as m  # noqa: E402
+from errors import SolveFailure  # noqa: E402
 from wulu_geetest_bypass import Geetest  # noqa: E402
 
 PASS, FAIL = 0, 0
@@ -32,6 +35,22 @@ def check(name: str, cond: bool, detail: str = ""):
 async def fake_get_jsonp(self, path, query, what):
     captured[path] = dict(query)
     return {"data": {}}
+
+
+class FakeResourceResponse:
+    def __init__(self, data):
+        self._data = data
+
+    async def bytes(self):
+        return self._data
+
+
+class FakeResourceClient:
+    def __init__(self, data):
+        self._data = data
+
+    async def get(self, url):
+        return FakeResourceResponse(self._data)
 
 
 async def run():
@@ -61,6 +80,17 @@ async def run():
     check("缺省 risk_type 在 verify 也不发送", "risk_type" not in captured["/verify"],
           repr(captured["/verify"]))
 
+    # wreq 0.13+ 返回 memoryview；兼容层必须归一化为 bytes
+    k2.static_url = "https://static.example.test"
+    k2.client = FakeResourceClient(memoryview(b"resource-bytes"))
+    raw = await k2._load_resource("/captcha.svg")
+    check("memoryview 资源响应归一化为 bytes",
+          isinstance(raw, bytes) and raw == b"resource-bytes", repr(raw))
+    k2.client = FakeResourceClient(b"plain-bytes")
+    raw2 = await k2._load_resource("/captcha.svg")
+    check("bytes 资源响应保持可用",
+          isinstance(raw2, bytes) and raw2 == b"plain-bytes", repr(raw2))
+
     # solve_v4 字段提取：内核 resolve() 0.5.x 实际返回 dict（文档写的是数据对象）
     orig_cls, orig_mock = m._geetest_v4_class, m.MOCK_MODE
 
@@ -80,6 +110,16 @@ async def run():
             return type("Sec", (), {"lot_number": "ln", "captcha_output": "out==",
                                     "pass_token": "pt", "gen_time": 1700000000})()
 
+    def raising_kernel(message: str):
+        class FakeErrorKernel:
+            def __init__(self, **kwargs):
+                pass
+
+            async def resolve(self, retry=3):
+                raise RuntimeError(message)
+
+        return FakeErrorKernel
+
     m.MOCK_MODE = False
     try:
         m._geetest_v4_class = lambda: FakeDictKernel
@@ -87,10 +127,67 @@ async def run():
         check("resolve 返回 dict 时字段正确提取",
               d["captcha_id"] == "cid-d" and d["lot_number"] == "ln" and d["captcha_output"] == "out=="
               and d["pass_token"] == "pt" and d["gen_time"] == "1700000000", str(d))
+        d_supported = await m.solve_v4("cid-req", "slide", None)
+        check("可支持 risk_type 不被前置拦截",
+              d_supported["lot_number"] == "ln", str(d_supported))
         m._geetest_v4_class = lambda: FakeObjKernel
         d2 = await m.solve_v4("cid-req", None, None)
         check("resolve 返回对象时字段正确提取且 captcha_id 回退请求值",
               d2["captcha_id"] == "cid-req" and d2["gen_time"] == 1700000000, str(d2))
+
+        # 不支持题型在请求/模型加载前拒绝，统一 unsupported/none
+        for rt in ("canvas", "pencil", "space", "pencil|1700000000|nonce|sig", "SPACE"):
+            try:
+                await m.solve_v4("cid-u", rt, None)
+                ok = False
+                detail = "未抛异常"
+            except SolveFailure as exc:
+                ok = (
+                    exc.stage == "unsupported"
+                    and exc.captcha_type == "v4"
+                    and exc.challenge_expired is False
+                    and exc.solver == "none"
+                    and "unsupported risk_type:" in str(exc)
+                )
+                detail = f"{exc!r} stage={exc.stage} solver={exc.solver}"
+            check(f"v4 不支持题型 {rt} 前置拒绝为 unsupported", ok, detail)
+
+        # nine 模型 401 转为明确不可用信息
+        m._geetest_v4_class = lambda: raising_kernel(
+            "401 Client Error: Unauthorized for url: https://huggingface.co/wulu007/gt2/resolve/main/261019/nine.onnx"
+        )
+        try:
+            await m.solve_v4("cid-n", "nine", None)
+            ok = False
+            detail = "未抛异常"
+        except SolveFailure as exc:
+            ok = (
+                str(exc).startswith("v4 nine model unavailable:")
+                and exc.stage == "load"
+                and exc.solver == "wulu"
+                and exc.captcha_type == "v4"
+            )
+            detail = f"{exc!r} stage={exc.stage} solver={exc.solver}"
+        check("nine 模型 401 分类为 v4 nine model unavailable", ok, detail)
+
+        # icon 未知方向资源 MD5 转为明确上游资源缺失
+        m._geetest_v4_class = lambda: raising_kernel(
+            "icon: question MD5 'c9adbdd89951d65129af961ec28f5444' is not a known direction asset"
+        )
+        try:
+            await m.solve_v4("cid-i", "icon|1700000000|nonce|sig", None)
+            ok = False
+            detail = "未抛异常"
+        except SolveFailure as exc:
+            ok = (
+                str(exc).startswith("v4 icon unavailable:")
+                and "c9adbdd89951d65129af961ec28f5444" in str(exc)
+                and exc.stage == "recognize"
+                and exc.solver == "wulu"
+                and exc.captcha_type == "v4"
+            )
+            detail = f"{exc!r} stage={exc.stage} solver={exc.solver}"
+        check("icon 未知方向资源 MD5 分类为上游资源缺失", ok, detail)
     finally:
         m._geetest_v4_class, m.MOCK_MODE = orig_cls, orig_mock
 
