@@ -560,6 +560,40 @@ def test_slide_browser_helpers():
         and abs(track[-1][0] - 120.0) <= 6.0,
         f"len={len(track)} last={track[-1] if track else None}",
     )
+    class FakeMouse:
+        def __init__(self):
+            self.moves = []
+            self.clicks = []
+
+        def move(self, x, y, steps=1):
+            self.moves.append((float(x), float(y)))
+
+        def down(self):
+            self.clicks.append("down")
+
+        def up(self):
+            self.clicks.append("up")
+
+    class FakePage:
+        def __init__(self):
+            self.mouse = FakeMouse()
+
+    fake_page = FakePage()
+    orig_sleep = time.sleep
+    time.sleep = lambda _seconds: None
+    try:
+        slide_browser._human_scan(fake_page)
+        slide_browser._click_human(fake_page, {"x": 500, "y": 400, "width": 40, "height": 40})
+    finally:
+        time.sleep = orig_sleep
+    check(
+        "雷达点击前有人性化扫视与多步接近",
+        len(fake_page.mouse.moves) >= 20
+        and fake_page.mouse.clicks == ["down", "up"]
+        and all(0 <= x <= 1280 and 0 <= y <= 900 for x, y in fake_page.mouse.moves)
+        and any(x > 200 and y > 100 for x, y in fake_page.mouse.moves),
+        f"moves={len(fake_page.mouse.moves)} clicks={fake_page.mouse.clicks}",
+    )
     ua = slide_browser._browser_user_agent(type("B", (), {"version": "142.0.6000.1"})())
     check(
         "无头 UA 使用实际 Chromium 主版本",

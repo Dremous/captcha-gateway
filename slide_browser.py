@@ -291,12 +291,16 @@ def _human_track(distance: float) -> list[list[float]]:
     return track
 
 
-def _approach(page, tx: float, ty: float) -> None:
-    """把光标分多步移到滑块附近，避免瞬移式出现。"""
-    start_x = max(2.0, min(1276.0, tx + random.uniform(-180, 180)))
-    start_y = max(2.0, min(896.0, ty + random.uniform(-120, 120)))
-    page.mouse.move(start_x, start_y)
-    steps = random.randint(8, 16)
+def _move_with_ease(
+    page,
+    start_x: float,
+    start_y: float,
+    tx: float,
+    ty: float,
+    *,
+    steps: int | None = None,
+) -> None:
+    steps = steps or random.randint(8, 16)
     for i in range(1, steps + 1):
         p = i / steps
         e = 1 - (1 - p) ** 2
@@ -307,6 +311,48 @@ def _approach(page, tx: float, ty: float) -> None:
         )
         time.sleep(random.uniform(0.008, 0.025))
     page.mouse.move(tx, ty, steps=1)
+
+
+def _approach(page, tx: float, ty: float) -> None:
+    """把光标分多步移到目标附近，避免瞬移式出现。"""
+    start_x = max(2.0, min(1276.0, tx + random.uniform(-180, 180)))
+    start_y = max(2.0, min(896.0, ty + random.uniform(-120, 120)))
+    _move_with_ease(page, start_x, start_y, tx, ty)
+
+
+def _human_scan(page) -> None:
+    """点击前在验证码区域内缓慢移动几次，模拟用户先观察页面。"""
+    x, y = 0.0, 0.0
+    first_x = random.uniform(160.0, 420.0)
+    first_y = random.uniform(90.0, 300.0)
+    _move_with_ease(page, x, y, first_x, first_y, steps=random.randint(10, 18))
+    x, y = first_x, first_y
+    time.sleep(random.uniform(0.12, 0.3))
+    for _ in range(random.randint(2, 3)):
+        nx = max(8.0, min(1272.0, x + random.uniform(-220.0, 260.0)))
+        ny = max(8.0, min(892.0, y + random.uniform(-120.0, 160.0)))
+        _move_with_ease(page, x, y, nx, ny, steps=random.randint(8, 16))
+        x, y = nx, ny
+        time.sleep(random.uniform(0.12, 0.35))
+
+
+def _click_human(page, box: dict) -> None:
+    """移动到目标按钮并带停顿点击，替代 locator.click 的瞬移点击。"""
+    tx = box["x"] + box["width"] / 2
+    ty = box["y"] + box["height"] / 2
+    _approach(page, tx, ty)
+    for _ in range(random.randint(2, 4)):
+        page.mouse.move(
+            tx + random.uniform(-1.2, 1.2),
+            ty + random.uniform(-1.2, 1.2),
+            steps=1,
+        )
+        time.sleep(random.uniform(0.06, 0.18))
+    page.mouse.move(tx, ty, steps=1)
+    time.sleep(random.uniform(0.08, 0.16))
+    page.mouse.down()
+    time.sleep(random.uniform(0.06, 0.14))
+    page.mouse.up()
 
 
 def _shape_match_ok(info: dict) -> bool:
@@ -517,7 +563,12 @@ class _BrowserSession:
             btn = page.locator(".geetest_radar_btn")
             if btn.count() > 0:
                 try:
-                    btn.first.click(timeout=5000)
+                    box = btn.first.bounding_box()
+                    if box:
+                        _human_scan(page)
+                        _click_human(page, box)
+                    else:
+                        btn.first.click(timeout=5000)
                 except Exception:
                     pass
 
@@ -606,13 +657,13 @@ class _BrowserSession:
             sx = box["x"] + box["width"] / 2
             sy = box["y"] + box["height"] / 2
             _approach(page, sx, sy)
-            for _ in range(random.randint(6, 10)):
+            for _ in range(random.randint(3, 5)):
                 page.mouse.move(
                     sx + random.uniform(-1.5, 1.5),
                     sy + random.uniform(-1.5, 1.5),
                     steps=1,
                 )
-                time.sleep(random.uniform(0.18, 0.4))
+                time.sleep(random.uniform(0.12, 0.3))
             page.mouse.move(sx, sy, steps=1)
             time.sleep(random.uniform(0.1, 0.2))
             page.mouse.down()
