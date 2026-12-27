@@ -9,7 +9,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React%2018%20%2B%20Vite-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 
-**基于「自定义打码接口规范」的开源验证码适配服务**
+**统一极验 v3 / v4 验证码求解接口的开源适配服务**
 
 同一个 `GET /solve` 接口同时支持极验三代（v3）与四代（v4），按 `version` 参数分流，并内置 WebUI 管理后台、API Key 分发和自助申请。
 
