@@ -575,26 +575,76 @@ def test_slide_browser_helpers():
         def up(self):
             self.clicks.append("up")
 
-    class FakePage:
-        def __init__(self):
-            self.mouse = FakeMouse()
-
-    fake_page = FakePage()
+    fake_mouse = FakeMouse()
     orig_sleep = time.sleep
     time.sleep = lambda _seconds: None
     try:
-        slide_browser._human_scan(fake_page)
-        slide_browser._click_human(fake_page, {"x": 500, "y": 400, "width": 40, "height": 40})
+        slide_browser._human_scan(fake_mouse)
+        slide_browser._click_human(fake_mouse, {"x": 500, "y": 400, "width": 40, "height": 40})
     finally:
         time.sleep = orig_sleep
     check(
         "雷达点击前有人性化扫视与多步接近",
-        len(fake_page.mouse.moves) >= 20
-        and fake_page.mouse.clicks == ["down", "up"]
-        and all(0 <= x <= 1280 and 0 <= y <= 900 for x, y in fake_page.mouse.moves)
-        and any(x > 200 and y > 100 for x, y in fake_page.mouse.moves),
-        f"moves={len(fake_page.mouse.moves)} clicks={fake_page.mouse.clicks}",
+        len(fake_mouse.moves) >= 20
+        and fake_mouse.clicks == ["down", "up"]
+        and all(0 <= x <= 1280 and 0 <= y <= 900 for x, y in fake_mouse.moves)
+        and any(x > 200 and y > 100 for x, y in fake_mouse.moves),
+        f"moves={len(fake_mouse.moves)} clicks={fake_mouse.clicks}",
     )
+
+    old_backend = os.environ.get("PLAYWRIGHT_MOUSE_BACKEND")
+    old_ensure_display = slide_browser._ensure_virtual_display
+    old_subprocess_run = slide_browser.subprocess.run
+    xdo_calls = []
+
+    class FakeCompleted:
+        def __init__(self, stdout="", returncode=0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.returncode = returncode
+
+    def fake_subprocess_run(cmd, **kwargs):
+        xdo_calls.append((cmd, kwargs))
+        if "getmouselocation" in cmd:
+            return FakeCompleted(stdout="X=113\nY=327\nSCREEN=0\n")
+        return FakeCompleted()
+
+    try:
+        slide_browser._ensure_virtual_display = lambda: ":99"
+        os.environ["PLAYWRIGHT_MOUSE_BACKEND"] = "auto"
+        auto_runtime = slide_browser._resolve_mouse_runtime()
+        os.environ["PLAYWRIGHT_MOUSE_BACKEND"] = "cdp"
+        cdp_runtime = slide_browser._resolve_mouse_runtime()
+        slide_browser.subprocess.run = fake_subprocess_run
+        xdo_mouse = slide_browser._XdotoolMouse(":99", offset_x=10, offset_y=20)
+        pos = xdo_mouse.position()
+        xdo_mouse.move(100.4, 200.6)
+        xdo_mouse.down()
+        xdo_mouse.up()
+        check(
+            "虚拟显示自动选择 xdotool 并可用环境变量切回 CDP",
+            auto_runtime == ("xdotool", ":99") and cdp_runtime == ("cdp", None),
+            f"auto={auto_runtime} cdp={cdp_runtime}",
+        )
+        check(
+            "xdotool 鼠标按页面偏移换算屏幕坐标并发送系统事件",
+            pos == (103.0, 307.0)
+            and [cmd for cmd, _ in xdo_calls] == [
+                ["xdotool", "getmouselocation", "--shell"],
+                ["xdotool", "mousemove", "110", "221"],
+                ["xdotool", "mousedown", "1"],
+                ["xdotool", "mouseup", "1"],
+            ]
+            and all(kwargs.get("env", {}).get("DISPLAY") == ":99" for _, kwargs in xdo_calls),
+            str([cmd for cmd, _ in xdo_calls]),
+        )
+    finally:
+        slide_browser._ensure_virtual_display = old_ensure_display
+        slide_browser.subprocess.run = old_subprocess_run
+        if old_backend is None:
+            os.environ.pop("PLAYWRIGHT_MOUSE_BACKEND", None)
+        else:
+            os.environ["PLAYWRIGHT_MOUSE_BACKEND"] = old_backend
     ua = slide_browser._browser_user_agent(type("B", (), {"version": "142.0.6000.1"})())
     check(
         "无头 UA 使用实际 Chromium 主版本",
@@ -717,6 +767,9 @@ def test_playwright_browser_reuse():
     def fake_sync_playwright():
         return FakeManager()
 
+    old_backend = os.environ.get("PLAYWRIGHT_MOUSE_BACKEND")
+    os.environ["PLAYWRIGHT_MOUSE_BACKEND"] = "cdp"
+    old_resolve_runtime = slide_browser._resolve_mouse_runtime
     try:
         slide_browser.shutdown_browser_worker(wait=True)
         slide_browser._playwright_available = True
@@ -792,11 +845,30 @@ def test_playwright_browser_reuse():
             and browsers[2].close_count == 0,
             f"r4={r4.get('stage')} r5={r5.get('stage')} browsers={len(browsers)}",
         )
+        slide_browser._resolve_mouse_runtime = lambda: ("xdotool", ":99")
+        r6 = slide_browser.solve_slide_with_playwright("gt-6", "ch-6")
+        xdo_launch = launch_kwargs_list[-1]
+        xdo_args = xdo_launch.get("args", [])
+        check(
+            "xdotool 模式在 Xvfb 中有头 kiosk 启动并标记鼠标后端",
+            r6.get("stage") == "not_ready"
+            and r6.get("mouse_backend") == "xdotool"
+            and "--kiosk" in xdo_args
+            and "--headless=new" not in xdo_args
+            and xdo_launch.get("headless") is False
+            and xdo_launch.get("env", {}).get("DISPLAY") == ":99",
+            f"r6={r6} launch={xdo_launch}",
+        )
     finally:
+        slide_browser._resolve_mouse_runtime = old_resolve_runtime
         slide_browser.shutdown_browser_worker(wait=True)
         slide_browser._playwright_available = old_available
         slide_browser._sync_playwright = old_sync
         slide_browser._playwright_ready_cache = old_ready
+        if old_backend is None:
+            os.environ.pop("PLAYWRIGHT_MOUSE_BACKEND", None)
+        else:
+            os.environ["PLAYWRIGHT_MOUSE_BACKEND"] = old_backend
 
 async def test_blocking_pool():
     pool = BlockingPool(max_workers=1, thread_name_prefix="test-blocking")

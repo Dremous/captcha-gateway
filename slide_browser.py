@@ -1,8 +1,8 @@
 """可选的 Playwright 滑块兜底求解器。
 
-默认启用（SLIDE_PLAYWRIGHT_FALLBACK=1），默认镜像已安装 Playwright 与 Chromium。
-仅在 v3 滑块协议求解失败或返回空 validate 时，由浏览器加载极验官方 JS
-生成 w 参数，再用 canvas 缺口/拼图块形状匹配和拟人拖动完成验证。
+默认启用（SLIDE_PLAYWRIGHT_FALLBACK=1），默认镜像已安装 Playwright、Chromium、
+Xvfb 与 xdotool。仅在 v3 滑块协议求解失败或返回空 validate 时，由浏览器加载
+极验官方 JS 生成 w 参数，再用 canvas 缺口/拼图块形状匹配和拟人拖动完成验证。
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import json
 import os
 import random
 import shutil
+import subprocess
 import threading
 import time
 
@@ -292,7 +293,7 @@ def _human_track(distance: float) -> list[list[float]]:
 
 
 def _move_with_ease(
-    page,
+    mouse,
     start_x: float,
     start_y: float,
     tx: float,
@@ -304,55 +305,256 @@ def _move_with_ease(
     for i in range(1, steps + 1):
         p = i / steps
         e = 1 - (1 - p) ** 2
-        page.mouse.move(
+        mouse.move(
             start_x + (tx - start_x) * e + random.uniform(-1.5, 1.5),
             start_y + (ty - start_y) * e + random.uniform(-1.5, 1.5),
             steps=1,
         )
         time.sleep(random.uniform(0.008, 0.025))
-    page.mouse.move(tx, ty, steps=1)
+    mouse.move(tx, ty, steps=1)
 
 
-def _approach(page, tx: float, ty: float) -> None:
+def _approach(mouse, tx: float, ty: float) -> None:
     """把光标分多步移到目标附近，避免瞬移式出现。"""
     start_x = max(2.0, min(1276.0, tx + random.uniform(-180, 180)))
     start_y = max(2.0, min(896.0, ty + random.uniform(-120, 120)))
-    _move_with_ease(page, start_x, start_y, tx, ty)
+    _move_with_ease(mouse, start_x, start_y, tx, ty)
 
 
-def _human_scan(page) -> None:
+def _human_scan(mouse) -> None:
     """点击前在验证码区域内缓慢移动几次，模拟用户先观察页面。"""
     x, y = 0.0, 0.0
+    if hasattr(mouse, "position"):
+        try:
+            x, y = mouse.position()
+        except Exception:
+            x, y = 0.0, 0.0
+    x = max(0.0, min(1279.0, float(x)))
+    y = max(0.0, min(899.0, float(y)))
     first_x = random.uniform(160.0, 420.0)
     first_y = random.uniform(90.0, 300.0)
-    _move_with_ease(page, x, y, first_x, first_y, steps=random.randint(10, 18))
+    _move_with_ease(mouse, x, y, first_x, first_y, steps=random.randint(10, 18))
+    first_x = max(2.0, min(1276.0, first_x))
+    first_y = max(2.0, min(896.0, first_y))
     x, y = first_x, first_y
     time.sleep(random.uniform(0.12, 0.3))
     for _ in range(random.randint(2, 3)):
         nx = max(8.0, min(1272.0, x + random.uniform(-220.0, 260.0)))
         ny = max(8.0, min(892.0, y + random.uniform(-120.0, 160.0)))
-        _move_with_ease(page, x, y, nx, ny, steps=random.randint(8, 16))
+        _move_with_ease(mouse, x, y, nx, ny, steps=random.randint(8, 16))
         x, y = nx, ny
         time.sleep(random.uniform(0.12, 0.35))
 
 
-def _click_human(page, box: dict) -> None:
+def _click_human(mouse, box: dict) -> None:
     """移动到目标按钮并带停顿点击，替代 locator.click 的瞬移点击。"""
     tx = box["x"] + box["width"] / 2
     ty = box["y"] + box["height"] / 2
-    _approach(page, tx, ty)
+    _approach(mouse, tx, ty)
     for _ in range(random.randint(2, 4)):
-        page.mouse.move(
+        mouse.move(
             tx + random.uniform(-1.2, 1.2),
             ty + random.uniform(-1.2, 1.2),
             steps=1,
         )
         time.sleep(random.uniform(0.06, 0.18))
-    page.mouse.move(tx, ty, steps=1)
+    mouse.move(tx, ty, steps=1)
     time.sleep(random.uniform(0.08, 0.16))
-    page.mouse.down()
+    mouse.down()
     time.sleep(random.uniform(0.06, 0.14))
-    page.mouse.up()
+    mouse.up()
+
+
+def _display_usable(display: str) -> bool:
+    env = dict(os.environ)
+    env["DISPLAY"] = display
+    try:
+        completed = subprocess.run(
+            ["xdotool", "getmouselocation"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            check=False,
+        )
+        return completed.returncode == 0
+    except Exception:
+        return False
+
+
+_xvfb_lock = threading.Lock()
+_xvfb_process = None
+_xvfb_display: str | None = None
+
+
+def _stop_virtual_display() -> None:
+    global _xvfb_process, _xvfb_display
+    with _xvfb_lock:
+        proc, _xvfb_process = _xvfb_process, None
+        _xvfb_display = None
+    if proc is not None:
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except Exception:
+                    proc.kill()
+        except Exception:
+            pass
+
+
+def _ensure_virtual_display() -> str | None:
+    """启动或复用 Xvfb 虚拟显示；缺少 Xvfb/xdotool 时返回 None。"""
+    global _xvfb_process, _xvfb_display
+    if not (shutil.which("Xvfb") and shutil.which("xdotool")):
+        return None
+    existing = os.getenv("DISPLAY", "").strip()
+    if existing and _display_usable(existing):
+        return existing
+    with _xvfb_lock:
+        if _xvfb_process is not None and _xvfb_process.poll() is None and _xvfb_display:
+            return _xvfb_display
+        for num in range(99, 110):
+            display = f":{num}"
+            socket_path = f"/tmp/.X11-unix/X{num}"
+            if os.path.exists(socket_path):
+                if _display_usable(display):
+                    _xvfb_display = display
+                    return display
+                continue
+            try:
+                proc = subprocess.Popen(
+                    [
+                        "Xvfb",
+                        display,
+                        "-screen",
+                        "0",
+                        "1280x900x24",
+                        "-nolisten",
+                        "tcp",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except Exception:
+                continue
+            for _ in range(50):
+                if proc.poll() is not None:
+                    break
+                if os.path.exists(socket_path) and _display_usable(display):
+                    _xvfb_process = proc
+                    _xvfb_display = display
+                    return display
+                time.sleep(0.1)
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except Exception:
+                    proc.kill()
+    return None
+
+
+def _resolve_mouse_runtime() -> tuple[str, str | None]:
+    """选择鼠标输入后端：镜像内默认使用 Xvfb + xdotool 系统级事件。"""
+    mode = os.getenv("PLAYWRIGHT_MOUSE_BACKEND", "auto").strip().lower()
+    if mode in ("cdp", "playwright"):
+        return "cdp", None
+    if mode not in ("", "auto", "xdotool", "system"):
+        return "cdp", None
+    display = _ensure_virtual_display()
+    if display:
+        return "xdotool", display
+    return "cdp", None
+
+
+class _XdotoolMouse:
+    """通过 xdotool 向 Xvfb 中的有头 Chromium 发送系统级鼠标事件。"""
+
+    def __init__(self, display: str, offset_x: float = 0.0, offset_y: float = 0.0):
+        self._env = dict(os.environ)
+        self._env["DISPLAY"] = display
+        self._offset_x = float(offset_x)
+        self._offset_y = float(offset_y)
+        self._x = 0.0
+        self._y = 0.0
+
+    def _run(self, *args, timeout: float = 5) -> str:
+        command = ["xdotool", *[str(arg) for arg in args]]
+        try:
+            completed = subprocess.run(
+                command,
+                env=self._env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except Exception as exc:
+            raise RuntimeError(f"xdotool 执行失败: {type(exc).__name__}: {exc}") from exc
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            raise RuntimeError(f"xdotool 失败({completed.returncode}): {detail}")
+        return completed.stdout or ""
+
+    def position(self) -> tuple[float, float]:
+        output = self._run("getmouselocation", "--shell")
+        values = {}
+        for line in output.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                values[key.strip()] = value.strip()
+        if "X" in values and "Y" in values:
+            self._x = float(values["X"]) - self._offset_x
+            self._y = float(values["Y"]) - self._offset_y
+        return self._x, self._y
+
+    def move(self, x: float, y: float, steps: int = 1) -> None:
+        del steps
+        self._x = float(x)
+        self._y = float(y)
+        self._run(
+            "mousemove",
+            int(round(self._offset_x + self._x)),
+            int(round(self._offset_y + self._y)),
+        )
+
+    def down(self) -> None:
+        self._run("mousedown", "1")
+
+    def up(self) -> None:
+        self._run("mouseup", "1")
+
+
+def _page_screen_origin(page) -> tuple[float, float]:
+    """计算页面视口左上角在 Xvfb 屏幕中的物理像素坐标。"""
+    info = page.evaluate(
+        """() => {
+          const sx = Number(window.screenX ?? window.screenLeft ?? 0);
+          const sy = Number(window.screenY ?? window.screenTop ?? 0);
+          const ow = Number(window.outerWidth || 0);
+          const oh = Number(window.outerHeight || 0);
+          const iw = Number(window.innerWidth || 0);
+          const ih = Number(window.innerHeight || 0);
+          const dpr = Number(window.devicePixelRatio || 1);
+          return {
+            x: Math.round((sx + Math.max(0, ow - iw) / 2) * dpr),
+            y: Math.round((sy + Math.max(0, oh - ih)) * dpr),
+          };
+        }"""
+    )
+    if not isinstance(info, dict):
+        return 0.0, 0.0
+    return float(info.get("x") or 0.0), float(info.get("y") or 0.0)
+
+
+def _create_mouse(page, backend: str, display: str | None = None):
+    if backend == "xdotool" and display:
+        offset_x, offset_y = _page_screen_origin(page)
+        return _XdotoolMouse(display, offset_x, offset_y)
+    return page.mouse
 
 
 def _shape_match_ok(info: dict) -> bool:
@@ -408,6 +610,7 @@ def _empty_result() -> dict:
         "detect": {},
         "slider_moved": None,
         "solver": "playwright",
+        "mouse_backend": "cdp",
         "challenge_expired": False,
     }
 
@@ -443,7 +646,7 @@ class _BrowserSession:
         self._pw_manager = None
         self._pw = None
         self._browser = None
-        self._launch_key: tuple[bool, str] | None = None
+        self._launch_key: tuple[bool, str, str] | None = None
 
     def _close_browser(self) -> None:
         browser, self._browser = self._browser, None
@@ -464,8 +667,13 @@ class _BrowserSession:
             except Exception:
                 pass
 
-    def _ensure_browser(self, headless: bool, executable_path: str | None):
-        key = (bool(headless), executable_path or "")
+    def _ensure_browser(
+        self,
+        headless: bool,
+        executable_path: str | None,
+        display: str | None = None,
+    ):
+        key = (bool(headless), executable_path or "", display or "")
         browser = self._browser
         if browser is not None:
             connected = True
@@ -487,11 +695,18 @@ class _BrowserSession:
         if headless:
             # 新版无头模式：不显示窗口，同时避免旧 headless 暴露 HeadlessChrome UA。
             launch_args.append("--headless=new")
+        elif display:
+            # Xvfb 下使用全屏 kiosk 窗口，避免浏览器工具栏造成视口坐标偏移。
+            launch_args.extend(["--kiosk", "--window-position=0,0", "--window-size=1280,900"])
         launch_kwargs: dict = {
             "headless": False,
             "args": launch_args,
             "ignore_default_args": ["--enable-automation"],
         }
+        if display:
+            launch_env = dict(os.environ)
+            launch_env["DISPLAY"] = display
+            launch_kwargs["env"] = launch_env
         if executable_path:
             launch_kwargs["executable_path"] = executable_path
         try:
@@ -513,7 +728,12 @@ class _BrowserSession:
         timeout_ms: int,
         executable_path: str | None,
     ) -> dict:
-        browser = self._ensure_browser(headless, executable_path)
+        mouse_backend, display = _resolve_mouse_runtime()
+        if mouse_backend == "xdotool":
+            # 系统级鼠标事件需要 Xvfb 中的有头 Chromium，忽略无头默认值。
+            headless = False
+        result["mouse_backend"] = mouse_backend
+        browser = self._ensure_browser(headless, executable_path, display)
         ctx = None
         try:
             ctx_kwargs: dict = {
@@ -559,14 +779,15 @@ class _BrowserSession:
                 result.update({"stage": "not_ready", "error": "验证码组件未就绪"})
                 return result
 
+            mouse = _create_mouse(page, mouse_backend, display)
             result["stage"] = "click_radar"
             btn = page.locator(".geetest_radar_btn")
             if btn.count() > 0:
                 try:
                     box = btn.first.bounding_box()
                     if box:
-                        _human_scan(page)
-                        _click_human(page, box)
+                        _human_scan(mouse)
+                        _click_human(mouse, box)
                     else:
                         btn.first.click(timeout=5000)
                 except Exception:
@@ -656,27 +877,27 @@ class _BrowserSession:
                 return result
             sx = box["x"] + box["width"] / 2
             sy = box["y"] + box["height"] / 2
-            _approach(page, sx, sy)
+            _approach(mouse, sx, sy)
             for _ in range(random.randint(3, 5)):
-                page.mouse.move(
+                mouse.move(
                     sx + random.uniform(-1.5, 1.5),
                     sy + random.uniform(-1.5, 1.5),
                     steps=1,
                 )
                 time.sleep(random.uniform(0.12, 0.3))
-            page.mouse.move(sx, sy, steps=1)
+            mouse.move(sx, sy, steps=1)
             time.sleep(random.uniform(0.1, 0.2))
-            page.mouse.down()
+            mouse.down()
             time.sleep(random.uniform(0.08, 0.16))
             last_t = 0.0
             for x, dy, t in _human_track(distance):
-                page.mouse.move(sx + x, sy + dy, steps=1)
+                mouse.move(sx + x, sy + dy, steps=1)
                 dt = t - last_t
                 last_t = t
                 if dt > 0:
                     time.sleep(dt)
             time.sleep(random.uniform(0.08, 0.18))
-            page.mouse.up()
+            mouse.up()
 
             try:
                 box2 = page.locator(".geetest_slider_button").first.bounding_box()
@@ -774,16 +995,16 @@ def shutdown_browser_worker(*, wait: bool = True, timeout: float = 5.0) -> None:
     with _browser_executor_lock:
         executor = _browser_executor
         _browser_executor = None
-    if executor is None:
-        return
-    try:
-        executor.submit(_close_browser_in_worker).result(timeout=timeout)
-    except Exception:
-        pass
-    try:
-        executor.shutdown(wait=wait, cancel_futures=True)
-    except Exception:
-        pass
+    if executor is not None:
+        try:
+            executor.submit(_close_browser_in_worker).result(timeout=timeout)
+        except Exception:
+            pass
+        try:
+            executor.shutdown(wait=wait, cancel_futures=True)
+        except Exception:
+            pass
+    _stop_virtual_display()
 
 
 atexit.register(shutdown_browser_worker, wait=False, timeout=3.0)

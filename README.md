@@ -403,12 +403,13 @@ X-API-Key: <你的Key>
 </details>
 
 <details>
-<summary><b>Playwright 滑块兜底</b>（7 项）</summary>
+<summary><b>Playwright 滑块兜底</b>（8 项）</summary>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `SLIDE_PLAYWRIGHT_FALLBACK` | `1` | v3 滑块 Playwright 浏览器兜底开关，默认开启；`0` 关闭。默认镜像已安装 Playwright/Chromium；`gtlv` 协议失败或返回空 validate 时触发 |
-| `PLAYWRIGHT_HEADLESS` | `1` | Playwright 浏览器是否无头运行；`1` 无头，`0` 显示窗口（仅调试） |
+| `PLAYWRIGHT_MOUSE_BACKEND` | `auto` | 鼠标输入后端：`auto` 在镜像内自动启用 `Xvfb + xdotool` 系统级鼠标；`xdotool` 强制启用；`cdp` 使用 Playwright/CDP 合成鼠标（无 Xvfb 环境会自动回退 `cdp`） |
+| `PLAYWRIGHT_HEADLESS` | `1` | `cdp` 模式下是否无头运行；系统级 `xdotool` 模式会忽略该值并在 Xvfb 中有头运行，需无头时请同时设置 `PLAYWRIGHT_MOUSE_BACKEND=cdp` |
 | `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 滑块单次兜底超时（秒） |
 | `PLAYWRIGHT_CHROMIUM_PATH` | 空 | 自定义 Chromium/Chrome 可执行文件路径；留空自动探测 |
 | `PLAYWRIGHT_LOADER_JS` | `https://static.geetest.com/static/js/gt.0.4.9.js` | 浏览器兜底加载的极验加载器 JS 地址 |
@@ -557,7 +558,9 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 
 - 仅在 v3 题型为 `slide`、且 `gtlv` 协议求解失败或返回空 `validate` 时触发
 - 浏览器通过真实 HTTP 源加载极验官方 JS 生成 `w`，使用 canvas 缺口/拼图块轮廓掩码匹配定位目标并模拟拖动，读取 `getValidate()`
-- 默认使用新版无头模式（`--headless=new`）并按实际 Chromium 主版本生成普通 UA，避免旧无头 UA、自动化启动标记和过度指纹伪装触发异常流程
+- 默认在镜像内用 `Xvfb` 虚拟显示运行有头 Chromium，并通过 `xdotool` 发送系统级鼠标移动/按下/抬起事件（`PLAYWRIGHT_MOUSE_BACKEND=auto`）；主机缺少 `Xvfb`/`xdotool` 时自动回退新版无头 CDP 模式（`--headless=new`）
+- 无头 CDP 模式按实际 Chromium 主版本生成普通 UA，避免旧无头 UA、自动化启动标记和过度指纹伪装触发异常流程
+- 兜底结果包含 `mouse_backend` 字段（`xdotool` 或 `cdp`），便于确认真实请求使用的鼠标后端
 - 首次触发时启动 Chromium 并常驻复用，每次兜底只新建/关闭独立 context 与 page；浏览器断开或操作异常时自动重启
 - 内置缺口检测详情（`detect`）与拖动位移自检（`slider_moved`），便于区分坐标识别错误和行为校验失败；同一 challenge 失败后不重试，交由调用方重新获取 challenge
 - `PLAYWRIGHT_LOADER_JS`、`PLAYWRIGHT_CORE_JS`、`PLAYWRIGHT_API_SERVER` 可配置；极验 JS 地址和 `api_server` 与具体站点相关，接入前请用真实滑块验证
