@@ -505,18 +505,65 @@ def test_async_logging():
         storage.delete_api_key(record["id"])
 
 
+def test_slide_browser_helpers():
+    check(
+        "缺口检测包含拼图块轮廓掩码匹配",
+        "geetest_canvas_slice" in slide_browser._DETECT_JS
+        and "holeMask" in slide_browser._DETECT_JS
+        and "matchX" in slide_browser._DETECT_JS,
+    )
+    track = slide_browser._human_track(120.0)
+    times = [p[2] for p in track]
+    check(
+        "拟人轨迹非空、时间递增且落点接近目标",
+        bool(track)
+        and len(track) <= 1600
+        and all(t > 0 for t in times)
+        and all(b > a for a, b in zip(times, times[1:]))
+        and abs(track[-1][0] - 120.0) <= 6.0,
+        f"len={len(track)} last={track[-1] if track else None}",
+    )
+    ua = slide_browser._browser_user_agent(type("B", (), {"version": "142.0.6000.1"})())
+    check(
+        "无头 UA 使用实际 Chromium 主版本",
+        "Chrome/142.0.0.0" in ua and "HeadlessChrome" not in ua,
+        ua,
+    )
+
+
 def test_playwright_browser_reuse():
     old_available = slide_browser._playwright_available
     old_sync = slide_browser._sync_playwright
     old_ready = slide_browser._playwright_ready_cache
     main_thread = threading.get_ident()
     launch_threads = []
+    launch_kwargs_list = []
     context_threads = []
+    context_kwargs_list = []
+    page_requests = []
     browsers = []
     managers = []
 
+    class FakeRoute:
+        def __init__(self):
+            self.fulfilled = None
+
+        def fulfill(self, **kwargs):
+            self.fulfilled = kwargs
+
     class FakePage:
-        def set_content(self, html, wait_until=None, timeout=None):
+        def __init__(self):
+            self.routes = []
+
+        def route(self, pattern, handler):
+            self.routes.append((pattern, handler))
+
+        def goto(self, url, wait_until=None, timeout=None):
+            for pattern, handler in self.routes:
+                if pattern == f"{slide_browser.PAGE_ORIGIN}/**":
+                    route = FakeRoute()
+                    handler(route)
+                    page_requests.append((url, route.fulfilled))
             return None
 
         def wait_for_function(self, script, timeout=None):
@@ -529,14 +576,18 @@ def test_playwright_browser_reuse():
             raise AssertionError("not reached")
 
     class FakeContext:
-        def __init__(self, browser):
+        def __init__(self, browser, kwargs):
             self.browser = browser
+            self.kwargs = kwargs
+            self.init_scripts = []
             self.closed = False
+            context_kwargs_list.append(kwargs)
 
         def add_init_script(self, script):
-            context_threads.append(threading.get_ident())
+            self.init_scripts.append(script)
 
         def new_page(self):
+            context_threads.append(threading.get_ident())
             if self.browser.fail_next_context:
                 self.browser.fail_next_context = False
                 raise RuntimeError("simulated browser crash")
@@ -546,6 +597,8 @@ def test_playwright_browser_reuse():
             self.closed = True
 
     class FakeBrowser:
+        version = "131.0.0.0"
+
         def __init__(self):
             self.connected = True
             self.close_count = 0
@@ -556,7 +609,7 @@ def test_playwright_browser_reuse():
             return self.connected
 
         def new_context(self, **kwargs):
-            ctx = FakeContext(self)
+            ctx = FakeContext(self, kwargs)
             self.contexts.append(ctx)
             return ctx
 
@@ -567,6 +620,7 @@ def test_playwright_browser_reuse():
     class FakeChromium:
         def launch(self, **kwargs):
             launch_threads.append(threading.get_ident())
+            launch_kwargs_list.append(kwargs)
             browser = FakeBrowser()
             browsers.append(browser)
             return browser
@@ -608,6 +662,35 @@ def test_playwright_browser_reuse():
             f"browsers={len(browsers)} stages={r1.get('stage')},{r2.get('stage')}",
         )
         check(
+            "Playwright 兜底用真实 HTTP 源加载页面",
+            len(page_requests) == 2
+            and all(url == f"{slide_browser.PAGE_ORIGIN}/" for url, _ in page_requests)
+            and all(
+                body and body.get("status") == 200 and "new_captcha: true" in body.get("body", "")
+                for _, body in page_requests
+            ),
+            str(page_requests)[:300],
+        )
+        launch_kwargs = launch_kwargs_list[0]
+        launched_args = launch_kwargs.get("args", [])
+        check(
+            "Playwright 使用新版无头并去除自动化启动标记",
+            launch_kwargs.get("headless") is False
+            and "--headless=new" in launched_args
+            and launch_kwargs.get("ignore_default_args") == ["--enable-automation"]
+            and "--disable-gpu" not in launched_args
+            and "--disable-software-rasterizer" not in launched_args
+            and not any(a.startswith("--js-flags") for a in launched_args),
+            str(launch_kwargs),
+        )
+        check(
+            "无头上下文 UA 与实际 Chromium 版本一致且不再注入伪造脚本",
+            "Chrome/131.0.0.0" in context_kwargs_list[0].get("user_agent", "")
+            and "HeadlessChrome" not in context_kwargs_list[0].get("user_agent", "")
+            and all(not ctx.init_scripts for ctx in browsers[0].contexts),
+            str(context_kwargs_list[0]),
+        )
+        check(
             "Playwright 对象始终在专用工作线程中调用",
             len(managers) == 1
             and launch_threads[0] != main_thread
@@ -642,7 +725,6 @@ def test_playwright_browser_reuse():
         slide_browser._playwright_available = old_available
         slide_browser._sync_playwright = old_sync
         slide_browser._playwright_ready_cache = old_ready
-
 
 async def test_blocking_pool():
     pool = BlockingPool(max_workers=1, thread_name_prefix="test-blocking")
@@ -944,6 +1026,7 @@ async def run():
     test_grid_details_race()
     test_access_200_log_filter()
     test_clip_lazy_text()
+    test_slide_browser_helpers()
     test_playwright_browser_reuse()
     test_async_logging()
     await test_blocking_pool()

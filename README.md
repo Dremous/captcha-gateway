@@ -556,8 +556,10 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 ```
 
 - 仅在 v3 题型为 `slide`、且 `gtlv` 协议求解失败或返回空 `validate` 时触发
-- 浏览器加载极验官方 JS 生成 `w`，通过 canvas 像素差定位缺口并模拟拖动，读取 `getValidate()`
+- 浏览器通过真实 HTTP 源加载极验官方 JS 生成 `w`，使用 canvas 缺口/拼图块轮廓掩码匹配定位目标并模拟拖动，读取 `getValidate()`
+- 默认使用新版无头模式（`--headless=new`）并按实际 Chromium 主版本生成普通 UA，避免旧无头 UA、自动化启动标记和过度指纹伪装触发异常流程
 - 首次触发时启动 Chromium 并常驻复用，每次兜底只新建/关闭独立 context 与 page；浏览器断开或操作异常时自动重启
+- 内置缺口检测详情（`detect`）与拖动位移自检（`slider_moved`），便于区分坐标识别错误和行为校验失败；同一 challenge 失败后不重试，交由调用方重新获取 challenge
 - `PLAYWRIGHT_LOADER_JS`、`PLAYWRIGHT_CORE_JS`、`PLAYWRIGHT_API_SERVER` 可配置；极验 JS 地址和 `api_server` 与具体站点相关，接入前请用真实滑块验证
 - 兜底也失败时，`/solve` 返回 `50001`，`error_stage`、`captcha_type=slide`、`challenge_expired`、`solver=playwright` 会标明失败阶段
 - 可设置 `SLIDE_PLAYWRIGHT_FALLBACK=0` 关闭兜底；Compose 默认未列出上述 Playwright 变量，需要在 Compose 中关闭或调整时自行加入 `environment`
