@@ -140,6 +140,12 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 rm -rf webui_dist && cp -r webui/dist webui_dist
 
+# v3 固定依赖 Playwright + Chromium（Docker 镜像已内置）
+pip install playwright
+playwright install --with-deps chromium
+# 如需镜像默认的 Xvfb + xdotool 系统级鼠标后端（缺失时自动回退 CDP）：
+# apt-get install -y xvfb xdotool
+
 # 可选但推荐：提前下载九宫格模型并预计算文本向量；
 # 不执行会回退 gtlv 经典点选
 python grid_solver.py --prepare \
@@ -223,12 +229,12 @@ X-API-Key: <你的Key>
   | `error_stage` | `load` 取图/初始化、`recognize` 本地识别、`verify` 向极验提交校验、`timeout` 总超时、`unsupported` 不支持的题型、`unknown` 未知 |
   | `captcha_type` | `click` 点选、`nine` 九宫格、`slide` 滑块、`v4` 极验四代、`space` 3D 空间点选等 |
   | `challenge_expired` | 本次失败是否可能已消耗 challenge，`true` 时客户端必须重新获取验证码 |
-  | `solver` | 本次使用的求解器，如 `grid`、`gtlv`、`playwright`、`wulu`、`mock` |
+  | `solver` | 本次使用的求解器：`playwright`（v3）、`wulu`（v4）、`none`（不支持的题型）或 `mock`（模拟模式） |
 
   这些字段同时写入打码记录，可在管理后台「打码记录」中查看。
 - 同一来源 IP 在时间窗内连续提交无效 API Key 超过阈值后，接口返回 `429 / 42901` 和 `Retry-After`；被前置限流的请求不再写入错误日志
 - 管理后台登录接口连续输错密码超过阈值后返回 `429` 和 `Retry-After`，按 IP 独立计数，登录成功后清空失败计数
-- 内核内部重试次数：v3 换图/换 challenge 3 次，v4 `resolve(retry=3)`
+- 重试策略：v3 单次请求内不重试，失败统一返回 `50001`，调用方遇到 `50001`（包括滑块风控 `error_113`）需重新获取 `gt + challenge` 后再发起请求；v4 使用 `resolve(retry=3)`
 
 <details>
 <summary><b>展开查看完整错误码表（10 项）</b></summary>
@@ -436,7 +442,7 @@ X-API-Key: <你的Key>
 </details>
 
 <details>
-<summary><b>网络、Mock 与调试</b>（4 项）</summary>
+<summary><b>网络、Mock 与调试</b>（5 项）</summary>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
@@ -444,6 +450,7 @@ X-API-Key: <你的Key>
 | `SSL_CERT_FILE` | 空 | 标准 CA 证书环境变量，作为 `TLS_CA_CERT` 的回退 |
 | `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测和联调 |
 | `MOCK_DELAY` | `0` | Mock 模式下每次识别延迟（秒） |
+| `V4_CAPTURE_DIR` | 空 | v4 `phrase`/`word` 调试样本保存目录；设置后失败样本（背景图、题图、尝试记录 JSON）会落盘，留空关闭 |
 
 </details>
 
@@ -580,7 +587,7 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 - v4 的 `icon` 优先走方向资源匹配；遇到未知题目 MD5 或方向漏检时自动回退 `similarity` 相似度定位（依赖公开 `yolo-icon` 模型），回退也失败才返回 `50001`、`error_stage=recognize`，错误信息以 `v4 icon unavailable:` 开头。
 - v4 的 `nine` 需要可用的 `nine.onnx` 模型：可通过 `WULU_NINE_MODEL_PATH` 挂载合法获取的模型，或设置 `HF_TOKEN` 让内核从上游下载；模型文件 401/403/404、下载超时或连接失败时返回 `50001`、`error_stage=load`、`solver=wulu`，错误信息以 `v4 nine model unavailable:` 开头（不再误报 `unknown`）。
 - `wreq 0.13+` 的 `Response.bytes()` 可能返回 `memoryview`；兼容层会将 v4 资源响应统一转换为 `bytes`，避免 `svg_icon` / `voice` 等题型出现 `decode` 或 `ctype` 错误。
-- v3 的 `nine` 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；`pic_type=icon` 的方向题优先用提示箭头 + 8 方向检测求解（首次使用会从公开仓库 `wulu007/gt` 下载方向模型并缓存到 `WULU_CACHE_DIR`，默认 `/app/model-cache`，可用 `WULU_ICON_MODEL_PATH` 指定本地模型），失败自动回退 `gtlv` 经典点选；点选答案记录沿用 `gtlv` 的 `x_y` 编码。验证失败会如实返回非 0 码。
+- v3 的 `nine` 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；`pic_type=icon` 的方向题优先用提示箭头 + 8 方向检测求解（首次使用会从公开仓库 `wulu007/gt` 下载方向模型并缓存到 `WULU_CACHE_DIR`，默认 `/app/model-cache`，可用 `WULU_ICON_MODEL_PATH` 指定本地模型；方向检测置信度下限固定为 `0.35`，不通过环境变量调整），失败自动回退 `gtlv` 经典点选；点选答案记录沿用 `gtlv` 的 `x_y` 编码。验证失败会如实返回非 0 码。
 - 单机内存有限时请调低 `MAX_CONCURRENCY`。
 
 ---
