@@ -197,6 +197,21 @@ def _write_outcome(capture_dir: Path | None, payload: dict) -> None:
         log.warning("写入样本结果失败 dir=%s err=%s", capture_dir, exc)
 
 
+def _write_slide_capture(capture_dir: Path | None, client) -> None:
+    """保存 Playwright 滑块诊断信息（距离、匹配度、鼠标后端等）。"""
+    if capture_dir is None or client is None:
+        return
+    detail = getattr(client, "last_slide_result", None)
+    if not isinstance(detail, dict):
+        return
+    try:
+        (capture_dir / "slide.json").write_text(
+            json.dumps(detail, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except OSError as exc:
+        log.warning("写入滑块诊断失败 dir=%s err=%s", capture_dir, exc)
+
+
 class _CapturingClickSolver:
     """临时调试：保存实际送进 gtlv 点选模型的验证码图片及每次求解结果。"""
 
@@ -404,6 +419,7 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
                 "solver": failure.solver,
             },
         )
+        _write_slide_capture(capture_dir, client)
         if isinstance(exc, SolveFailure):
             raise
         raise failure from exc
@@ -416,6 +432,7 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
                 "error_stage": "verify",
             },
         )
+        _write_slide_capture(capture_dir, client)
         raise SolveFailure(
             "kernel returned empty validate",
             stage="verify",
@@ -439,6 +456,7 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
             "validate": result.validate,
         },
     )
+    _write_slide_capture(capture_dir, client)
     # 滑动流程会换发新 challenge，必须返回 result.challenge 而非请求原值
     return {"challenge": result.challenge or challenge, "validate": result.validate}
 

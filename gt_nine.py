@@ -136,6 +136,7 @@ class NineAwareClient(Client):
         self.last_captcha_type: str | None = None
         self.last_solver: str | None = None
         self.last_challenge_expired = False
+        self.last_slide_result: dict | None = None
 
     def _remember_pic(self, data: dict) -> None:
         pic = data.get("pic")
@@ -171,10 +172,26 @@ class NineAwareClient(Client):
         self.last_solver = "playwright"
         self.last_stage = "load"
         self.last_challenge_expired = False
+        self.last_slide_result = None
         result = await run_blocking(
             solve_v3_with_playwright, gt, challenge, solver
         )
         captcha_type = str(result.get("captcha_type") or "")
+        if captcha_type == "slide":
+            detect = result.get("detect")
+            detect = detect if isinstance(detect, dict) else {}
+            self.last_slide_result = {
+                "success": bool(result.get("success")),
+                "stage": result.get("stage"),
+                "error": str(result.get("error") or ""),
+                "distance": result.get("distance"),
+                "slider_moved": result.get("slider_moved"),
+                "matchScore": detect.get("matchScore"),
+                "mouse_backend": result.get("mouse_backend"),
+                "challenge_expired": bool(result.get("challenge_expired")),
+                "captcha_type": "slide",
+                "detect": detect,
+            }
         if captcha_type == "space" or result.get("stage") == "unsupported":
             self.last_captcha_type = captcha_type or "space"
             self.last_stage = "unsupported"

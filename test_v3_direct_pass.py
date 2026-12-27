@@ -234,6 +234,10 @@ async def case_slide_playwright_primary():
                 "stage": "success",
                 "captcha_type": "slide",
                 "solver": "playwright",
+                "distance": 128.0,
+                "slider_moved": 128.0,
+                "mouse_backend": "xdotool",
+                "detect": {"matchScore": 0.995},
             }
 
         slide_browser.solve_v3_with_playwright = fake_pw_ok
@@ -249,6 +253,7 @@ async def case_slide_playwright_primary():
             client._slide_validate = fake_slide_validate
             result = await client.solve("gt-abc", "challenge-4b")
             solver_label = client.last_solver
+            slide_summary = client.last_slide_result
         check(
             "开启 Playwright 时由浏览器统一求解，不做 gtlv HTTP 预检",
             result.challenge == "pw-challenge-new"
@@ -260,6 +265,16 @@ async def case_slide_playwright_primary():
             and http.calls == [],
             f"{result!r} pw={pw_calls} gtlv={gtlv_calls} http={http.calls}",
         )
+        check(
+            "Playwright 滑块成功时记录 last_slide_result 诊断",
+            isinstance(slide_summary, dict)
+            and slide_summary.get("distance") == 128.0
+            and slide_summary.get("slider_moved") == 128.0
+            and slide_summary.get("matchScore") == 0.995
+            and slide_summary.get("mouse_backend") == "xdotool"
+            and slide_summary.get("stage") == "success",
+            str(slide_summary),
+        )
 
         # Playwright 失败时不回退 gtlv，并保留结构化阶段
         slide_browser.solve_v3_with_playwright = lambda gt, challenge, solver=None: {
@@ -268,6 +283,10 @@ async def case_slide_playwright_primary():
             "error": "drag mismatch",
             "captcha_type": "slide",
             "challenge_expired": True,
+            "distance": 150.0,
+            "slider_moved": 150.0,
+            "mouse_backend": "xdotool",
+            "detect": {"matchScore": 0.998},
         }
         http2 = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "slide"}})
         async with NineAwareClient(
@@ -290,6 +309,16 @@ async def case_slide_playwright_primary():
             and gtlv_calls == []
             and http2.calls == [],
             repr(raised),
+        )
+        check(
+            "Playwright 滑块失败时保留诊断信息",
+            client.last_slide_result is not None
+            and client.last_slide_result.get("stage") == "verify_failed"
+            and client.last_slide_result.get("distance") == 150.0
+            and client.last_slide_result.get("slider_moved") == 150.0
+            and client.last_slide_result.get("matchScore") == 0.998
+            and "drag mismatch" in client.last_slide_result.get("error", ""),
+            str(client.last_slide_result),
         )
     finally:
         slide_browser.solve_v3_with_playwright = orig_solve

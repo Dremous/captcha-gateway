@@ -545,6 +545,7 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 | `download_XX.*` | `gtlv` 下载原图 |
 | `click_XX.*` | 实际送入点选模型的图片 |
 | `click_XX.json` | 检测/指派结果 |
+| `slide.json` | Playwright 滑块诊断信息：`distance`、`slider_moved`、`matchScore`、`mouse_backend`、`stage`、`error` 等，成功与失败均记录 |
 | `outcome.json` | 最终成功或失败原因 |
 
 调试完成后去掉 `CAPTURE_DIR` 即可关闭。项目中的 `docker-compose.yml` 与 `docker-compose.image.yml` 已预留 `CAPTURE_DIR` 和 `./captures:/app/captures` 挂载，设置 `CAPTURE_DIR=/app/captures` 后重新创建容器即可启用。

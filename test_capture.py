@@ -125,6 +125,33 @@ def run():
             str(rec2),
         )
 
+        class FakeSlideClient:
+            last_slide_result = {
+                "success": False,
+                "stage": "verify_failed",
+                "error": "error_113",
+                "distance": 128.0,
+                "slider_moved": 128.0,
+                "matchScore": 0.995,
+                "mouse_backend": "xdotool",
+                "challenge_expired": True,
+            }
+
+        m._write_slide_capture(d, FakeSlideClient())
+        slide_rec = json.loads((d / "slide.json").read_text(encoding="utf-8"))
+        check(
+            "滑块诊断写入 slide.json",
+            slide_rec.get("distance") == 128.0
+            and slide_rec.get("slider_moved") == 128.0
+            and slide_rec.get("matchScore") == 0.995
+            and slide_rec.get("mouse_backend") == "xdotool"
+            and slide_rec.get("stage") == "verify_failed"
+            and slide_rec.get("error") == "error_113",
+            str(slide_rec),
+        )
+        m._write_slide_capture(d, object())
+        check("非滑块客户端不写 slide.json", slide_rec.get("captcha_type", "unset") == "unset")
+
         m._write_outcome(d, {"ok": False, "error": "boom"})
         out = json.loads((d / "outcome.json").read_text(encoding="utf-8"))
         check("outcome.json 写入", out.get("ok") is False and out.get("error") == "boom")
