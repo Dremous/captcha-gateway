@@ -1,13 +1,11 @@
 """v3 登录验证码分支回归测试：不加载模型、不发真实网络请求。
 
 覆盖：
-- 开启 Playwright 时仅用 ajax.php 探测题型，slide 直接进浏览器且不请求 get.php；
-- ajax 探测失败或返回未知类型时回退旧流程；
 - ajax.php 返回 result="success" 时直接返回 validate（不再抛不支持的题型）；
 - result="success" 但缺少 validate 时报协议错误；
 - result="click" 且图片为 pic_type="space" 时快速报错，不调用求解器；
 - click 分支按 gtlv 原流程委派；
-- slide 分支关闭 Playwright 时走 gtlv；
+- slide 分支开启 Playwright 时直接走浏览器，关闭时才委派 gtlv；
 - 未知 result 仍抛 UnsupportedCaptchaTypeError。
 """
 
@@ -22,11 +20,7 @@ from errors import SolveFailure
 from gtlv import ProtocolError, UnsupportedCaptchaTypeError
 from gtlv.client import Validation
 
-from gt_nine import (
-    NineAwareClient,
-    SpaceCaptchaUnsupportedError,
-    V3_TYPE_PROBE_URL,
-)
+from gt_nine import NineAwareClient, SpaceCaptchaUnsupportedError
 
 PASS, FAIL = 0, 0
 
@@ -77,7 +71,6 @@ class RecordingSolver:
 CS_URL = "https://api.geetest.com/get.php"
 AJAX_URL = "http://api.geevisit.com/ajax.php"
 IMAGE_URL = "http://api.geevisit.com/get.php"
-PROBE_URL = V3_TYPE_PROBE_URL
 CS_DATA = {"c": [1, 2, 3, 4], "s": "abcd"}
 
 
@@ -88,11 +81,8 @@ def paths(http: FakeHttp) -> list[str]:
 async def case_direct_pass():
     http = FakeHttp(
         {
-            PROBE_URL: {
-                "result": "success",
-                "validate": "auto-validate-123",
-                "score": 1,
-            },
+            CS_URL: CS_DATA,
+            AJAX_URL: {"result": "success", "validate": "auto-validate-123", "score": 1},
         }
     )
     solver = RecordingSolver()
@@ -110,15 +100,14 @@ async def case_direct_pass():
     )
     check("直接通过时不调用求解器", not solver.called)
     check(
-        "直接通过只请求一次 ajax.php 探测且带 lang=zh-cn",
-        paths(http) == ["/ajax.php"]
-        and http.calls[0][1].get("lang") == "zh-cn",
+        "直接通过只请求 c/s 与 ajax.php",
+        paths(http) == ["/get.php", "/ajax.php"],
         str(http.calls),
     )
 
 
 async def case_success_without_validate():
-    http = FakeHttp({PROBE_URL: {"result": "success"}})
+    http = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "success"}})
     raised = None
     async with NineAwareClient(
         click_solver=RecordingSolver(), http_client=http, max_attempts=1, verify_delay=0
@@ -137,8 +126,8 @@ async def case_success_without_validate():
 async def case_space_fast_fail():
     http = FakeHttp(
         {
-            PROBE_URL: {"result": "click"},
             CS_URL: CS_DATA,
+            AJAX_URL: {"result": "click"},
             IMAGE_URL: {
                 "pic_type": "space",
                 "pic": "/nerualpic/space/demo.jpg",
@@ -163,19 +152,14 @@ async def case_space_fast_fail():
     )
     check("space 不调用求解器", not solver.called)
     check(
-        "space 只请求 ajax 探测、c/s、图片配置三次",
-        paths(http) == ["/ajax.php", "/get.php", "/get.php"],
+        "space 只请求 c/s、ajax、图片配置三次",
+        paths(http) == ["/get.php", "/ajax.php", "/get.php"],
         str(paths(http)),
     )
 
 
 async def case_click_delegates():
-    http = FakeHttp(
-        {
-            PROBE_URL: {"result": "click"},
-            CS_URL: CS_DATA,
-        }
-    )
+    http = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "click"}})
     calls = []
     async with NineAwareClient(
         click_solver=object(), http_client=http, max_attempts=1, verify_delay=0
@@ -195,11 +179,6 @@ async def case_click_delegates():
         and calls[0][0] == "gt-abc"
         and calls[0][1] == "challenge-3",
         str(result),
-    )
-    check(
-        "click 分支在 ajax 探测之后仍请求 c/s",
-        paths(http) == ["/ajax.php", "/get.php"],
-        str(http.calls),
     )
 
 
@@ -253,7 +232,7 @@ async def case_slide_playwright_primary():
             }
 
         slide_browser.solve_slide_with_playwright = fake_pw_ok
-        http = FakeHttp({PROBE_URL: {"result": "slide"}})
+        http = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "slide"}})
         async with NineAwareClient(
             click_solver=object(), http_client=http, max_attempts=1, verify_delay=0
         ) as client:
@@ -275,11 +254,6 @@ async def case_slide_playwright_primary():
             and gtlv_calls == [],
             f"{result!r} pw={pw_calls} gtlv={gtlv_calls}",
         )
-        check(
-            "Playwright 滑块前只请求 ajax.php 探测，不请求 get.php",
-            paths(http) == ["/ajax.php"],
-            str(http.calls),
-        )
 
         # Playwright 失败时不回退 gtlv，并保留结构化阶段
         slide_browser.solve_slide_with_playwright = lambda gt, challenge: {
@@ -288,7 +262,7 @@ async def case_slide_playwright_primary():
             "error": "drag mismatch",
             "challenge_expired": True,
         }
-        http2 = FakeHttp({PROBE_URL: {"result": "slide"}})
+        http2 = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "slide"}})
         async with NineAwareClient(
             click_solver=object(), http_client=http2, max_attempts=1, verify_delay=0
         ) as client:
@@ -318,13 +292,7 @@ async def case_slide_playwright_primary():
 
 
 async def case_unknown_type():
-    http = FakeHttp(
-        {
-            PROBE_URL: {"result": "maze"},
-            CS_URL: CS_DATA,
-            AJAX_URL: {"result": "maze"},
-        }
-    )
+    http = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "maze"}})
     raised = None
     async with NineAwareClient(
         click_solver=object(), http_client=http, max_attempts=1, verify_delay=0
@@ -334,54 +302,10 @@ async def case_unknown_type():
         except UnsupportedCaptchaTypeError as exc:
             raised = exc
     check(
-        "未知 result 回退旧流程后仍抛 UnsupportedCaptchaTypeError",
+        "未知 result 仍抛 UnsupportedCaptchaTypeError",
         raised is not None and raised.captcha_type == "maze",
         repr(raised),
     )
-    check(
-        "未知 result 回退旧流程请求顺序",
-        paths(http) == ["/ajax.php", "/get.php", "/ajax.php"],
-        str(http.calls),
-    )
-
-
-async def case_probe_failure_fallback():
-    old_fallback = os.environ.get("SLIDE_PLAYWRIGHT_FALLBACK")
-    orig_solve = slide_browser.solve_slide_with_playwright
-    os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "1"
-    try:
-        pw_calls = []
-
-        def fake_pw_ok(gt, challenge):
-            pw_calls.append((gt, challenge))
-            return {
-                "success": True,
-                "validate": "fallback-pw-validate",
-                "challenge": "fallback-pw-challenge",
-                "stage": "success",
-            }
-
-        slide_browser.solve_slide_with_playwright = fake_pw_ok
-        # 故意不提供 PROBE_URL，模拟 ajax 探测异常
-        http = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "slide"}})
-        async with NineAwareClient(
-            click_solver=object(), http_client=http, max_attempts=1, verify_delay=0
-        ) as client:
-            result = await client.solve("gt-abc", "challenge-6")
-        check(
-            "ajax 探测异常时回退旧流程并仍可走 Playwright",
-            result.validate == "fallback-pw-validate"
-            and result.challenge == "fallback-pw-challenge"
-            and pw_calls == [("gt-abc", "challenge-6")]
-            and paths(http) == ["/ajax.php", "/get.php", "/ajax.php"],
-            f"{result!r} pw={pw_calls} calls={http.calls}",
-        )
-    finally:
-        slide_browser.solve_slide_with_playwright = orig_solve
-        if old_fallback is None:
-            os.environ.pop("SLIDE_PLAYWRIGHT_FALLBACK", None)
-        else:
-            os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = old_fallback
 
 
 async def run_async():
@@ -392,7 +316,6 @@ async def run_async():
     await case_slide_delegates()
     await case_slide_playwright_primary()
     await case_unknown_type()
-    await case_probe_failure_fallback()
 
 
 def run():

@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import logging
 import time
 from typing import Any, Sequence
 
@@ -28,12 +27,6 @@ from gtlv.exceptions import ProtocolError, SolverRequiredError, UnsupportedCaptc
 
 from blocking import run_blocking
 from errors import SolveFailure
-
-log = logging.getLogger("captcha-server")
-
-# 仅探测题型、不携带 w 的 ajax 请求；Playwright 模式下必须在 get.php 之前调用，
-# 否则 get.php 会改变同一 challenge 的状态，导致浏览器初始化报 old challenge 或不出滑块。
-V3_TYPE_PROBE_URL = "https://api.geevisit.com/ajax.php"
 
 
 def _solver_label(solver: Any) -> str:
@@ -160,80 +153,12 @@ class NineAwareClient(Client):
                 "不支持的验证码题型 pic_type=space（3D 空间点选），请重新获取验证码"
             )
 
-    async def _probe_v3_type(
-        self, gt: str, challenge: str
-    ) -> tuple[str | None, dict | None]:
-        """只调用 ajax.php 探测题型；失败时返回 (None, None) 让调用方回退旧流程。"""
-        try:
-            data = await self._get_jsonp(
-                V3_TYPE_PROBE_URL,
-                {"gt": gt, "challenge": challenge, "lang": "zh-cn"},
-            )
-        except Exception as exc:
-            log.warning("v3 ajax type probe failed; falling back to legacy flow: %s", exc)
-            return None, None
-        result = data.get("result")
-        if isinstance(result, str) and result:
-            return result, data
-        return None, data
-
-    def _success_validation(self, data: dict, gt: str, challenge: str) -> Validation:
-        validate = data.get("validate")
-        if not isinstance(validate, str) or not validate:
-            self.last_stage = "verify"
-            self.last_captcha_type = "v3"
-            raise ProtocolError("ajax.php returned result=success without validate")
-        return Validation(gt, challenge, validate, "success")
-
-    async def _solve_click(self, gt: str, challenge: str) -> Validation:
-        self.last_captcha_type = "nine" if self.pic_type == "nine" else "click"
-        solver = await self._get_click_solver()
-        if solver is None:
-            self.last_stage = "unknown"
-            self.last_solver = "none"
-            raise SolverRequiredError("click captcha requires a Solver")
-        validate = await self._click_validate(gt, challenge, solver)
-        self.last_stage = "verify"
-        return Validation(gt, challenge, validate, "click")
-
-    async def _solve_slide_playwright(self, gt: str, challenge: str) -> Validation:
-        from slide_browser import map_result_stage, solve_slide_with_playwright
-
-        self.last_captcha_type = "slide"
-        self.last_solver = "playwright"
-        self.last_stage = "load"
-        self.last_challenge_expired = False
-        result = await run_blocking(solve_slide_with_playwright, gt, challenge)
-        if result.get("success") and result.get("validate"):
-            self.last_stage = "verify"
-            self.last_solver = "playwright"
-            return Validation(
-                gt,
-                result.get("challenge") or challenge,
-                result["validate"],
-                "slide",
-            )
-        stage, expired = map_result_stage(str(result.get("stage") or "unknown"))
-        self.last_stage = stage
-        self.last_challenge_expired = expired
-        detail = result.get("error") or "unknown error"
-        raise SolveFailure(
-            f"playwright slide failed: {detail}",
-            stage=stage,
-            captcha_type="slide",
-            challenge_expired=expired,
-            solver="playwright",
-        )
-
     async def solve(self, gt: str, challenge: str) -> Validation:
         """求解一组 v3 challenge。
 
         极验对低风险会话可能直接返回 ``result="success"`` + ``validate``
         （无需图片交互）；gtlv 0.1.6 只认 click / slide，这里先处理该分支，
         click / slide 仍完全复用 gtlv 原有流程。
-
-        Playwright 模式先只用 ajax.php 探测题型：若为 slide 直接进入浏览器，
-        避免 get.php 预检使同一 challenge 在 Playwright 页面中失效。
         """
         if not gt or not challenge:
             raise ValueError("gt and challenge must not be empty")
@@ -241,18 +166,6 @@ class NineAwareClient(Client):
         self.last_captcha_type = None
         self.last_solver = "gtlv"
         self.last_challenge_expired = False
-        from slide_browser import slide_fallback_enabled
-
-        if slide_fallback_enabled():
-            probe_type, probe_data = await self._probe_v3_type(gt, challenge)
-            if probe_type == "slide":
-                return await self._solve_slide_playwright(gt, challenge)
-            if probe_type == "success":
-                return self._success_validation(probe_data or {}, gt, challenge)
-            if probe_type == "click":
-                await self._get_cs(gt, challenge)
-                return await self._solve_click(gt, challenge)
-
         await self._get_cs(gt, challenge)
         data = await self._get_jsonp(
             self.visit_base_url + "/ajax.php",
@@ -260,14 +173,62 @@ class NineAwareClient(Client):
         )
         captcha_type = data.get("result")
         if captcha_type == "success":
-            return self._success_validation(data, gt, challenge)
+            validate = data.get("validate")
+            if not isinstance(validate, str) or not validate:
+                self.last_stage = "verify"
+                self.last_captcha_type = "v3"
+                raise ProtocolError("ajax.php returned result=success without validate")
+            return Validation(gt, challenge, validate, "success")
         if captcha_type == "click":
-            return await self._solve_click(gt, challenge)
+            self.last_captcha_type = "nine" if self.pic_type == "nine" else "click"
+            solver = await self._get_click_solver()
+            if solver is None:
+                self.last_stage = "unknown"
+                self.last_solver = "none"
+                raise SolverRequiredError("click captcha requires a Solver")
+            validate = await self._click_validate(gt, challenge, solver)
+            self.last_stage = "verify"
+            return Validation(gt, challenge, validate, "click")
         if captcha_type == "slide":
-            if slide_fallback_enabled():
-                return await self._solve_slide_playwright(gt, challenge)
-
             self.last_captcha_type = "slide"
+            from slide_browser import (
+                map_result_stage,
+                slide_fallback_enabled,
+                solve_slide_with_playwright,
+            )
+
+            # 开启 Playwright 时直接作为 v3 滑块首选：gtlv 先走 _slide_validate
+            # 会在失败时消耗 challenge，随后浏览器回退只能拿到 old challenge。
+            if slide_fallback_enabled():
+                self.last_solver = "playwright"
+                self.last_stage = "load"
+                self.last_challenge_expired = False
+                result = await run_blocking(
+                    solve_slide_with_playwright, gt, challenge
+                )
+                if result.get("success") and result.get("validate"):
+                    self.last_stage = "verify"
+                    self.last_solver = "playwright"
+                    return Validation(
+                        gt,
+                        result.get("challenge") or challenge,
+                        result["validate"],
+                        "slide",
+                    )
+                stage, expired = map_result_stage(
+                    str(result.get("stage") or "unknown")
+                )
+                self.last_stage = stage
+                self.last_challenge_expired = expired
+                detail = result.get("error") or "unknown error"
+                raise SolveFailure(
+                    f"playwright slide failed: {detail}",
+                    stage=stage,
+                    captcha_type="slide",
+                    challenge_expired=expired,
+                    solver="playwright",
+                )
+
             self.last_solver = "gtlv"
             self.last_stage = "load"
             try:

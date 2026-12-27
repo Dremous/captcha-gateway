@@ -48,7 +48,7 @@
 
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
-| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 经典点选走 `gtlv`；开启 `SLIDE_PLAYWRIGHT_FALLBACK` 时先只请求 `ajax.php` 探测题型，确认 `slide` 后直接由 Playwright 求解（不在浏览器前请求 `get.php`，避免 challenge 被预检改变状态），关闭开关时走 `gtlv`；3×3 实景图片九宫格（`pic_type=nine`）由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案并携带 `pic` 校验 |
+| v3 | [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 经典点选走 `gtlv`；滑块在开启 `SLIDE_PLAYWRIGHT_FALLBACK` 时直接由 Playwright 求解（避免 gtlv 先消耗 challenge 导致 `old challenge`），关闭开关时走 `gtlv`；3×3 实景图片九宫格（`pic_type=nine`）由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案并携带 `pic` 校验 |
 | v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python；已实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed`；`svg_icon` / `voice` 已做 `wreq 0.13+` 的 `memoryview` 兼容；`icon` 依赖上游方向资源、`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 明确不支持 |
 
 <a id="architecture"></a>
@@ -71,7 +71,7 @@ flowchart LR
     Gateway --> Pages["/ · /admin · /apply"]
 ```
 
-- **v3 调用链**：`gtlv` 负责协议与经典题型；遇到九宫格交给本地 CLIP 求解器；开启 `SLIDE_PLAYWRIGHT_FALLBACK=1`（默认）时先只通过 `ajax.php` 探测题型，`slide` 直接交给 Playwright 求解（不在浏览器前请求 `get.php`），设为 `0` 时改走 `gtlv`。
+- **v3 调用链**：`gtlv` 负责协议与经典题型；遇到九宫格交给本地 CLIP 求解器；滑块在 `SLIDE_PLAYWRIGHT_FALLBACK=1`（默认）时直接交给 Playwright 求解，设为 `0` 时改走 `gtlv`。
 - **v4 调用链**：由 `wulu-geetest-bypass` 统一求解，首次使用时会自动下载所需模型（国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）；`canvas` / `pencil` / `space` 在入口直接返回 `error_stage=unsupported`，不消耗上游验证码。
 - **数据面**：API Key、打码记录、错误日志和系统设置保存在 SQLite；管理后台通过 `/api/admin/*` 访问，自助申请走 `/api/public/*`。
 
@@ -566,7 +566,7 @@ docker run -d --name captcha-gateway -p 8000:8000 \
   captcha-gateway:slim
 ```
 
-- 开启时 v3 滑块先只调用 `ajax.php` 探测题型（带 `lang=zh-cn`），确认 `slide` 后直接使用 Playwright；不再先调用 `get.php` 或 gtlv 的 `_slide_validate`，避免预检改变 challenge 状态导致 `old challenge`/`error_02` 或不出现滑块；探测异常时自动回退旧流程
+- 开启时 v3 滑块直接使用 Playwright，不再先调用 gtlv 的 `_slide_validate`；避免 gtlv 协议失败消耗 challenge 后浏览器回退收到 `old challenge`/`error_02`
 - 仅在 `SLIDE_PLAYWRIGHT_FALLBACK=0` 时才走 gtlv 原生滑块流程；关闭浏览器安装时可配合关闭开关使用轻量镜像
 - 浏览器通过真实 HTTP 源加载极验官方 JS 生成 `w`，使用 canvas 缺口/拼图块轮廓掩码匹配定位目标并模拟拖动，读取 `getValidate()`
 - 默认在镜像内用 `Xvfb` 虚拟显示运行有头 Chromium，并通过 `xdotool` 发送系统级鼠标移动/按下/抬起事件（`PLAYWRIGHT_MOUSE_BACKEND=auto`）；主机缺少 `Xvfb`/`xdotool` 时自动回退新版无头 CDP 模式（`--headless=new`）
