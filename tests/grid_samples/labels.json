@@ -25,6 +25,22 @@
     ]
   },
   {
+    "file": "083810_click_01.jpg",
+    "prompt": "hat",
+    "matches": [
+      0
+    ]
+  },
+  {
+    "file": "083816_click_01.jpg",
+    "prompt": "kangaroo",
+    "matches": [
+      3,
+      5,
+      8
+    ]
+  },
+  {
     "file": "091003_click_01.jpg",
     "prompt": "drill",
     "matches": [
