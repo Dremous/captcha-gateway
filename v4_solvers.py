@@ -1,13 +1,21 @@
 """v4 上游求解器兜底封装。
 
-- phrase：定位阈值兜底 + OCR 预处理重试 + 结构化日志
+- phrase：定位阈值兜底 + OCR 候选字/多尺度重试 + 离线四字词表辅助语序
+- word：候选检测置信度逐级兜底 + 放大/对比度变体重试 + 结构化日志
 - icon：方向资源 MD5 未知时回退相似度模型（locate + Siamese）
 """
 
 from __future__ import annotations
 
+import itertools
+import json
 import logging
+import os
 import re
+import time
+import uuid
+from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -15,11 +23,64 @@ import numpy as np
 log = logging.getLogger("captcha_gateway.v4_solvers")
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_PHRASE_LEXICON_FILE = Path(__file__).with_name("v4_phrase_lexicon.txt")
+
+
+def _save_debug_sample(
+    kind: str,
+    bg: bytes | np.ndarray,
+    ques: list[bytes] | None = None,
+    info: dict | None = None,
+) -> Path | None:
+    """可选调试：设置 V4_CAPTURE_DIR 时保存失败样本（背景/题图/元信息）。"""
+    root = os.getenv("V4_CAPTURE_DIR", "").strip()
+    if not root:
+        return None
+    try:
+        target = Path(root) / f"{time.strftime('%Y%m%d-%H%M%S')}_{kind}_{uuid.uuid4().hex[:8]}"
+        target.mkdir(parents=True, exist_ok=False)
+        if isinstance(bg, (bytes, bytearray)):
+            (target / f"{kind}_bg.jpg").write_bytes(bytes(bg))
+        else:
+            ok, buf = cv2.imencode(".png", bg)
+            if ok:
+                (target / f"{kind}_bg.png").write_bytes(buf.tobytes())
+        for idx, item in enumerate(ques or []):
+            if isinstance(item, (bytes, bytearray)):
+                (target / f"{kind}_q{idx}.img").write_bytes(bytes(item))
+            elif isinstance(item, np.ndarray):
+                ok, buf = cv2.imencode(".png", item)
+                if ok:
+                    (target / f"{kind}_q{idx}.png").write_bytes(buf.tobytes())
+        (target / "meta.json").write_text(
+            json.dumps({"kind": kind, "info": info or {}}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        log.info("v4 debug sample saved: %s", target)
+        return target
+    except Exception as exc:
+        log.warning("v4 debug sample save failed: %s", exc)
+        return None
 
 
 def _first_cjk(text: object) -> str:
     match = _CJK_RE.search(str(text or ""))
     return match.group(0) if match else ""
+
+
+@lru_cache(maxsize=1)
+def _phrase_lexicon() -> frozenset[str]:
+    """离线四字词表，用于在 OCR 候选组合/语序模型结果之间做选择。"""
+    words: set[str] = set()
+    try:
+        with _PHRASE_LEXICON_FILE.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                word = line.strip()
+                if len(word) == 4 and all(_CJK_RE.fullmatch(ch) for ch in word):
+                    words.add(word)
+    except OSError as exc:
+        log.warning("v4 phrase lexicon unavailable: %s", exc)
+    return frozenset(words)
 
 
 def _ocr_variants(crop: np.ndarray) -> list[np.ndarray]:
@@ -48,8 +109,7 @@ def _ocr_variants(crop: np.ndarray) -> list[np.ndarray]:
     return variants
 
 
-def _recognize_phrase_chars(ps, img: np.ndarray, boxes: list[tuple]) -> tuple[list[str], list[float]]:
-    crops = [img[y : y + bh, x : x + bw] for x, y, bw, bh in boxes]
+def _phrase_primary_ocr(ps, crops: list[np.ndarray]) -> tuple[list[str], list[float]]:
     try:
         result = ps._ocr().recognize_txt(crops)
     except Exception as exc:
@@ -57,14 +117,82 @@ def _recognize_phrase_chars(ps, img: np.ndarray, boxes: list[tuple]) -> tuple[li
         result = None
     txts = list(getattr(result, "txts", None) or [])
     scores = list(getattr(result, "scores", None) or [])
-    chars = [""] * len(boxes)
-    confs = [0.0] * len(boxes)
-    for i in range(len(boxes)):
+    chars = [""] * len(crops)
+    confs = [0.0] * len(crops)
+    for i in range(len(crops)):
         raw = txts[i] if i < len(txts) else ""
         chars[i] = _first_cjk(raw)
         confs[i] = float(scores[i]) if i < len(scores) else 0.0
+    return chars, confs
 
-    # 空识别或低置信度时，对问题框做放大+白边 OCR 重试。
+
+def _phrase_ctc_candidates(ps, crops: list[np.ndarray], limit: int = 3) -> list[list[tuple[str, float]]]:
+    """从 RapidOCR 识别模型的 CTC 后验里取每个单字的 top-k 候选。
+
+    常规 ``recognize_txt`` 只返回 top1 文本，容易把形近字直接丢掉（例如 举/枚）。
+    这里复用同一识别模型，在单字峰值帧上取非 blank 的 top-k 字符，不增加模型加载。
+    """
+    result: list[list[tuple[str, float]]] = [[] for _ in crops]
+    try:
+        ocr = ps._ocr()
+        rec = ocr._load_rec_model()
+        sess = rec.session
+        ort_sess = getattr(sess, "session", sess)
+        input_name = sess.get_input_names()[0]
+        chars_table = rec.postprocess_op.character
+        img_h, img_w = int(rec.rec_image_shape[1]), int(rec.rec_image_shape[2])
+        valid = [(i, c) for i, c in enumerate(crops) if c is not None and c.size > 0]
+        if not valid:
+            return result
+        max_ratio = max(
+            img_w / img_h,
+            max(c.shape[1] / max(c.shape[0], 1) for _, c in valid),
+        )
+        blob = np.stack([rec.resize_norm_img(c, max_ratio) for _, c in valid]).astype(np.float32)
+        logits = np.asarray(ort_sess.run(None, {input_name: blob})[0], dtype=np.float32)
+        if logits.ndim == 3:
+            logits = logits - logits.max(axis=-1, keepdims=True)
+            probs = np.exp(logits)
+            probs /= np.maximum(probs.sum(axis=-1, keepdims=True), 1e-9)
+        else:
+            return result
+        for batch_idx, (crop_idx, _) in enumerate(valid):
+            seq = probs[batch_idx]
+            if seq.shape[1] <= 1:
+                continue
+            nonblank = seq[:, 1:]
+            peak = int(np.argmax(nonblank.sum(axis=1)))
+            row = nonblank[peak]
+            top = np.argsort(-row)[: max(1, limit)]
+            entries: list[tuple[str, float]] = []
+            for idx in top:
+                table_idx = int(idx) + 1
+                score = float(row[idx])
+                if table_idx >= len(chars_table) or score <= 0.01:
+                    continue
+                ch = _first_cjk(chars_table[table_idx])
+                if ch:
+                    entries.append((ch, score))
+            result[crop_idx] = entries
+    except Exception as exc:
+        log.debug("v4 phrase CTC candidate extraction unavailable: %s", exc)
+    return result
+
+
+def _recognize_phrase_candidates(
+    ps, img: np.ndarray, boxes: list[tuple]
+) -> tuple[list[str], list[float], list[list[tuple[str, float]]]]:
+    """返回主识别字、置信度，以及每个框的候选（主识别字优先，其次 CTC/重试候选）。"""
+    crops = [img[y : y + bh, x : x + bw] for x, y, bw, bh in boxes]
+    chars, confs = _phrase_primary_ocr(ps, crops)
+    candidate_maps: list[dict[str, float]] = []
+    for ch, conf in zip(chars, confs):
+        item: dict[str, float] = {}
+        if ch:
+            item[ch] = max(float(conf), 0.001)
+        candidate_maps.append(item)
+
+    # 低置信度/空识别时的放大+白边 OCR 重试（保持原有行为）。
     retry = [i for i, c in enumerate(chars) if not c or confs[i] < 0.75]
     if retry:
         variants: list[np.ndarray] = []
@@ -87,14 +215,66 @@ def _recognize_phrase_chars(ps, img: np.ndarray, boxes: list[tuple]) -> tuple[li
                 if not ch:
                     continue
                 sc = float(scores2[n]) if n < len(scores2) else 0.0
+                candidate_maps[owner][ch] = max(candidate_maps[owner].get(ch, 0.0), sc)
                 if not chars[owner] or sc > confs[owner]:
                     chars[owner] = ch
                     confs[owner] = sc
+
+    # 识别模型的 CTC 候选集合：即使 top1 置信度高，也保留第二候选用于纠错/词表选择。
+    ctc_candidates = _phrase_ctc_candidates(ps, crops)
+    for i, entries in enumerate(ctc_candidates):
+        for ch, sc in entries:
+            candidate_maps[i][ch] = max(candidate_maps[i].get(ch, 0.0), float(sc))
+
+    candidate_entries: list[list[tuple[str, float]]] = []
+    for i, ch in enumerate(chars):
+        ordered: list[tuple[str, float]] = []
+        if ch:
+            ordered.append((ch, max(candidate_maps[i].get(ch, confs[i]), 0.001)))
+        for alt, score in sorted(candidate_maps[i].items(), key=lambda item: -item[1]):
+            if all(alt != seen for seen, _ in ordered):
+                ordered.append((alt, max(float(score), 0.001)))
+            if len(ordered) >= 2:  # 每框最多比较 2 个候选，避免组合爆炸
+                break
+        candidate_entries.append(ordered)
+    return chars, confs, candidate_entries
+
+
+def _recognize_phrase_chars(ps, img: np.ndarray, boxes: list[tuple]) -> tuple[list[str], list[float]]:
+    """兼容旧调用：只返回主识别字与置信度。"""
+    chars, confs, _ = _recognize_phrase_candidates(ps, img, boxes)
     return chars, confs
 
 
+def _ranked_orders(ps, chars: list[str]) -> list[tuple[int, ...]]:
+    try:
+        ranked = ps._rank(chars)
+        out = [tuple(int(i) for i in perm) for perm in ranked]
+        return [p for p in out if len(p) == 4 and sorted(p) == [0, 1, 2, 3]]
+    except Exception:
+        return []
+
+
+def _best_lexicon_order(
+    ps, chars: list[str], lexicon: frozenset[str]
+) -> tuple[tuple[int, ...] | None, str | None, int]:
+    """在语序模型排列中优先找离线词表收录的合法四字短语。"""
+    ranked = _ranked_orders(ps, chars)
+    for idx, order in enumerate(ranked):
+        phrase = "".join(chars[i] for i in order)
+        if phrase in lexicon:
+            return order, phrase, idx
+    # 语序模型异常时仍可用词表给出候选语序。
+    if not ranked:
+        for idx, order in enumerate(itertools.permutations(range(4))):
+            phrase = "".join(chars[i] for i in order)
+            if phrase in lexicon:
+                return order, phrase, idx + 100
+    return None, None, -1
+
+
 def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
-    """v4 phrase 点选：定位/OCR 失败兜底，返回归一化点击坐标。"""
+    """v4 phrase 点选：定位/OCR/语序兜底，返回归一化点击坐标。"""
     from wulu_geetest_bypass_phrase import solver as ps
 
     img = cv2.imdecode(np.frombuffer(bg, np.uint8), cv2.IMREAD_COLOR)
@@ -114,43 +294,110 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
                 break
     if len(boxes) != 4:
         log.info("v4 phrase locate failed: boxes=%d", len(boxes))
+        _save_debug_sample("phrase", bg, info={"stage": "locate", "boxes": len(boxes)})
         return []
 
-    chars, confs = _recognize_phrase_chars(ps, img, boxes)
-    if any(not c for c in chars):
+    chars, confs, candidate_entries = _recognize_phrase_candidates(ps, img, boxes)
+    if any(not entries for entries in candidate_entries):
         log.info(
             "v4 phrase recognize incomplete: chars=%s confs=%s boxes=%d",
             chars,
             [round(c, 3) for c in confs],
             len(boxes),
         )
+        _save_debug_sample(
+            "phrase", bg, info={"stage": "recognize", "chars": chars, "confs": confs, "boxes": boxes}
+        )
+        return []
+    candidate_chars = [[ch for ch, _ in entries] for entries in candidate_entries]
+    candidate_scores = [dict(entries) for entries in candidate_entries]
+    # 主识别字缺失时用首个可用候选补齐（候选来自放大重试/CTC）。
+    chars = [
+        chars[i] if chars[i] else candidate_chars[i][0]
+        for i in range(4)
+    ]
+    confs = [candidate_scores[i].get(chars[i], confs[i]) for i in range(4)]
+
+    lexicon = _phrase_lexicon()
+    selected_chars = list(chars)
+    selected_confs = [candidate_scores[i].get(selected_chars[i], confs[i]) for i in range(4)]
+    lex_order, lex_phrase, selected_rank_idx = _best_lexicon_order(ps, selected_chars, lexicon)
+    selected_source = "primary"
+
+    # 只有当主识别字无法组成词表短语且存在替代候选时，才评估组合。
+    if lex_order is None and any(len(c) > 1 for c in candidate_chars):
+        best_score: tuple[int, float, int] | None = None
+        best = None
+        combos = list(itertools.product(*candidate_chars))
+        for combo in combos:
+            combo_chars = list(combo)
+            if combo_chars == list(chars):
+                continue
+            ocr_score = sum(candidate_scores[i].get(combo[i], 0.0) for i in range(4))
+            order, phrase, rank_idx = _best_lexicon_order(ps, combo_chars, lexicon)
+            if order is not None:
+                score = (1, ocr_score, -max(rank_idx, 0))
+            else:
+                score = (0, ocr_score, -1)
+            if best_score is None or score > best_score:
+                best_score = score
+                best = (combo_chars, order, phrase, rank_idx, ocr_score)
+        if best is not None and best_score is not None and best_score[0] == 1:
+            selected_chars, lex_order, lex_phrase, selected_rank_idx, _ = best
+            selected_confs = [
+                candidate_scores[i].get(selected_chars[i], 0.001) for i in range(4)
+            ]
+            selected_source = "lexicon"
+
+    # 最终语序：优先尊重上游已验证的 dict/pending 答案；若上游只是模型猜错，
+    # 则用词表选出的合法短语覆盖。
+    if lex_order is None:
+        lex_order, lex_phrase, selected_rank_idx = _best_lexicon_order(ps, selected_chars, lexicon)
+    upstream_order = None
+    try:
+        candidate_order = tuple(int(i) for i in ps._order(selected_chars))
+        if len(candidate_order) == 4 and sorted(candidate_order) == [0, 1, 2, 3]:
+            upstream_order = candidate_order
+    except Exception:
+        if lex_order is None:
+            log.exception("v4 phrase ordering failed: chars=%s", selected_chars)
+            _save_debug_sample(
+                "phrase", bg, info={"stage": "order", "chars": selected_chars, "candidates": candidate_chars}
+            )
+            return []
+    upstream_phrase = (
+        "".join(selected_chars[i] for i in upstream_order) if upstream_order is not None else None
+    )
+    if upstream_order is not None and (
+        lex_order is None or upstream_phrase in lexicon
+    ):
+        order = upstream_order
+    elif lex_order is not None:
+        order = lex_order
+    else:
+        log.info(
+            "v4 phrase ordering invalid: chars=%s order=%s",
+            selected_chars,
+            upstream_order,
+        )
+        _save_debug_sample(
+            "phrase", bg, info={"stage": "order_invalid", "chars": selected_chars, "order": upstream_order}
+        )
         return []
 
-    try:
-        order = tuple(int(i) for i in ps._order(chars))
-    except Exception:
-        log.exception("v4 phrase ordering failed: chars=%s", chars)
-        return []
-    if len(order) != 4 or sorted(order) != [0, 1, 2, 3]:
-        log.info("v4 phrase ordering invalid: chars=%s order=%s", chars, order)
-        return []
-
-    phrase = "".join(chars[i] for i in order)
-    try:
-        ranked = ps._rank(chars)
-        top2 = [
-            "".join(chars[i] for i in perm)
-            for perm in ranked[:2]
-        ]
-    except Exception:
-        top2 = []
+    phrase = "".join(selected_chars[i] for i in order)
+    ranked = _ranked_orders(ps, selected_chars)
+    top2 = ["".join(selected_chars[i] for i in perm) for perm in ranked[:2]]
     log.info(
-        "v4 phrase solved: chars=%s order=%s phrase=%s confs=%s top_candidates=%s",
-        chars,
+        "v4 phrase solved: chars=%s order=%s phrase=%s confs=%s source=%s lexicon_hit=%s top_candidates=%s candidates=%s",
+        selected_chars,
         order,
         phrase,
-        [round(c, 3) for c in confs],
+        [round(c, 3) for c in selected_confs],
+        selected_source,
+        phrase in lexicon,
         top2,
+        candidate_chars,
     )
 
     h, w = img.shape[:2]
@@ -159,6 +406,135 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
         x, y, bw, bh = boxes[i]
         clicks.append(((x + bw / 2) / w, (y + bh / 2) / h))
     return clicks
+
+
+def _word_make_variants(bg_img: np.ndarray) -> list[tuple[str, np.ndarray]]:
+    variants: list[tuple[str, np.ndarray]] = [("original", bg_img)]
+    try:
+        h, w = bg_img.shape[:2]
+        upscaled = cv2.resize(
+            bg_img,
+            (max(1, round(w * 1.5)), max(1, round(h * 1.5))),
+            interpolation=cv2.INTER_CUBIC,
+        )
+        variants.append(("upscaled", upscaled))
+    except Exception as exc:
+        log.debug("v4 word upscale variant failed: %s", exc)
+    try:
+        lab = cv2.cvtColor(bg_img, cv2.COLOR_BGR2LAB)
+        l_ch, a_ch, b_ch = cv2.split(lab)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        enhanced = cv2.cvtColor(
+            cv2.merge([clahe.apply(l_ch), a_ch, b_ch]), cv2.COLOR_LAB2BGR
+        )
+        variants.append(("contrast", enhanced))
+    except Exception as exc:
+        log.debug("v4 word contrast variant failed: %s", exc)
+    return variants
+
+
+def solve_word_robust(bg: bytes, ques: list[bytes]):
+    """v4 word：检测候选不足时按置信度/图像变体重试，再交给上游匹配。"""
+    from wulu_geetest_bypass_word import solver as ws
+
+    bg_img = ws._as_image(bg)
+    n = len(ques)
+    if n <= 0:
+        raise ws.WordError("word: empty question list")
+    candidate_limit = max(int(getattr(ws, "_CANDIDATES", 5)), n)
+    attempts: list[dict[str, object]] = []
+    best: tuple[int, list[tuple], str, float, np.ndarray] | None = None
+    chosen_variant = bg_img
+    chosen_boxes: list[tuple] = []
+    chosen_source = "original"
+    chosen_conf = 0.40
+
+    for conf in (0.40, 0.25, 0.15):
+        for source, variant in _word_make_variants(bg_img):
+            try:
+                boxes = ws.detect_candidates(variant, conf=conf, limit=candidate_limit)
+            except Exception as exc:
+                attempts.append({"source": source, "conf": conf, "error": str(exc)})
+                log.debug(
+                    "v4 word detect attempt failed: source=%s conf=%.2f err=%s",
+                    source,
+                    conf,
+                    exc,
+                )
+                continue
+            count = len(boxes)
+            attempts.append({"source": source, "conf": conf, "count": count})
+            if best is None or count > best[0]:
+                best = (count, boxes, source, conf, variant)
+            if count >= n:
+                chosen_variant, chosen_boxes = variant, boxes
+                chosen_source, chosen_conf = source, conf
+                log.info(
+                    "v4 word candidates found: questions=%d candidates=%d source=%s conf=%.2f attempts=%s",
+                    n,
+                    count,
+                    source,
+                    conf,
+                    attempts,
+                )
+                return _word_match_and_click(ws, chosen_variant, ques, chosen_boxes)
+
+    if best is not None:
+        _, chosen_boxes, chosen_source, chosen_conf, chosen_variant = best
+
+    if not chosen_boxes:
+        log.warning("v4 word no candidates: questions=%d attempts=%s", n, attempts)
+        _save_debug_sample(
+            "word", bg, ques=ques, info={"stage": "detect", "questions": n, "attempts": attempts}
+        )
+        raise ws.WordError(
+            f"word: no character detected in background image; attempts={attempts}"
+        )
+    log.warning(
+        "v4 word candidates insufficient: questions=%d candidates=%d source=%s conf=%.2f attempts=%s",
+        n,
+        len(chosen_boxes),
+        chosen_source,
+        chosen_conf,
+        attempts,
+    )
+    try:
+        return _word_match_and_click(ws, chosen_variant, ques, chosen_boxes)
+    except Exception as exc:
+        log.warning(
+            "v4 word solve failed: questions=%d candidates=%d source=%s conf=%.2f attempts=%s error=%s",
+            n,
+            len(chosen_boxes),
+            chosen_source,
+            chosen_conf,
+            attempts,
+            exc,
+        )
+        _save_debug_sample(
+            "word",
+            bg,
+            ques=ques,
+            info={
+                "stage": "match",
+                "questions": n,
+                "candidates": len(chosen_boxes),
+                "source": chosen_source,
+                "conf": chosen_conf,
+                "attempts": attempts,
+                "error": str(exc),
+            },
+        )
+        raise
+
+
+def _word_match_and_click(ws, bg_img: np.ndarray, ques: list[bytes], boxes: list[tuple]):
+    h, w = bg_img.shape[:2]
+    crops = [bg_img[y : y + bh, x : x + bw] for x, y, bw, bh in boxes]
+    order = ws.match_chars(ques, crops)
+    return [
+        ((boxes[i][0] + boxes[i][2] / 2) / w, (boxes[i][1] + boxes[i][3] / 2) / h)
+        for i in order
+    ]
 
 
 def solve_icon_robust(imgs: bytes, ques: list[bytes]):
@@ -192,6 +568,12 @@ def register_v4_solvers(kernel_cls) -> None:
         log.info("phrase plugin not installed; keep upstream phrase solver")
     else:
         solvers["phrase"] = solve_phrase_robust
+    try:
+        import wulu_geetest_bypass_word.solver  # noqa: F401
+    except Exception:
+        log.info("word plugin not installed; keep upstream word solver")
+    else:
+        solvers["word"] = solve_word_robust
     try:
         import wulu_geetest_bypass_icon.solver  # noqa: F401
     except Exception:

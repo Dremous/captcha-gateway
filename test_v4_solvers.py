@@ -111,6 +111,193 @@ def test_phrase_robust():
         ps._locate = saved["_locate"]
 
 
+def test_phrase_lexicon_and_candidates():
+    from wulu_geetest_bypass_phrase import solver as ps
+
+    saved = {
+        key: getattr(ps, key)
+        for key in ("_locate", "_ocr", "_order", "_rank")
+    }
+    saved_ctc = v4_solvers._phrase_ctc_candidates
+    locate = lambda img, *, conf=0.70, iou=0.45: [
+        (10, 10, 30, 30),
+        (50, 10, 30, 30),
+        (90, 10, 30, 30),
+        (130, 10, 30, 30),
+    ]
+    boxes = locate(None)
+
+    lex = v4_solvers._phrase_lexicon()
+    check(
+        "phrase 离线词表包含真实回归正确词组且不含错字组合",
+        all(w in lex for w in ("举不胜举", "更进一步", "专业技能", "国际市场"))
+        and not any(w in lex for w in ("举不胜枚", "更一进步", "技业专能", "市场国际")),
+        f"lexicon={len(lex)}",
+    )
+
+    class FakeOCR:
+        def __init__(self, txts):
+            self.txts = txts
+            self.calls = []
+
+        def recognize_txt(self, imgs):
+            self.calls.append(len(imgs))
+            return SimpleNamespace(txts=tuple(self.txts), scores=[0.99] * len(self.txts))
+
+    # 语序模型选错（更一进步第一），但词表应选回 更进一步。
+    fake_ocr = FakeOCR(["步", "更", "进", "一"])
+    order_called = []
+
+    def wrong_order(chars):
+        order_called.append(chars)
+        return (1, 3, 2, 0)
+
+    def fake_rank(chars):
+        return [(1, 3, 2, 0), (1, 2, 0, 3), (2, 1, 0, 3)]
+
+    ps._locate = locate
+    ps._ocr = lambda: fake_ocr
+    ps._order = wrong_order
+    ps._rank = fake_rank
+    v4_solvers._phrase_ctc_candidates = lambda ps_, crops, limit=3: [[] for _ in crops]
+    try:
+        clicks = v4_solvers.solve_phrase_robust(make_image_bytes())
+        expected_order = (1, 2, 0, 3)
+        expected = [
+            ((boxes[i][0] + boxes[i][2] / 2) / 200, (boxes[i][1] + boxes[i][3] / 2) / 344)
+            for i in expected_order
+        ]
+        ok = len(clicks) == 4 and all(
+            abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6
+            for a, b in zip(clicks, expected)
+        )
+        check("phrase 词表纠正语序模型错误（更进一步）", ok, f"clicks={clicks} expected={expected}")
+        check("phrase 上游模型错序时调用 _order 但不采用其错误答案", order_called == [["步", "更", "进", "一"]], str(order_called))
+
+        # OCR top1 把“举”误识别为“枚”，CTC 第二候选“举”应通过词表纠正为“举不胜举”。
+        fake_ocr = FakeOCR(["胜", "枚", "不", "举"])
+        ps._ocr = lambda: fake_ocr
+        ps._rank = lambda chars: [(2, 0, 1, 3), (1, 2, 0, 3), (2, 1, 0, 3)]
+        v4_solvers._phrase_ctc_candidates = (
+            lambda ps_, crops, limit=3: [[], [("举", 0.40)], [], []]
+        )
+        clicks = v4_solvers.solve_phrase_robust(make_image_bytes())
+        expected_order = (1, 2, 0, 3)  # 举(1) 不(2) 胜(0) 举(3)
+        expected = [
+            ((boxes[i][0] + boxes[i][2] / 2) / 200, (boxes[i][1] + boxes[i][3] / 2) / 344)
+            for i in expected_order
+        ]
+        ok = len(clicks) == 4 and all(
+            abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6
+            for a, b in zip(clicks, expected)
+        )
+        check("phrase OCR 形近字候选结合词表纠正（举不胜举）", ok, f"clicks={clicks}")
+    finally:
+        v4_solvers._phrase_ctc_candidates = saved_ctc
+        for key, value in saved.items():
+            setattr(ps, key, value)
+
+
+def test_word_robust():
+    from wulu_geetest_bypass_word import solver as ws
+
+    saved = {
+        key: getattr(ws, key)
+        for key in ("detect_candidates", "match_chars")
+    }
+    bg = make_image_bytes()
+    ques = [b"q1", b"q2", b"q3"]
+    boxes = [(10, 10, 30, 30), (50, 10, 30, 30), (90, 10, 30, 30)]
+
+    # 正常路径：原始图 conf=0.40 一次检测到 3 个候选，直接匹配。
+    detect_calls = []
+    match_calls = []
+
+    def detect_ok(img, conf=0.4, iou=0.45, limit=None):
+        detect_calls.append((img.shape[1], conf, limit))
+        return boxes if conf >= 0.4 else []
+
+    def match_ok(qs, crops):
+        match_calls.append(len(crops))
+        return [2, 0, 1]
+
+    ws.detect_candidates = detect_ok
+    ws.match_chars = match_ok
+    try:
+        clicks = v4_solvers.solve_word_robust(bg, ques)
+        expected = [
+            ((boxes[i][0] + boxes[i][2] / 2) / 200, (boxes[i][1] + boxes[i][3] / 2) / 344)
+            for i in [2, 0, 1]
+        ]
+        ok = len(clicks) == 3 and all(
+            abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6
+            for a, b in zip(clicks, expected)
+        )
+        check("word 正常路径仅原始图低阈值一次检测并返回坐标", ok, f"clicks={clicks}")
+        check(
+            "word 正常路径不触发兜底重试",
+            detect_calls == [(200, 0.4, 5)] and match_calls == [3],
+            f"detect={detect_calls} match={match_calls}",
+        )
+
+        # 兜底路径：高阈值只检出 1 个，降低置信度后检出 3 个。
+        detect_calls.clear()
+        match_calls.clear()
+
+        def detect_fallback(img, conf=0.4, iou=0.45, limit=None):
+            detect_calls.append((img.shape[1], conf, limit))
+            if conf == 0.4:
+                return boxes[:1]
+            return boxes if img.shape[1] == 200 else boxes[:1]
+
+        ws.detect_candidates = detect_fallback
+        ws.match_chars = match_ok
+        clicks = v4_solvers.solve_word_robust(bg, ques)
+        ok = len(clicks) == 3 and any(c[1] == 0.25 for c in detect_calls)
+        check("word 候选不足时按 0.40→0.25 置信度逐级重试", ok, f"calls={detect_calls}")
+        check(
+            "word 兜底找到足够候选后正常匹配",
+            match_calls == [3],
+            f"match={match_calls}",
+        )
+
+        # 全部失败：覆盖 3 个置信度 × 原始/放大/对比度 3 个变体，并把上游错误原样抛出。
+        detect_calls.clear()
+        match_calls.clear()
+
+        def detect_insufficient(img, conf=0.4, iou=0.45, limit=None):
+            detect_calls.append((img.shape[1], conf, limit))
+            return boxes[:1]
+
+        def match_fail(qs, crops):
+            match_calls.append(len(crops))
+            raise ws.WordError(f"word: {len(qs)} questions but only {len(crops)} candidates")
+
+        ws.detect_candidates = detect_insufficient
+        ws.match_chars = match_fail
+        raised = None
+        try:
+            v4_solvers.solve_word_robust(bg, ques)
+        except ws.WordError as exc:
+            raised = exc
+        ok = (
+            raised is not None
+            and "3 questions but only 1 candidates" in str(raised)
+            and len(detect_calls) == 9
+            and {c[1] for c in detect_calls} == {0.4, 0.25, 0.15}
+            and {c[0] for c in detect_calls} == {200, 300}
+            and match_calls == [1]
+        )
+        check(
+            "word 候选始终不足时记录全部变体/置信度尝试并抛错",
+            ok,
+            f"raised={raised} calls={detect_calls} match={match_calls}",
+        )
+    finally:
+        for key, value in saved.items():
+            setattr(ws, key, value)
+
+
 def test_icon_robust():
     from wulu_geetest_bypass_icon import solver as icon_solver
     from wulu_geetest_bypass_icon._common import UnsupportedQuestionError
@@ -165,8 +352,9 @@ def test_register():
 
     v4_solvers.register_v4_solvers(Kernel)
     check(
-        "v4 兜底求解器注册 phrase/icon",
+        "v4 兜底求解器注册 phrase/word/icon",
         Kernel._solvers.get("phrase") is v4_solvers.solve_phrase_robust
+        and Kernel._solvers.get("word") is v4_solvers.solve_word_robust
         and Kernel._solvers.get("icon") is v4_solvers.solve_icon_robust,
         str(Kernel._solvers.keys()),
     )
@@ -174,6 +362,8 @@ def test_register():
 
 if __name__ == "__main__":
     test_phrase_robust()
+    test_phrase_lexicon_and_candidates()
+    test_word_robust()
     test_icon_robust()
     test_register()
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")

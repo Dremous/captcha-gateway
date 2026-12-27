@@ -44,7 +44,7 @@ jobs:
       - name: Run runtime optimization regression test
         run: python test_runtime.py
       - name: Install v4 kernel
-        run: pip install wulu-geetest-bypass wulu-geetest-bypass-phrase wulu-geetest-bypass-icon
+        run: pip install wulu-geetest-bypass wulu-geetest-bypass-phrase wulu-geetest-bypass-word wulu-geetest-bypass-icon
       - name: Run v4 kernel params compat test
         run: python test_v4_compat.py
       - name: Run v4 phrase/icon fallback solver test
