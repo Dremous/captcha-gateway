@@ -473,7 +473,12 @@ class GridSolver:
         threshold_mode: str | None = None,
         max_matches: int | None = None,
     ):
-        self.model_name = model_name or os.getenv("GRID_MODEL_NAME", "clip-vit-base-patch32")
+        self.model_name = model_name or "clip-vit-base-patch32"
+        if self.model_name not in MODEL_SPECS:
+            supported = ", ".join(sorted(MODEL_SPECS))
+            raise ValueError(
+                f"unsupported grid model: {self.model_name}; supported: {supported}"
+            )
         spec = MODEL_SPECS[self.model_name]
         if model_dir is None:
             model_dir = os.getenv("GRID_MODEL_DIR") or f"/app/models/{self.model_name}"

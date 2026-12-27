@@ -21,7 +21,6 @@ os.environ.update(
     AUTH_FAIL_MAX="0",
     SELF_SERVICE_ENABLED="0",
 )
-os.environ.pop("SLIDE_PLAYWRIGHT_FALLBACK", None)
 
 import httpx  # noqa: E402
 import main as m  # noqa: E402
@@ -79,15 +78,15 @@ async def test_health_and_api():
             and j.get("v3_grid") is True
             and j.get("v3_slide") is True
             and j.get("v4") is True
-            and isinstance(j.get("playwright_fallback"), dict),
+            and isinstance(j.get("playwright"), dict),
             str(j),
         )
         check(
-            "默认启用 Playwright 兜底；未安装时为 available=false/ready=false",
-            j["playwright_fallback"].get("enabled") is True
-            and j["playwright_fallback"].get("available") is False
-            and j["playwright_fallback"].get("ready") is False,
-            str(j.get("playwright_fallback")),
+            "Playwright 是 v3 必需能力；未安装时如实返回 available=false/ready=false",
+            "playwright_fallback" not in j
+            and j["playwright"].get("available") is False
+            and j["playwright"].get("ready") is False,
+            str(j.get("playwright")),
         )
 
         headers = {"X-API-Key": "stage-test-key"}
@@ -122,7 +121,7 @@ async def test_health_and_api():
             and j.get("error_stage") == "timeout"
             and j.get("captcha_type") == "v3"
             and j.get("challenge_expired") is False
-            and j.get("solver") == "gtlv",
+            and j.get("solver") == "playwright",
             str(j),
         )
 
@@ -160,7 +159,7 @@ async def test_health_and_api():
         )
         check(
             "超时记录保存 stage/timeout",
-            bool(timed) and timed[0].get("solver") == "gtlv",
+            bool(timed) and timed[0].get("solver") == "playwright",
             str(timed[:1]),
         )
 
@@ -185,21 +184,6 @@ async def test_health_and_api():
         finally:
             storage.ping = orig_ping
 
-
-def test_space_stage_attrs():
-    c = new_test_client()
-    c.pic_type = "space"
-    try:
-        c._reject_unsupported_pic_type()
-        ok = False
-    except Exception as exc:
-        ok = (
-            c.last_stage == "unsupported"
-            and c.last_captcha_type == "space"
-            and c.last_solver == "none"
-            and "space" in str(exc)
-        )
-    check("space 题型标记 unsupported/space/none", ok)
 
 
 def test_storage_migration():
@@ -286,20 +270,13 @@ def test_storage_migration():
             storage._INITIALIZED = old_init
 
 
-def test_slide_fallback_helpers():
+def test_slide_browser_helpers():
     old_env = {k: os.environ.get(k) for k in (
-        "SLIDE_PLAYWRIGHT_FALLBACK",
         "PLAYWRIGHT_LOADER_JS",
         "PLAYWRIGHT_CORE_JS",
         "PLAYWRIGHT_API_SERVER",
     )}
     try:
-        os.environ.pop("SLIDE_PLAYWRIGHT_FALLBACK", None)
-        check("兜底默认开启", slide_browser.slide_fallback_enabled() is True)
-        os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "0"
-        check("SLIDE_PLAYWRIGHT_FALLBACK=0 关闭兜底", slide_browser.slide_fallback_enabled() is False)
-        os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "1"
-        check("SLIDE_PLAYWRIGHT_FALLBACK=1 开启兜底", slide_browser.slide_fallback_enabled() is True)
         os.environ["PLAYWRIGHT_LOADER_JS"] = "https://example.test/loader.js"
         os.environ["PLAYWRIGHT_CORE_JS"] = "https://example.test/core.js"
         os.environ["PLAYWRIGHT_API_SERVER"] = "api.example.test"
@@ -321,13 +298,14 @@ def test_slide_fallback_helpers():
             html,
         )
         check(
-            "兜底结果阶段映射正确",
+            "浏览器结果阶段映射正确",
             slide_browser.map_result_stage("verify_failed") == ("verify", True)
             and slide_browser.map_result_stage("detect_failed") == ("recognize", False)
             and slide_browser.map_result_stage("no_widget") == ("recognize", False)
             and slide_browser.map_result_stage("recognize") == ("recognize", False)
             and slide_browser.map_result_stage("load") == ("load", False)
             and slide_browser.map_result_stage("not_ready") == ("load", False)
+            and slide_browser.map_result_stage("unavailable") == ("load", False)
             and slide_browser.map_result_stage("unexpected") == ("unknown", False),
         )
         check(
@@ -346,28 +324,16 @@ def test_slide_fallback_helpers():
                 os.environ[key] = value
 
 
-async def test_slide_fallback_flow():
-    orig_enabled = slide_browser.slide_fallback_enabled
+async def test_slide_browser_flow():
     orig_solve = slide_browser.solve_v3_with_playwright
     try:
-        os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "1"
-
-        async def fake_get_cs(gt, challenge):
-            return None
-
-        async def fake_ajax(url, params):
-            return {"result": "slide"}
-
-        async def failing_slide(gt, challenge):
-            raise RuntimeError("verify failed: challenge expired")
-
-        # 1) 开启 Playwright 时直接走浏览器，不做任何 gtlv HTTP 预检
+        # 1) v3 固定走浏览器，不做任何 gtlv HTTP 预检
         gtlv_calls = []
         pw_calls = []
 
         async def recording_gtlv(gt, challenge):
             gtlv_calls.append((gt, challenge))
-            return await failing_slide(gt, challenge)
+            raise RuntimeError("gtlv path should not be called")
 
         def pw_ok(gt, ch, solver=None):
             pw_calls.append((gt, ch, solver))
@@ -382,12 +348,10 @@ async def test_slide_fallback_flow():
 
         slide_browser.solve_v3_with_playwright = pw_ok
         c = new_test_client()
-        c._get_cs = fake_get_cs
-        c._get_jsonp = fake_ajax
         c._slide_validate = recording_gtlv
         val = await c.solve("gt-1", "ch-1")
         check(
-            "v3 开启 Playwright 时浏览器统一求解并返回 validate",
+            "v3 固定由 Playwright 浏览器统一求解并返回 validate",
             val.validate == "pw-validate"
             and val.challenge == "new-challenge"
             and val.captcha_type == "slide"
@@ -409,8 +373,6 @@ async def test_slide_fallback_flow():
             "challenge_expired": True,
         }
         c2 = new_test_client()
-        c2._get_cs = fake_get_cs
-        c2._get_jsonp = fake_ajax
         c2._slide_validate = recording_gtlv
         try:
             await c2.solve("gt-2", "ch-2")
@@ -433,8 +395,6 @@ async def test_slide_fallback_flow():
             "error": "canvas_not_found",
         }
         c3 = new_test_client()
-        c3._get_cs = fake_get_cs
-        c3._get_jsonp = fake_ajax
         c3._slide_validate = recording_gtlv
         try:
             await c3.solve("gt-3", "ch-3")
@@ -448,42 +408,15 @@ async def test_slide_fallback_flow():
             )
         check("Playwright 缺口检测失败映射为 recognize 且未消耗", ok)
 
-        # 4) 关闭 Playwright 时保留 gtlv 流程及协议异常阶段
-        os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "0"
-        gtlv_calls.clear()
-        pw_calls.clear()
-        slide_browser.solve_v3_with_playwright = lambda gt, ch, solver=None: (
-            pw_calls.append((gt, ch, solver)) or {"success": True, "validate": "unexpected"}
-        )
-        c4 = new_test_client()
-        c4._get_cs = fake_get_cs
-        c4._get_jsonp = fake_ajax
-        c4._slide_validate = recording_gtlv
-        try:
-            await c4.solve("gt-4", "ch-4")
-            ok = False
-        except RuntimeError as exc:
-            ok = (
-                "verify failed" in str(exc)
-                and c4.last_stage == "verify"
-                and c4.last_challenge_expired is True
-                and c4.last_solver == "gtlv"
-                and gtlv_calls == [("gt-4", "ch-4")]
-                and pw_calls == []
-            )
-        check("关闭 Playwright 时走 gtlv 且保留协议失败及阶段属性", ok)
     finally:
-        slide_browser.slide_fallback_enabled = orig_enabled
         slide_browser.solve_v3_with_playwright = orig_solve
-        os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "0"
 
 
 async def run():
     await test_health_and_api()
-    test_space_stage_attrs()
     test_storage_migration()
-    test_slide_fallback_helpers()
-    await test_slide_fallback_flow()
+    test_slide_browser_helpers()
+    await test_slide_browser_flow()
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")
     raise SystemExit(1 if FAIL else 0)
 

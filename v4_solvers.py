@@ -326,12 +326,6 @@ def _recognize_phrase_candidates(
     return chars, confs, candidate_entries
 
 
-def _recognize_phrase_chars(ps, img: np.ndarray, boxes: list[tuple]) -> tuple[list[str], list[float]]:
-    """兼容旧调用：只返回主识别字与置信度。"""
-    chars, confs, _ = _recognize_phrase_candidates(ps, img, boxes)
-    return chars, confs
-
-
 def _ranked_orders(ps, chars: list[str]) -> list[tuple[int, ...]]:
     try:
         ranked = ps._rank(chars)

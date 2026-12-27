@@ -14,15 +14,12 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 默认镜像安装 Playwright 与 Chromium；构建轻量版可传 --build-arg INSTALL_PLAYWRIGHT=0
-ARG INSTALL_PLAYWRIGHT=1
-RUN if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
-      apt-get update && \
-      apt-get install -y --no-install-recommends libatomic1 xvfb xdotool && \
-      rm -rf /var/lib/apt/lists/* && \
-      pip install --no-cache-dir playwright && \
-      playwright install --with-deps chromium; \
-    fi
+# v3 固定由 Playwright 浏览器求解，安装 Chromium 与 Xvfb/xdotool
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libatomic1 xvfb xdotool && \
+    rm -rf /var/lib/apt/lists/* && \
+    pip install --no-cache-dir playwright && \
+    playwright install --with-deps chromium
 
 COPY main.py blocking.py grid_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py storage.py rate_limit.py labels.txt v4_phrase_lexicon.txt ./
 COPY --from=webui-build /webui/dist ./webui_dist
@@ -43,10 +40,8 @@ ENV MAX_CONCURRENCY=2 \
     RETRY_AFTER=5 \
     RATE_LIMIT_RPM=0 \
     GRID_SOLVER_ENABLED=1 \
-    GRID_MODEL_NAME=clip-vit-base-patch32 \
     GRID_MODEL_DIR=/app/models/clip-vit-base-patch32 \
     WULU_CACHE_DIR=/app/model-cache \
-    SLIDE_PLAYWRIGHT_FALLBACK=1 \
     WEBUI_DIST=/app/webui_dist \
     DATA_DIR=/app/data \
     ADMIN_USERNAME=admin \

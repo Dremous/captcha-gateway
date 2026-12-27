@@ -54,7 +54,7 @@ CAPTURE_DIR = os.getenv("CAPTURE_DIR", "").strip()        # 临时调试：保�
 
 # 九宫格图片点选求解器（v3 新题型）；未启用或模型缺失时回退 gtlv 经典点选
 GRID_SOLVER_ENABLED = os.getenv("GRID_SOLVER_ENABLED", "1") != "0"
-GRID_MODEL_NAME = os.getenv("GRID_MODEL_NAME", "clip-vit-base-patch32")
+GRID_MODEL_NAME = "clip-vit-base-patch32"
 GRID_MODEL_DIR = os.getenv("GRID_MODEL_DIR", f"/app/models/{GRID_MODEL_NAME}")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -213,9 +213,8 @@ def _write_slide_capture(capture_dir: Path | None, client) -> None:
 
 
 class _CapturingClickSolver:
-    """临时调试：保存实际送进 gtlv 点选模型的验证码图片及每次求解结果。"""
+    """调试包装器：保存实际送入点选模型/求解器的验证码图片及结果。"""
 
-    # 让浏览器流程与 gtlv 流程都把 pic_type 传进包装器，再转发给内部求解器。
     supports_pic_type = True
 
     def __init__(self, capture_dir: Path, solver=None):
@@ -280,42 +279,6 @@ class _CapturingClickSolver:
         self._write_record(n, record)
         return result
 
-
-_CAPTURING_CLIENT_CLASS = None
-
-
-def _capturing_client_class():
-    """返回会保存所有下载图片的 gtlv Client 子类（滑动/点选原图都保留）。"""
-    global _CAPTURING_CLIENT_CLASS
-    if _CAPTURING_CLIENT_CLASS is None:
-        from gt_nine import NineAwareClient
-
-        class CapturingClient(NineAwareClient):
-            def __init__(self, *args, capture_dir: Path, **kwargs):
-                super().__init__(*args, **kwargs)
-                self._capture_dir = capture_dir
-                self._download_index = 0
-
-            async def _download(self, url: str) -> bytes:
-                data = await super()._download(url)
-                if self._capture_dir is not None:
-                    self._download_index += 1
-                    name = f"download_{self._download_index:02d}{_image_ext(data)}"
-                    try:
-                        (self._capture_dir / name).write_bytes(data)
-                        with (self._capture_dir / "downloads.jsonl").open(
-                            "a", encoding="utf-8"
-                        ) as fh:
-                            fh.write(
-                                json.dumps({"file": name, "url": url}, ensure_ascii=False)
-                                + "\n"
-                            )
-                    except OSError as exc:
-                        log.warning("保存下载样本失败 dir=%s err=%s", self._capture_dir, exc)
-                return data
-
-        _CAPTURING_CLIENT_CLASS = CapturingClient
-    return _CAPTURING_CLIENT_CLASS
 
 
 def _get_grid_solver():
@@ -386,14 +349,11 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
 
     capture_dir = _make_capture_dir(rid, gt, challenge)
     click_solver = await run_blocking(_build_click_solver, capture_dir)
-    kwargs: dict = {"max_attempts": 3, "click_solver": click_solver}
-    client_cls = NineAwareClient
-    if capture_dir is not None:
-        client_cls = _capturing_client_class()
-        kwargs["capture_dir"] = capture_dir
     client = None
     try:
-        async with client_cls(**kwargs) as client:
+        async with NineAwareClient(
+            max_attempts=3, click_solver=click_solver
+        ) as client:
             result = await client.solve(gt, challenge)
     except Exception as exc:
         if isinstance(exc, SolveFailure):
@@ -406,7 +366,7 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
                 challenge_expired=bool(
                     getattr(client, "last_challenge_expired", False)
                 ),
-                solver=getattr(client, "last_solver", None) or "gtlv",
+                solver=getattr(client, "last_solver", None) or "playwright",
             )
         _write_outcome(
             capture_dir,
@@ -442,7 +402,7 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
                 or "v3"
             ),
             challenge_expired=False,
-            solver=getattr(client, "last_solver", None) or "gtlv",
+            solver=getattr(client, "last_solver", None) or "playwright",
         )
     _write_outcome(
         capture_dir,
@@ -706,25 +666,25 @@ async def health():
         v4_available = _module_available("wulu_geetest_bypass")
 
     playwright_package = False
-    fallback_enabled = False
     playwright_ready = False
     try:
         import slide_browser
 
         playwright_package = slide_browser.is_playwright_available()
-        fallback_enabled = slide_browser.slide_fallback_enabled()
-        if playwright_package and fallback_enabled:
+        if playwright_package:
             playwright_ready = bool(
                 await asyncio.to_thread(slide_browser.playwright_ready)
             )
     except Exception:
         pass
 
-    v3_slide = bool(v3_client or playwright_ready)
+    v3_browser_ready = True if MOCK_MODE else playwright_ready
+    v3_click = bool(v3_client and v3_browser_ready)
+    v3_slide = bool(v3_browser_ready)
     grid_degraded = bool(GRID_SOLVER_ENABLED and not v3_grid)
     if not database_ok:
         status = "unavailable"
-    elif MOCK_MODE or (v3_client and v4_available and not grid_degraded):
+    elif MOCK_MODE or (v3_browser_ready and v3_client and v4_available and not grid_degraded):
         status = "ok"
     else:
         status = "degraded"
@@ -733,12 +693,11 @@ async def health():
         "status": status,
         "mode": "mock" if MOCK_MODE else "live",
         "database": {"ok": database_ok, "error": database_error},
-        "v3_click": bool(v3_client),
+        "v3_click": v3_click,
         "v3_grid": bool(v3_grid),
         "v3_slide": v3_slide,
         "v4": bool(v4_available),
-        "playwright_fallback": {
-            "enabled": fallback_enabled,
+        "playwright": {
             "available": bool(playwright_package),
             "ready": bool(playwright_ready),
         },
@@ -936,7 +895,7 @@ async def solve(request: Request):
             "error_stage": "timeout",
             "captcha_type": "v4" if version == "4" else "v3",
             "challenge_expired": False,
-            "solver": "wulu" if version == "4" else "gtlv",
+            "solver": "wulu" if version == "4" else "playwright",
         }
         return finish(
             50001,
@@ -955,7 +914,7 @@ async def solve(request: Request):
                 "error_stage": "unknown",
                 "captcha_type": "v4" if version == "4" else "v3",
                 "challenge_expired": False,
-                "solver": "wulu" if version == "4" else "gtlv",
+                "solver": "wulu" if version == "4" else "playwright",
             }
         return finish(
             50001,

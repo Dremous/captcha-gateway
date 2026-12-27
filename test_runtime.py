@@ -774,8 +774,8 @@ def test_playwright_browser_reuse():
         slide_browser.shutdown_browser_worker(wait=True)
         slide_browser._playwright_available = True
         slide_browser._sync_playwright = fake_sync_playwright
-        r1 = slide_browser.solve_slide_with_playwright("gt-1", "ch-1")
-        r2 = slide_browser.solve_slide_with_playwright("gt-2", "ch-2")
+        r1 = slide_browser.solve_v3_with_playwright("gt-1", "ch-1")
+        r2 = slide_browser.solve_v3_with_playwright("gt-2", "ch-2")
         check(
             "Playwright 兜底复用同一个浏览器进程",
             r1.get("stage") == "not_ready"
@@ -823,7 +823,7 @@ def test_playwright_browser_reuse():
             f"launch_threads={launch_threads} main={main_thread}",
         )
         browsers[0].connected = False
-        r3 = slide_browser.solve_slide_with_playwright("gt-3", "ch-3")
+        r3 = slide_browser.solve_v3_with_playwright("gt-3", "ch-3")
         check(
             "浏览器断开后自动重启并继续兜底",
             r3.get("stage") == "not_ready"
@@ -833,8 +833,8 @@ def test_playwright_browser_reuse():
             f"browsers={len(browsers)} stage={r3.get('stage')}",
         )
         browsers[1].fail_next_context = True
-        r4 = slide_browser.solve_slide_with_playwright("gt-4", "ch-4")
-        r5 = slide_browser.solve_slide_with_playwright("gt-5", "ch-5")
+        r4 = slide_browser.solve_v3_with_playwright("gt-4", "ch-4")
+        r5 = slide_browser.solve_v3_with_playwright("gt-5", "ch-5")
         check(
             "浏览器操作异常后自动关闭并重建会话",
             r4.get("stage") == "exception"
@@ -846,7 +846,7 @@ def test_playwright_browser_reuse():
             f"r4={r4.get('stage')} r5={r5.get('stage')} browsers={len(browsers)}",
         )
         slide_browser._resolve_mouse_runtime = lambda: ("xdotool", ":99")
-        r6 = slide_browser.solve_slide_with_playwright("gt-6", "ch-6")
+        r6 = slide_browser.solve_v3_with_playwright("gt-6", "ch-6")
         xdo_launch = launch_kwargs_list[-1]
         xdo_args = xdo_launch.get("args", [])
         check(

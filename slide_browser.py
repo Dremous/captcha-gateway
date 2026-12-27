@@ -1,8 +1,8 @@
-"""可选的 Playwright 滑块求解器。
+"""Playwright 浏览器 v3 求解器。
 
-默认启用（SLIDE_PLAYWRIGHT_FALLBACK=1），默认镜像已安装 Playwright、Chromium、
-Xvfb 与 xdotool。开启时作为 v3 滑块首选：由浏览器加载极验官方 JS 生成 w 参数，
-再用 canvas 缺口/拼图块形状匹配和拟人拖动完成验证；关闭开关时改走 gtlv。
+镜像内置 Playwright、Chromium、Xvfb 与 xdotool：由浏览器加载极验官方 JS 生成
+w 参数，在页面内完成直通/滑块/点选/九宫格验证；滑块定位使用 canvas 缺口/拼图块
+形状匹配和拟人拖动。
 """
 
 from __future__ import annotations
@@ -32,10 +32,6 @@ _playwright_ready_cache = None
 
 def _env_flag(name: str, default: str = "0") -> bool:
     return os.getenv(name, default).strip().lower() in ("1", "true", "yes", "on")
-
-
-def slide_fallback_enabled() -> bool:
-    return _env_flag("SLIDE_PLAYWRIGHT_FALLBACK", "1")
 
 
 def script_config() -> dict[str, str]:
@@ -596,7 +592,7 @@ def map_result_stage(stage: str, *, success: bool = False) -> tuple[str, bool]:
         return "verify", True
     if stage in ("detect_failed", "no_slider", "no_widget", "drag", "recognize", "click", "wait_click", "submit"):
         return "recognize", False
-    if stage in ("load_page", "captcha_error", "not_ready", "wait_slider", "click_radar", "load"):
+    if stage in ("load_page", "captcha_error", "not_ready", "wait_slider", "click_radar", "unavailable", "load"):
         return "load", False
     return "unknown", False
 
@@ -1371,21 +1367,3 @@ def solve_v3_with_playwright(
     except Exception as exc:
         result.update({"stage": "exception", "error": f"{type(exc).__name__}: {exc}"})
         return result
-
-
-def solve_slide_with_playwright(
-    gt: str,
-    challenge: str,
-    *,
-    headless: bool | None = None,
-    timeout_ms: int | None = None,
-    executable_path: str | None = None,
-) -> dict:
-    return solve_v3_with_playwright(
-        gt,
-        challenge,
-        None,
-        headless=headless,
-        timeout_ms=timeout_ms,
-        executable_path=executable_path,
-    )

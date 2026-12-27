@@ -37,8 +37,6 @@ def compute_scores(encoded: dict, method: str, temperature: float) -> np.ndarray
         return cell_probs @ prompt_probs
     if method == "direct":
         return encoded["direct"]
-    if method == "hist+direct":
-        return np.minimum(prompt_probs[None, :], cell_probs).sum(axis=1) + 0.5 * encoded["direct"]
     raise ValueError(method)
 
 

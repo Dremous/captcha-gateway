@@ -39,7 +39,7 @@ jobs:
         run: python test_grid_layout.py
       - name: Run v3 icon direction click test
         run: python test_icon_click.py
-      - name: Run health check, failure stage and Playwright fallback logic test
+      - name: Run health check, failure stage and Playwright browser logic test
         run: python test_health_stage.py
       - name: Run runtime optimization regression test
         run: python test_runtime.py
