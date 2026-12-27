@@ -24,7 +24,7 @@ RUN if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
       playwright install --with-deps chromium; \
     fi
 
-COPY main.py blocking.py grid_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py storage.py rate_limit.py labels.txt ./
+COPY main.py blocking.py grid_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py storage.py rate_limit.py labels.txt docker-entrypoint.sh ./
 COPY --from=webui-build /webui/dist ./webui_dist
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），
@@ -33,7 +33,7 @@ RUN python grid_solver.py --prepare \
       --model clip-vit-base-patch32 \
       --model-dir /app/models/clip-vit-base-patch32
 
-RUN mkdir -p /app/data /app/model-cache
+RUN chmod +x /app/docker-entrypoint.sh && mkdir -p /app/data /app/model-cache
 
 ENV MAX_CONCURRENCY=2 \
     QUEUE_TIMEOUT=10 \
@@ -57,4 +57,5 @@ ENV MAX_CONCURRENCY=2 \
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD python -c "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -63,3 +63,38 @@ jobs:
           docker logs captcha-ci || true
           echo "container startup check: FAILED"
           exit 1
+      - name: Grid model local persistence check
+        run: |
+          set -e
+          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
+          rm -rf /tmp/grid-model-ci && mkdir -p /tmp/grid-model-ci
+          docker rm -f captcha-grid-ci || true
+          docker run -d --name captcha-grid-ci -p 8001:8000 -e MOCK_MODE=1 \
+            -e GRID_MODEL_DIR=/app/grid-model \
+            -v /tmp/grid-model-ci:/app/grid-model "$IMAGE"
+          for i in $(seq 1 90); do
+            if curl -sf "http://127.0.0.1:8001/health" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf "http://127.0.0.1:8001/health" >/dev/null
+          docker logs captcha-grid-ci 2>&1 | tee /tmp/grid-model-seed-1.log
+          grep -q "grid model: seeded /app/grid-model" /tmp/grid-model-seed-1.log
+          for f in preprocessor_config.json text_embeds_eb51c4f64efe.npz text_model.onnx tokenizer.json vision_model.onnx; do
+            test -f "/tmp/grid-model-ci/$f"
+          done
+          docker rm -f captcha-grid-ci
+          docker run -d --name captcha-grid-ci -p 8001:8000 -e MOCK_MODE=1 \
+            -e GRID_MODEL_DIR=/app/grid-model \
+            -v /tmp/grid-model-ci:/app/grid-model "$IMAGE"
+          for i in $(seq 1 90); do
+            if curl -sf "http://127.0.0.1:8001/health" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf "http://127.0.0.1:8001/health" >/dev/null
+          docker logs captcha-grid-ci 2>&1 | tee /tmp/grid-model-seed-2.log
+          if grep -q "grid model:" /tmp/grid-model-seed-2.log; then
+            echo "unexpected grid model reseed"
+            exit 1
+          fi
+          docker rm -f captcha-grid-ci
+          echo "grid model persistence check: OK"
