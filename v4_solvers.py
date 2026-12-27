@@ -323,27 +323,32 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
     selected_confs = [candidate_scores[i].get(selected_chars[i], confs[i]) for i in range(4)]
     lex_order, lex_phrase, selected_rank_idx = _best_lexicon_order(ps, selected_chars, lexicon)
     selected_source = "primary"
+    primary_ocr = sum(selected_confs)
+    best_score: tuple[int, float] | None = None
+    # 词表短语 + 语序模型排名靠前给高分；两项都优于主识别结果时才采用替代候选。
+    if lex_order is not None:
+        best_score = (1, primary_ocr - max(selected_rank_idx, 0) * 0.15)
+    best_combo = None
 
-    # 只有当主识别字无法组成词表短语且存在替代候选时，才评估组合。
-    if lex_order is None and any(len(c) > 1 for c in candidate_chars):
-        best_score: tuple[int, float, int] | None = None
-        best = None
-        combos = list(itertools.product(*candidate_chars))
-        for combo in combos:
+    # 即使主识别字能拼出词表短语，也要检查 CTC 替代候选：OCR 可能把字认成了
+    # 另一个同样合法的成语（例如 枚→举 导致 不胜枚举 / 举不胜举 二义性）。
+    if any(len(c) > 1 for c in candidate_chars):
+        for combo in itertools.product(*candidate_chars):
             combo_chars = list(combo)
             if combo_chars == list(chars):
                 continue
             ocr_score = sum(candidate_scores[i].get(combo[i], 0.0) for i in range(4))
+            if ocr_score < primary_ocr * 0.5:
+                continue
             order, phrase, rank_idx = _best_lexicon_order(ps, combo_chars, lexicon)
-            if order is not None:
-                score = (1, ocr_score, -max(rank_idx, 0))
-            else:
-                score = (0, ocr_score, -1)
+            if order is None:
+                continue
+            score = (1, ocr_score - max(rank_idx, 0) * 0.15)
             if best_score is None or score > best_score:
                 best_score = score
-                best = (combo_chars, order, phrase, rank_idx, ocr_score)
-        if best is not None and best_score is not None and best_score[0] == 1:
-            selected_chars, lex_order, lex_phrase, selected_rank_idx, _ = best
+                best_combo = (combo_chars, order, phrase, rank_idx)
+        if best_combo is not None:
+            selected_chars, lex_order, lex_phrase, selected_rank_idx = best_combo
             selected_confs = [
                 candidate_scores[i].get(selected_chars[i], 0.001) for i in range(4)
             ]

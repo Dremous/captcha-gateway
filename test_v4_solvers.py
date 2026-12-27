@@ -5,6 +5,7 @@
 
 import os
 import sys
+import itertools
 from types import SimpleNamespace
 
 os.environ.setdefault("MOCK_MODE", "1")
@@ -153,7 +154,8 @@ def test_phrase_lexicon_and_candidates():
         return (1, 3, 2, 0)
 
     def fake_rank(chars):
-        return [(1, 3, 2, 0), (1, 2, 0, 3), (2, 1, 0, 3)]
+        # 真实语序模型把 更一进步 排第 1，但 更进一步 在词表里，应被纠正。
+        return [(1, 3, 2, 0), (1, 2, 3, 0), (2, 1, 0, 3)]
 
     ps._locate = locate
     ps._ocr = lambda: fake_ocr
@@ -162,7 +164,7 @@ def test_phrase_lexicon_and_candidates():
     v4_solvers._phrase_ctc_candidates = lambda ps_, crops, limit=3: [[] for _ in crops]
     try:
         clicks = v4_solvers.solve_phrase_robust(make_image_bytes())
-        expected_order = (1, 2, 0, 3)
+        expected_order = (1, 2, 3, 0)  # 更(1) 进(2) 一(3) 步(0)
         expected = [
             ((boxes[i][0] + boxes[i][2] / 2) / 200, (boxes[i][1] + boxes[i][3] / 2) / 344)
             for i in expected_order
@@ -174,15 +176,29 @@ def test_phrase_lexicon_and_candidates():
         check("phrase 词表纠正语序模型错误（更进一步）", ok, f"clicks={clicks} expected={expected}")
         check("phrase 上游模型错序时调用 _order 但不采用其错误答案", order_called == [["步", "更", "进", "一"]], str(order_called))
 
-        # OCR top1 把“举”误识别为“枚”，CTC 第二候选“举”应通过词表纠正为“举不胜举”。
+        # OCR top1 把“举”误识别为“枚”，且原始四字恰好也能拼成“不胜枚举”；
+        # 此时 CTC 第二候选“举”形成的“举不胜举”在语序模型排名更靠前，应纠正回来。
         fake_ocr = FakeOCR(["胜", "枚", "不", "举"])
         ps._ocr = lambda: fake_ocr
-        ps._rank = lambda chars: [(2, 0, 1, 3), (1, 2, 0, 3), (2, 1, 0, 3)]
+
+        def fake_rank_ambiguous(chars):
+            all_perms = list(itertools.permutations(range(4)))
+            if chars == ["胜", "枚", "不", "举"]:
+                target = (2, 0, 1, 3)  # 不胜枚举（错误字组合），排到第 15 位
+                others = [p for p in all_perms if p != target]
+                return others[:14] + [target] + others[14:]
+            if chars == ["胜", "举", "不", "举"]:
+                target = (1, 2, 0, 3)  # 举不胜举（正确），排到第 5 位
+                others = [p for p in all_perms if p != target]
+                return others[:4] + [target] + others[4:]
+            return all_perms
+
+        ps._rank = fake_rank_ambiguous
         v4_solvers._phrase_ctc_candidates = (
             lambda ps_, crops, limit=3: [[], [("举", 0.40)], [], []]
         )
         clicks = v4_solvers.solve_phrase_robust(make_image_bytes())
-        expected_order = (1, 2, 0, 3)  # 举(1) 不(2) 胜(0) 举(3)
+        expected_order = (1, 2, 0, 3)  # 举(替代框1) 不(2) 胜(0) 举(3)
         expected = [
             ((boxes[i][0] + boxes[i][2] / 2) / 200, (boxes[i][1] + boxes[i][3] / 2) / 344)
             for i in expected_order
@@ -191,7 +207,7 @@ def test_phrase_lexicon_and_candidates():
             abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6
             for a, b in zip(clicks, expected)
         )
-        check("phrase OCR 形近字候选结合词表纠正（举不胜举）", ok, f"clicks={clicks}")
+        check("phrase OCR 形近字 + 二义成语候选结合语序选回（举不胜举）", ok, f"clicks={clicks}")
     finally:
         v4_solvers._phrase_ctc_candidates = saved_ctc
         for key, value in saved.items():
