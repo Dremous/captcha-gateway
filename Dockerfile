@@ -24,7 +24,7 @@ RUN if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
       playwright install --with-deps chromium; \
     fi
 
-COPY main.py blocking.py grid_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py storage.py rate_limit.py labels.txt docker-entrypoint.sh ./
+COPY main.py blocking.py grid_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py storage.py rate_limit.py labels.txt ./
 COPY --from=webui-build /webui/dist ./webui_dist
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），
@@ -33,6 +33,8 @@ RUN python grid_solver.py --prepare \
       --model clip-vit-base-patch32 \
       --model-dir /app/models/clip-vit-base-patch32
 
+# 入口脚本放在模型层之后，避免普通代码改动导致九宫格模型大层失效重传
+COPY docker-entrypoint.sh ./
 RUN chmod +x /app/docker-entrypoint.sh && mkdir -p /app/data /app/model-cache
 
 ENV MAX_CONCURRENCY=2 \
