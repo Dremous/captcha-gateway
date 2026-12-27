@@ -18,6 +18,9 @@ jobs:
       - name: Build React WebUI
         working-directory: webui
         run: npm install --no-audit --no-fund && npm run build
+      - name: Test WebUI stats helpers
+        working-directory: webui
+        run: node test_stats.mjs
       - name: Install test deps
         run: pip install fastapi uvicorn httpx numpy pillow gtlv
       - name: Run protocol smoke test (mock mode)

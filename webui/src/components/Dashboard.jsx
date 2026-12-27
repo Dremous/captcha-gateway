@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { codeLabel, formatMs, formatPercent, formatTs } from '../utils'
+import { versionCount } from '../stats'
 import Icon from './Icons.jsx'
 import TrendChart from './TrendChart.jsx'
 
@@ -81,7 +82,8 @@ export default function Dashboard() {
   const codes = overview?.codes || []
   const keyStats = overview?.keys || { total: 0, enabled: 0 }
   const recent = overview?.recent || []
-  const versionTotal = (versions.v3 || 0) + (versions.v4 || 0)
+  const versionTotal =
+    versionCount(versions, 'v3') + versionCount(versions, 'v4')
   const maxCodeCount = Math.max(1, ...codes.map((item) => item.count))
 
   return (
@@ -182,7 +184,7 @@ export default function Dashboard() {
           </div>
           <div className="dist-list">
             {['v3', 'v4'].map((version) => {
-              const count = versions[version] || 0
+              const count = versionCount(versions, version)
               const percent = versionTotal ? Math.round((count / versionTotal) * 100) : 0
               return (
                 <div className="dist-row" key={version}>
