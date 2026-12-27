@@ -10,9 +10,11 @@ from __future__ import annotations
 import atexit
 import concurrent.futures
 import html
+import io
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import threading
@@ -592,7 +594,7 @@ def map_result_stage(stage: str, *, success: bool = False) -> tuple[str, bool]:
         return "verify", False
     if stage == "verify_failed":
         return "verify", True
-    if stage in ("detect_failed", "no_slider", "drag"):
+    if stage in ("detect_failed", "no_slider", "no_widget", "drag"):
         return "recognize", False
     if stage in ("load_page", "captcha_error", "not_ready", "wait_slider", "click_radar"):
         return "load", False
@@ -612,7 +614,44 @@ def _empty_result() -> dict:
         "solver": "playwright",
         "mouse_backend": "cdp",
         "challenge_expired": False,
+        "captcha_type": "",
+        "pic_type": "",
+        "pic": "",
+        "coords": [],
+        "grid_indices": [],
     }
+
+
+def _parse_jsonp_data(text: str) -> dict | None:
+    """解析极验 JSONP 响应中的 data 对象，异常时返回 None。"""
+    body = (text or "").strip()
+    start = body.find("(")
+    end = body.rfind(")")
+    if start < 0 or end <= start:
+        return None
+    try:
+        root = json.loads(body[start + 1 : end])
+    except (TypeError, ValueError):
+        return None
+    data = root.get("data") if isinstance(root, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def _success_from_capture(
+    result: dict, captured: dict, captcha_type: str, fallback_challenge: str
+) -> dict:
+    result.update(
+        {
+            "success": True,
+            "validate": captured.get("geetest_validate", ""),
+            "challenge": captured.get("geetest_challenge", "") or fallback_challenge,
+            "error": "",
+            "stage": "success",
+            "captcha_type": captcha_type,
+            "challenge_expired": False,
+        }
+    )
+    return result
 
 
 
@@ -718,6 +757,206 @@ class _BrowserSession:
         self._launch_key = key
         return browser
 
+    def _solve_click_page(
+        self,
+        page,
+        ctx,
+        mouse,
+        result: dict,
+        click_solver,
+        captured: dict,
+        challenge: str,
+        timeout_ms: int,
+    ) -> dict:
+        result["stage"] = "wait_click"
+        info: dict = {}
+        deadline = time.time() + min(timeout_ms / 1000.0, 8.0)
+        while time.time() < deadline:
+            try:
+                info = page.evaluate(
+                    """() => {
+                      const e = document.querySelector('.geetest_item_wrap');
+                      if (!e) return {};
+                      const r = e.getBoundingClientRect();
+                      const bg = getComputedStyle(e).backgroundImage || '';
+                      const m = bg.match(/url\\(["']?(.*?)["']?\\)/);
+                      return {
+                        url: m ? m[1] : '',
+                        rect: {x: r.x, y: r.y, width: r.width, height: r.height},
+                      };
+                    }"""
+                ) or {}
+            except Exception:
+                info = {}
+            if isinstance(info, dict) and info.get("url"):
+                break
+            time.sleep(0.2)
+        if not isinstance(info, dict) or not info.get("url"):
+            result.update({"stage": "detect_failed", "error": "未获取到点选图片"})
+            return result
+
+        cfg = captured.get("click_config") or {}
+        pic_type = str(cfg.get("pic_type") or "")
+        if pic_type == "space":
+            result.update(
+                {
+                    "stage": "unsupported",
+                    "captcha_type": "space",
+                    "error": "不支持的验证码题型 pic_type=space（3D 空间点选）",
+                }
+            )
+            return result
+        captcha_type = "nine" if pic_type == "nine" else "click"
+        result["captcha_type"] = captcha_type
+        result["pic_type"] = pic_type or "click"
+        result["pic"] = str(cfg.get("pic") or "")
+        if click_solver is None:
+            result.update(
+                {"stage": "unknown", "error": "click captcha requires a Solver"}
+            )
+            return result
+
+        url = str(info["url"])
+        if url.startswith("//"):
+            url = "https:" + url
+        elif url.startswith("/"):
+            url = "https://static.geetest.com" + url
+        try:
+            response = ctx.request.get(url, timeout=min(timeout_ms, 15000))
+            if response.status != 200:
+                raise RuntimeError(f"HTTP {response.status}")
+            image_bytes = response.body()
+        except Exception as exc:
+            result.update(
+                {
+                    "stage": "load",
+                    "error": f"点选图片下载失败: {type(exc).__name__}: {exc}",
+                }
+            )
+            return result
+        try:
+            from PIL import Image as _PILImage
+
+            with _PILImage.open(io.BytesIO(image_bytes)) as image:
+                image_w, _image_h = image.size
+        except Exception as exc:
+            result.update(
+                {
+                    "stage": "recognize",
+                    "error": f"点选图片解码失败: {type(exc).__name__}: {exc}",
+                }
+            )
+            return result
+
+        result["stage"] = "recognize"
+        try:
+            solve_result = click_solver.solve(image_bytes)
+        except Exception as exc:
+            result.update(
+                {
+                    "stage": "recognize",
+                    "error": f"click solve failed: {type(exc).__name__}: {exc}",
+                    "challenge_expired": False,
+                }
+            )
+            return result
+        coords = [
+            (float(c[0]), float(c[1]))
+            for c in (getattr(solve_result, "coords", None) or [])
+        ]
+        grid_indices = [
+            int(i) for i in (getattr(solve_result, "grid_indices", None) or [])
+        ]
+        if not coords:
+            result.update(
+                {
+                    "stage": "recognize",
+                    "error": "click solver returned no matches",
+                    "challenge_expired": False,
+                }
+            )
+            return result
+        result["coords"] = [[round(x, 2), round(y, 2)] for x, y in coords]
+        result["grid_indices"] = grid_indices
+        result["stage"] = "click"
+        box = page.locator(".geetest_item_wrap").first.bounding_box()
+        if not box:
+            result.update({"stage": "detect_failed", "error": "无法获取点选图片位置"})
+            return result
+        scale = float(box["width"]) / max(1.0, float(image_w))
+        for cx, cy in coords:
+            px = float(box["x"]) + cx * scale
+            py = float(box["y"]) + cy * scale
+            _click_human(
+                mouse, {"x": px - 1.0, "y": py - 1.0, "width": 2.0, "height": 2.0}
+            )
+            time.sleep(random.uniform(0.18, 0.32))
+
+        result["stage"] = "submit"
+        try:
+            page.wait_for_function(
+                "() => { const c = document.querySelector('.geetest_commit');"
+                " return !!c && !/(^|\\s)geetest_disable(\\s|$)/.test(c.className); }",
+                timeout=min(3000, timeout_ms),
+            )
+        except Exception:
+            pass
+        try:
+            commit = page.locator(".geetest_commit").first
+            cbox = commit.bounding_box()
+            if cbox:
+                _click_human(mouse, cbox)
+            else:
+                commit.click(timeout=3000)
+        except Exception as exc:
+            result.update(
+                {"stage": "submit", "error": f"点击确认失败: {type(exc).__name__}: {exc}"}
+            )
+            return result
+
+        result["stage"] = "wait_result"
+        deadline = time.time() + min(8.0, timeout_ms / 1000.0)
+        tip = ""
+        while time.time() < deadline:
+            cap = page.evaluate("window.__result")
+            if cap and isinstance(cap, dict) and cap.get("geetest_validate"):
+                return _success_from_capture(result, cap, captcha_type, challenge)
+            err = page.evaluate("window.__error")
+            if err:
+                result.update(
+                    {
+                        "stage": "verify_failed",
+                        "error": str(err),
+                        "challenge_expired": True,
+                    }
+                )
+                return result
+            try:
+                tip = str(
+                    page.locator(".geetest_result_tip").first.inner_text(timeout=500)
+                    or ""
+                ).strip()
+            except Exception:
+                tip = ""
+            if not tip:
+                try:
+                    body_text = page.locator("body").inner_text(timeout=500)
+                except Exception:
+                    body_text = ""
+                if "验证失败" in body_text:
+                    tip = "验证失败"
+            if tip and any(word in tip for word in ("失败", "错误", "重试")):
+                break
+            time.sleep(0.2)
+        result.update(
+            {
+                "stage": "verify_failed",
+                "error": tip or "验证未通过",
+                "challenge_expired": True,
+            }
+        )
+        return result
+
     def solve(
         self,
         result: dict,
@@ -727,6 +966,7 @@ class _BrowserSession:
         headless: bool,
         timeout_ms: int,
         executable_path: str | None,
+        click_solver=None,
     ) -> dict:
         mouse_backend, display = _resolve_mouse_runtime()
         if mouse_backend == "xdotool":
@@ -745,6 +985,34 @@ class _BrowserSession:
                 ctx_kwargs["user_agent"] = _browser_user_agent(browser)
             ctx = browser.new_context(**ctx_kwargs)
             page = ctx.new_page()
+            captured: dict = {"click_config": {}, "ajax": {}}
+
+            def _on_response(resp):
+                try:
+                    url = str(resp.url or "")
+                except Exception:
+                    return
+                if not any(key in url for key in ("/ajax.php", "/get.php")):
+                    return
+                if "geetest.com" not in url and "geevisit.com" not in url:
+                    return
+                try:
+                    data = _parse_jsonp_data(resp.text())
+                except Exception:
+                    return
+                if not isinstance(data, dict):
+                    return
+                if "/ajax.php" in url and isinstance(data.get("result"), str):
+                    captured["ajax"] = data
+                if "type=click" in url or (
+                    "/get.php" in url
+                    and isinstance(data.get("pic_type"), str)
+                    and data.get("pic")
+                ):
+                    captured["click_config"] = data
+
+            if hasattr(page, "on"):
+                page.on("response", _on_response)
             result["stage"] = "load_page"
             page_html = build_page_html(gt, challenge, cfg)
 
@@ -793,10 +1061,54 @@ class _BrowserSession:
                 except Exception:
                     pass
 
+            result["stage"] = "wait_captcha"
+            mode = ""
+            deadline = time.time() + min(timeout_ms / 1000.0, 15.0)
+            while time.time() < deadline:
+                cap = page.evaluate("window.__result")
+                if cap:
+                    return _success_from_capture(result, cap, "success", challenge)
+                err = page.evaluate("window.__error")
+                if err:
+                    result.update({"stage": "captcha_error", "error": str(err)})
+                    return result
+                try:
+                    if page.locator(".geetest_slider_button").count() > 0:
+                        mode = "slide"
+                        break
+                    if page.locator(".geetest_item_wrap").count() > 0:
+                        mode = "click"
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.25)
+            if not mode:
+                cap = page.evaluate("window.__result")
+                if cap:
+                    return _success_from_capture(result, cap, "success", challenge)
+                result.update(
+                    {"stage": "no_widget", "error": "未出现滑块或点选组件"}
+                )
+                return result
+            if mode == "click":
+                return self._solve_click_page(
+                    page,
+                    ctx,
+                    mouse,
+                    result,
+                    click_solver,
+                    captured,
+                    challenge,
+                    timeout_ms,
+                )
+
+            result["captcha_type"] = "slide"
             result["stage"] = "wait_slider"
             try:
                 page.wait_for_selector(
-                    ".geetest_slider_button", state="visible", timeout=min(timeout_ms, 15000)
+                    ".geetest_slider_button",
+                    state="visible",
+                    timeout=min(timeout_ms, 15000),
                 )
             except Exception:
                 result.update({"stage": "no_slider", "error": "未出现滑块"})
@@ -846,7 +1158,12 @@ class _BrowserSession:
                             stable = 0
                 time.sleep(0.3)
             if not info or info.get("error") or info.get("left", -1) < 0:
-                result.update({"stage": "detect_failed", "error": f"缺口检测失败: {info}"})
+                result.update(
+                    {
+                        "stage": "detect_failed",
+                        "error": f"缺口检测失败: {info}",
+                    }
+                )
                 return result
 
             detect = {
@@ -916,28 +1233,19 @@ class _BrowserSession:
             cap = page.evaluate("window.__result")
             err = page.evaluate("window.__error")
             if cap and cap.get("geetest_validate"):
-                result.update(
-                    {
-                        "success": True,
-                        "validate": cap.get("geetest_validate", ""),
-                        "challenge": cap.get("geetest_challenge", "") or challenge,
-                        "error": "",
-                        "stage": "success",
-                    }
-                )
-            else:
-                tip = ""
-                try:
-                    tip = page.locator(".geetest_result_title").first.inner_text(timeout=1000)
-                except Exception:
-                    pass
-                result.update(
-                    {
-                        "stage": "verify_failed",
-                        "error": str(err) if err else (tip or "验证未通过"),
-                        "challenge_expired": True,
-                    }
-                )
+                return _success_from_capture(result, cap, "slide", challenge)
+            tip = ""
+            try:
+                tip = page.locator(".geetest_result_title").first.inner_text(timeout=1000)
+            except Exception:
+                pass
+            result.update(
+                {
+                    "stage": "verify_failed",
+                    "error": str(err) if err else (tip or "验证未通过"),
+                    "challenge_expired": True,
+                }
+            )
             return result
         finally:
             if ctx is not None:
@@ -958,7 +1266,7 @@ def _get_browser_executor() -> concurrent.futures.ThreadPoolExecutor:
         return _browser_executor
 
 
-def _solve_slide_on_worker(
+def _solve_v3_on_worker(
     result: dict,
     gt: str,
     challenge: str,
@@ -966,13 +1274,21 @@ def _solve_slide_on_worker(
     headless: bool,
     timeout_ms: int,
     executable_path: str | None,
+    click_solver=None,
 ) -> dict:
     global _browser_session
     try:
         if _browser_session is None:
             _browser_session = _BrowserSession()
         return _browser_session.solve(
-            result, gt, challenge, cfg, headless, timeout_ms, executable_path
+            result,
+            gt,
+            challenge,
+            cfg,
+            headless,
+            timeout_ms,
+            executable_path,
+            click_solver=click_solver,
         )
     except Exception as exc:
         if _browser_session is not None:
@@ -1010,9 +1326,10 @@ def shutdown_browser_worker(*, wait: bool = True, timeout: float = 5.0) -> None:
 atexit.register(shutdown_browser_worker, wait=False, timeout=3.0)
 
 
-def solve_slide_with_playwright(
+def solve_v3_with_playwright(
     gt: str,
     challenge: str,
+    click_solver=None,
     *,
     headless: bool | None = None,
     timeout_ms: int | None = None,
@@ -1037,7 +1354,7 @@ def solve_slide_with_playwright(
     try:
         executor = _get_browser_executor()
         future = executor.submit(
-            _solve_slide_on_worker,
+            _solve_v3_on_worker,
             result,
             gt,
             challenge,
@@ -1045,8 +1362,27 @@ def solve_slide_with_playwright(
             bool(headless),
             timeout_ms,
             executable_path,
+            click_solver,
         )
         return future.result()
     except Exception as exc:
         result.update({"stage": "exception", "error": f"{type(exc).__name__}: {exc}"})
         return result
+
+
+def solve_slide_with_playwright(
+    gt: str,
+    challenge: str,
+    *,
+    headless: bool | None = None,
+    timeout_ms: int | None = None,
+    executable_path: str | None = None,
+) -> dict:
+    return solve_v3_with_playwright(
+        gt,
+        challenge,
+        None,
+        headless=headless,
+        timeout_ms=timeout_ms,
+        executable_path=executable_path,
+    )

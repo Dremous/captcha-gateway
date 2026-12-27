@@ -324,8 +324,17 @@ def test_slide_fallback_helpers():
             "兜底结果阶段映射正确",
             slide_browser.map_result_stage("verify_failed") == ("verify", True)
             and slide_browser.map_result_stage("detect_failed") == ("recognize", False)
+            and slide_browser.map_result_stage("no_widget") == ("recognize", False)
             and slide_browser.map_result_stage("not_ready") == ("load", False)
             and slide_browser.map_result_stage("unexpected") == ("unknown", False),
+        )
+        check(
+            "浏览器 JSONP 响应解析兼容 click/slide 配置",
+            slide_browser._parse_jsonp_data(
+                'geetest_123({"status":"success","data":{"pic_type":"nine","pic":"/p.jpg"}})'
+            )
+            == {"pic_type": "nine", "pic": "/p.jpg"}
+            and slide_browser._parse_jsonp_data("not jsonp") is None,
         )
     finally:
         for key, value in old_env.items():
@@ -337,7 +346,7 @@ def test_slide_fallback_helpers():
 
 async def test_slide_fallback_flow():
     orig_enabled = slide_browser.slide_fallback_enabled
-    orig_solve = slide_browser.solve_slide_with_playwright
+    orig_solve = slide_browser.solve_v3_with_playwright
     try:
         os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "1"
 
@@ -350,7 +359,7 @@ async def test_slide_fallback_flow():
         async def failing_slide(gt, challenge):
             raise RuntimeError("verify failed: challenge expired")
 
-        # 1) 开启 Playwright 时直接走 Playwright，不调用 gtlv 消耗 challenge
+        # 1) 开启 Playwright 时直接走浏览器，不做任何 gtlv HTTP 预检
         gtlv_calls = []
         pw_calls = []
 
@@ -358,39 +367,42 @@ async def test_slide_fallback_flow():
             gtlv_calls.append((gt, challenge))
             return await failing_slide(gt, challenge)
 
-        def pw_ok(gt, ch):
-            pw_calls.append((gt, ch))
+        def pw_ok(gt, ch, solver=None):
+            pw_calls.append((gt, ch, solver))
             return {
                 "success": True,
                 "validate": "pw-validate",
                 "challenge": "new-challenge",
                 "stage": "success",
+                "captcha_type": "slide",
                 "solver": "playwright",
             }
 
-        slide_browser.solve_slide_with_playwright = pw_ok
+        slide_browser.solve_v3_with_playwright = pw_ok
         c = new_test_client()
         c._get_cs = fake_get_cs
         c._get_jsonp = fake_ajax
         c._slide_validate = recording_gtlv
         val = await c.solve("gt-1", "ch-1")
         check(
-            "v3 滑块开启 Playwright 时直接求解并返回 validate",
+            "v3 开启 Playwright 时浏览器统一求解并返回 validate",
             val.validate == "pw-validate"
             and val.challenge == "new-challenge"
+            and val.captcha_type == "slide"
             and c.last_solver == "playwright"
-            and pw_calls == [("gt-1", "ch-1")]
+            and pw_calls == [("gt-1", "ch-1", None)]
             and gtlv_calls == [],
             f"{val!r} pw={pw_calls} gtlv={gtlv_calls}",
         )
 
         # 2) Playwright 失败（校验阶段）保留结构化阶段，不回落 gtlv
-        slide_browser.solve_slide_with_playwright = lambda gt, ch: {
+        slide_browser.solve_v3_with_playwright = lambda gt, ch, solver=None: {
             "success": False,
             "validate": "",
             "challenge": ch,
             "stage": "verify_failed",
             "error": "drag mismatch",
+            "captcha_type": "slide",
             "solver": "playwright",
             "challenge_expired": True,
         }
@@ -413,7 +425,7 @@ async def test_slide_fallback_flow():
 
         # 3) Playwright 失败（缺口检测阶段）不标记 challenge 已消耗
         gtlv_calls.clear()
-        slide_browser.solve_slide_with_playwright = lambda gt, ch: {
+        slide_browser.solve_v3_with_playwright = lambda gt, ch, solver=None: {
             "success": False,
             "stage": "detect_failed",
             "error": "canvas_not_found",
@@ -438,8 +450,8 @@ async def test_slide_fallback_flow():
         os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "0"
         gtlv_calls.clear()
         pw_calls.clear()
-        slide_browser.solve_slide_with_playwright = lambda gt, ch: (
-            pw_calls.append((gt, ch)) or {"success": True, "validate": "unexpected"}
+        slide_browser.solve_v3_with_playwright = lambda gt, ch, solver=None: (
+            pw_calls.append((gt, ch, solver)) or {"success": True, "validate": "unexpected"}
         )
         c4 = new_test_client()
         c4._get_cs = fake_get_cs
@@ -460,7 +472,7 @@ async def test_slide_fallback_flow():
         check("关闭 Playwright 时走 gtlv 且保留协议失败及阶段属性", ok)
     finally:
         slide_browser.slide_fallback_enabled = orig_enabled
-        slide_browser.solve_slide_with_playwright = orig_solve
+        slide_browser.solve_v3_with_playwright = orig_solve
         os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "0"
 
 

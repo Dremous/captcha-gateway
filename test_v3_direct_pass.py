@@ -6,6 +6,7 @@
 - result="click" 且图片为 pic_type="space" 时快速报错，不调用求解器；
 - click 分支按 gtlv 原流程委派；
 - slide 分支开启 Playwright 时直接走浏览器，关闭时才委派 gtlv；
+- 开启 Playwright 时直通 / 九宫格 / space 均由浏览器分支统一处理且零 HTTP 预检；
 - 未知 result 仍抛 UnsupportedCaptchaTypeError。
 """
 
@@ -20,7 +21,10 @@ from errors import SolveFailure
 from gtlv import ProtocolError, UnsupportedCaptchaTypeError
 from gtlv.client import Validation
 
-from gt_nine import NineAwareClient, SpaceCaptchaUnsupportedError
+from gt_nine import NineAwareClient, SpaceCaptchaUnsupportedError, nine_answer
+
+# 本文件前半部分验证关闭浏览器时的 gtlv 协议适配；浏览器分支用例内部再显式开启。
+os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "0"
 
 PASS, FAIL = 0, 0
 
@@ -215,23 +219,24 @@ async def case_slide_delegates():
 
 async def case_slide_playwright_primary():
     old_fallback = os.environ.get("SLIDE_PLAYWRIGHT_FALLBACK")
-    orig_solve = slide_browser.solve_slide_with_playwright
+    orig_solve = slide_browser.solve_v3_with_playwright
     os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "1"
     try:
         pw_calls = []
         gtlv_calls = []
 
-        def fake_pw_ok(gt, challenge):
+        def fake_pw_ok(gt, challenge, solver=None):
             pw_calls.append((gt, challenge))
             return {
                 "success": True,
                 "validate": "pw-validate",
                 "challenge": "pw-challenge-new",
                 "stage": "success",
+                "captcha_type": "slide",
                 "solver": "playwright",
             }
 
-        slide_browser.solve_slide_with_playwright = fake_pw_ok
+        slide_browser.solve_v3_with_playwright = fake_pw_ok
         http = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "slide"}})
         async with NineAwareClient(
             click_solver=object(), http_client=http, max_attempts=1, verify_delay=0
@@ -245,21 +250,23 @@ async def case_slide_playwright_primary():
             result = await client.solve("gt-abc", "challenge-4b")
             solver_label = client.last_solver
         check(
-            "开启 Playwright 时 slide 直接走浏览器，不调用 gtlv",
+            "开启 Playwright 时由浏览器统一求解，不做 gtlv HTTP 预检",
             result.challenge == "pw-challenge-new"
             and result.validate == "pw-validate"
             and result.captcha_type == "slide"
             and solver_label == "playwright"
             and pw_calls == [("gt-abc", "challenge-4b")]
-            and gtlv_calls == [],
-            f"{result!r} pw={pw_calls} gtlv={gtlv_calls}",
+            and gtlv_calls == []
+            and http.calls == [],
+            f"{result!r} pw={pw_calls} gtlv={gtlv_calls} http={http.calls}",
         )
 
         # Playwright 失败时不回退 gtlv，并保留结构化阶段
-        slide_browser.solve_slide_with_playwright = lambda gt, challenge: {
+        slide_browser.solve_v3_with_playwright = lambda gt, challenge, solver=None: {
             "success": False,
             "stage": "verify_failed",
             "error": "drag mismatch",
+            "captcha_type": "slide",
             "challenge_expired": True,
         }
         http2 = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "slide"}})
@@ -280,11 +287,114 @@ async def case_slide_playwright_primary():
             and raised.challenge_expired is True
             and raised.solver == "playwright"
             and "drag mismatch" in str(raised)
-            and gtlv_calls == [],
+            and gtlv_calls == []
+            and http2.calls == [],
             repr(raised),
         )
     finally:
-        slide_browser.solve_slide_with_playwright = orig_solve
+        slide_browser.solve_v3_with_playwright = orig_solve
+        if old_fallback is None:
+            os.environ.pop("SLIDE_PLAYWRIGHT_FALLBACK", None)
+        else:
+            os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = old_fallback
+
+
+async def case_browser_unified_dispatch():
+    old_fallback = os.environ.get("SLIDE_PLAYWRIGHT_FALLBACK")
+    orig_solve = slide_browser.solve_v3_with_playwright
+    os.environ["SLIDE_PLAYWRIGHT_FALLBACK"] = "1"
+    try:
+        # 1) 浏览器直通：不做任何 HTTP 预检、不加载求解器
+        calls = []
+
+        def fake_direct(gt, challenge, solver=None):
+            calls.append((gt, challenge, solver))
+            return {
+                "success": True,
+                "validate": "browser-direct",
+                "challenge": "browser-direct-challenge",
+                "captcha_type": "success",
+                "stage": "success",
+            }
+
+        slide_browser.solve_v3_with_playwright = fake_direct
+        http = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "slide"}})
+        solver = RecordingSolver()
+        async with NineAwareClient(
+            click_solver=solver, http_client=http, max_attempts=1, verify_delay=0
+        ) as client:
+            result = await client.solve("gt-b", "ch-b")
+        check(
+            "浏览器直通返回 validate 且零 HTTP 预检",
+            result.validate == "browser-direct"
+            and result.captcha_type == "success"
+            and calls == [("gt-b", "ch-b", solver)]
+            and http.calls == []
+            and not solver.called,
+            f"{result!r} calls={calls} http={http.calls}",
+        )
+
+        # 2) 浏览器九宫格：保存 pic/pic_type/答案，供失败样本捕获使用
+        slide_browser.solve_v3_with_playwright = lambda gt, challenge, solver=None: {
+            "success": True,
+            "validate": "nine-validate",
+            "challenge": challenge,
+            "captcha_type": "nine",
+            "stage": "success",
+            "pic_type": "nine",
+            "pic": "pic/nine.jpg",
+            "coords": [[34.0, 123.0], [204.0, 123.0]],
+            "grid_indices": [0, 4],
+        }
+        http2 = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "slide"}})
+        async with NineAwareClient(
+            click_solver=RecordingSolver(), http_client=http2, max_attempts=1, verify_delay=0
+        ) as client:
+            result = await client.solve("gt-n", "ch-n")
+            pic_type = client.pic_type
+            pic_path = client.pic_path
+            answer = client.last_answer
+        check(
+            "浏览器九宫格成功时记录题型/图片/九宫格答案",
+            result.captcha_type == "nine"
+            and pic_type == "nine"
+            and pic_path == "pic/nine.jpg"
+            and answer == nine_answer([0, 4])
+            and http2.calls == [],
+            f"{result!r} {pic_type} {pic_path} {answer} {http2.calls}",
+        )
+
+        # 3) 浏览器遇到 space 题型快速报不支持
+        slide_browser.solve_v3_with_playwright = lambda gt, challenge, solver=None: {
+            "success": False,
+            "stage": "unsupported",
+            "captcha_type": "space",
+            "error": "unsupported space",
+        }
+        http3 = FakeHttp({CS_URL: CS_DATA, AJAX_URL: {"result": "slide"}})
+        raised = None
+        async with NineAwareClient(
+            click_solver=RecordingSolver(), http_client=http3, max_attempts=1, verify_delay=0
+        ) as client:
+            try:
+                await client.solve("gt-s", "ch-s")
+            except SpaceCaptchaUnsupportedError as exc:
+                raised = exc
+            attrs = (
+                client.last_stage,
+                client.last_captcha_type,
+                client.last_solver,
+                client.last_challenge_expired,
+            )
+        check(
+            "浏览器识别 space 题型时快速报不支持且不消耗 challenge",
+            raised is not None
+            and attrs == ("unsupported", "space", "none", False)
+            and http3.calls == [],
+            f"{raised!r} attrs={attrs} http={http3.calls}",
+        )
+    finally:
+        slide_browser.solve_v3_with_playwright = orig_solve
         if old_fallback is None:
             os.environ.pop("SLIDE_PLAYWRIGHT_FALLBACK", None)
         else:
@@ -315,6 +425,7 @@ async def run_async():
     await case_click_delegates()
     await case_slide_delegates()
     await case_slide_playwright_primary()
+    await case_browser_unified_dispatch()
     await case_unknown_type()
 
 

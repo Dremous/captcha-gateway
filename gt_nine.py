@@ -153,15 +153,99 @@ class NineAwareClient(Client):
                 "不支持的验证码题型 pic_type=space（3D 空间点选），请重新获取验证码"
             )
 
+    async def _solve_v3_browser(self, gt: str, challenge: str) -> Validation:
+        """开启 Playwright 时完全在浏览器内完成题型判别与求解。
+
+        不再调用 get.php/ajax.php 预检，避免提前消费同一 challenge。
+        """
+        from slide_browser import map_result_stage, solve_v3_with_playwright
+
+        solver = getattr(self, "_click_solver", None)
+        if solver is None and getattr(self, "_lazy_click_solver", False):
+            try:
+                solver = await self._get_click_solver()
+            except AttributeError:
+                solver = None
+        self.last_solver = "playwright"
+        self.last_stage = "load"
+        self.last_challenge_expired = False
+        result = await run_blocking(
+            solve_v3_with_playwright, gt, challenge, solver
+        )
+        captcha_type = str(result.get("captcha_type") or "")
+        if captcha_type == "space" or result.get("stage") == "unsupported":
+            self.last_captcha_type = captcha_type or "space"
+            self.last_stage = "unsupported"
+            self.last_solver = "none"
+            self.last_challenge_expired = False
+            raise SpaceCaptchaUnsupportedError(
+                "不支持的验证码题型 pic_type=space（3D 空间点选），请重新获取验证码"
+            )
+        pic_type = str(result.get("pic_type") or "")
+        if pic_type:
+            self.pic_type = pic_type
+        pic = str(result.get("pic") or "")
+        if pic:
+            self.pic_path = pic
+        coords = result.get("coords") or []
+        if coords:
+            if captcha_type == "nine" and result.get("grid_indices"):
+                try:
+                    self.last_answer = nine_answer(result["grid_indices"])
+                except Exception:
+                    self.last_answer = ""
+            if not self.last_answer:
+                try:
+                    self.last_answer = _click_key(
+                        [(float(c[0]), float(c[1])) for c in coords]
+                    )
+                except Exception:
+                    self.last_answer = ""
+        if result.get("success") and result.get("validate"):
+            self.last_stage = "verify"
+            self.last_solver = "playwright"
+            self.last_challenge_expired = False
+            final_type = captcha_type or "slide"
+            self.last_captcha_type = None if final_type == "success" else final_type
+            return Validation(
+                gt,
+                result.get("challenge") or challenge,
+                result["validate"],
+                final_type,
+            )
+        stage, expired = map_result_stage(str(result.get("stage") or "unknown"))
+        if result.get("challenge_expired") is True:
+            expired = True
+        self.last_stage = stage
+        self.last_challenge_expired = expired
+        self.last_captcha_type = captcha_type or "slide"
+        self.last_solver = "playwright"
+        detail = result.get("error") or "unknown error"
+        label = (
+            "slide"
+            if self.last_captcha_type == "slide"
+            else self.last_captcha_type
+        )
+        raise SolveFailure(
+            f"playwright {label} failed: {detail}",
+            stage=stage,
+            captcha_type=self.last_captcha_type,
+            challenge_expired=expired,
+            solver="playwright",
+        )
+
     async def solve(self, gt: str, challenge: str) -> Validation:
         """求解一组 v3 challenge。
 
-        极验对低风险会话可能直接返回 ``result="success"`` + ``validate``
-        （无需图片交互）；gtlv 0.1.6 只认 click / slide，这里先处理该分支，
-        click / slide 仍完全复用 gtlv 原有流程。
+        开启 Playwright 时在浏览器内直接区分直通/滑块/点选/文字点选/九宫格，
+        不提前请求 get.php/ajax.php；关闭时保留 gtlv 原有协议流程。
         """
         if not gt or not challenge:
             raise ValueError("gt and challenge must not be empty")
+        from slide_browser import slide_fallback_enabled
+
+        if slide_fallback_enabled():
+            return await self._solve_v3_browser(gt, challenge)
         self.last_stage = "load"
         self.last_captcha_type = None
         self.last_solver = "gtlv"
