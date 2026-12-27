@@ -4,7 +4,7 @@
 同一地址同时支持极验三代 (v3) 与四代 (v4)，通过 version 参数分流，缺省按 3 处理。
 
 识别内核：
-- v3: gtlv          (Client.solve(gt, challenge) -> challenge / validate)
+- v3: Playwright 浏览器统一求解（直通/滑块/图标与文字点选/九宫格）
 - v4: wulu-geetest-bypass (Geetest(...).resolve() -> 五字段)
 
 环境变量见 README.md。MOCK_MODE=1 时不加载内核、不发起外部请求，仅用于冒烟测试。

@@ -2,7 +2,6 @@ fastapi>=0.110
 uvicorn>=0.29
 gtlv
 wulu-geetest-bypass[all]>=0.5.0,<0.6.0
-wulu-geetest-bypass-icon>=0.2.0
 numpy>=1.26,<3
 pillow>=10
 onnxruntime>=1.20

@@ -328,12 +328,7 @@ async def test_slide_browser_flow():
     orig_solve = slide_browser.solve_v3_with_playwright
     try:
         # 1) v3 固定走浏览器，不做任何 gtlv HTTP 预检
-        gtlv_calls = []
         pw_calls = []
-
-        async def recording_gtlv(gt, challenge):
-            gtlv_calls.append((gt, challenge))
-            raise RuntimeError("gtlv path should not be called")
 
         def pw_ok(gt, ch, solver=None):
             pw_calls.append((gt, ch, solver))
@@ -348,7 +343,6 @@ async def test_slide_browser_flow():
 
         slide_browser.solve_v3_with_playwright = pw_ok
         c = new_test_client()
-        c._slide_validate = recording_gtlv
         val = await c.solve("gt-1", "ch-1")
         check(
             "v3 固定由 Playwright 浏览器统一求解并返回 validate",
@@ -356,12 +350,11 @@ async def test_slide_browser_flow():
             and val.challenge == "new-challenge"
             and val.captcha_type == "slide"
             and c.last_solver == "playwright"
-            and pw_calls == [("gt-1", "ch-1", None)]
-            and gtlv_calls == [],
-            f"{val!r} pw={pw_calls} gtlv={gtlv_calls}",
+            and pw_calls == [("gt-1", "ch-1", None)],
+            f"{val!r} pw={pw_calls}",
         )
 
-        # 2) Playwright 失败（校验阶段）保留结构化阶段，不回落 gtlv
+        # 2) Playwright 失败（校验阶段）保留结构化阶段，不回退旧求解流程
         slide_browser.solve_v3_with_playwright = lambda gt, ch, solver=None: {
             "success": False,
             "validate": "",
@@ -373,7 +366,6 @@ async def test_slide_browser_flow():
             "challenge_expired": True,
         }
         c2 = new_test_client()
-        c2._slide_validate = recording_gtlv
         try:
             await c2.solve("gt-2", "ch-2")
             ok = False
@@ -388,14 +380,12 @@ async def test_slide_browser_flow():
         check("Playwright 滑块失败抛 SolveFailure(verify/slide/playwright)", ok)
 
         # 3) Playwright 失败（缺口检测阶段）不标记 challenge 已消耗
-        gtlv_calls.clear()
         slide_browser.solve_v3_with_playwright = lambda gt, ch, solver=None: {
             "success": False,
             "stage": "detect_failed",
             "error": "canvas_not_found",
         }
         c3 = new_test_client()
-        c3._slide_validate = recording_gtlv
         try:
             await c3.solve("gt-3", "ch-3")
             ok = False
@@ -404,7 +394,6 @@ async def test_slide_browser_flow():
                 exc.stage == "recognize"
                 and exc.challenge_expired is False
                 and exc.solver == "playwright"
-                and gtlv_calls == []
             )
         check("Playwright 缺口检测失败映射为 recognize 且未消耗", ok)
 

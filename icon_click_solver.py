@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 from dataclasses import dataclass
 
 import cv2
@@ -25,6 +24,8 @@ log = logging.getLogger("captcha_gateway.icon_click")
 # 与 wulu-geetest-bypass-icon 的 8 方向名称保持一致。
 # 屏幕坐标：x 向右，y 向下；角度 atan2(dy, dx)。
 _DIR_BY_INDEX = ("r", "rd", "d", "ld", "l", "lu", "u", "ru")
+# 图标方向检测置信度下限（固定值，不通过环境变量调整）
+ICON_DIR_MIN_CONF = 0.35
 
 
 class IconDirectionError(RuntimeError):
@@ -168,7 +169,7 @@ def detect_direction_icons(image: bytes) -> list[dict]:
     # 切掉底部提示条，避免把提示条箭头也当成背景图标。
     bg = img[: max(1, h - 45)]
     raw = _detect(bg)
-    min_conf = float(os.getenv("V3_ICON_DIR_CONF", "0.35"))
+    min_conf = ICON_DIR_MIN_CONF
     detections = []
     for item in raw:
         conf = float(item.get("conf", 0.0))
