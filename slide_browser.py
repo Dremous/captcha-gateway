@@ -210,9 +210,10 @@ _DETECT_JS = r"""
       }
     }
     const pArea = px.length;
-    const base = (left >= 0 ? left : minX) - pieceLeft;
+    const preferred = left >= 0 ? left - pieceLeft : 0;
+    // 在全画布范围搜索，避免左侧噪声像素污染 minX 或列阈值 left 后把搜索窗口带偏。
     for (let dy = -4; dy <= 4; dy++) {
-      for (let dx = base - 10; dx <= base + 10; dx++) {
+      for (let dx = -pieceLeft; dx <= w - pieceLeft - pieceW; dx++) {
         let hit = 0;
         for (let k = 0; k < pArea; k++) {
           const xx = px[k] + dx, yy = py[k] + dy;
@@ -221,7 +222,8 @@ _DETECT_JS = r"""
         }
         const score = hit / pArea;
         if (score > matchScore ||
-            (score === matchScore && Math.abs(dx - base) < Math.abs(matchX - base))) {
+            (score === matchScore && score > 0 &&
+             Math.abs(dx - preferred) < Math.abs(matchX - preferred))) {
           matchScore = score; matchX = dx;
         }
       }

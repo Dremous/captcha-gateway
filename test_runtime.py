@@ -507,10 +507,11 @@ def test_async_logging():
 
 def test_slide_browser_helpers():
     check(
-        "缺口检测以 left 为锚点做轮廓掩码匹配",
+        "缺口检测在全画布范围做轮廓掩码匹配",
         "geetest_canvas_slice" in slide_browser._DETECT_JS
         and "holeMask" in slide_browser._DETECT_JS
-        and "const base = (left >= 0 ? left : minX) - pieceLeft" in slide_browser._DETECT_JS
+        and "for (let dx = -pieceLeft; dx <= w - pieceLeft - pieceW; dx++)"
+        in slide_browser._DETECT_JS
         and "hasPiece" in slide_browser._DETECT_JS,
     )
     check(
