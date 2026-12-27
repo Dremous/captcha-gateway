@@ -200,6 +200,9 @@ def _write_outcome(capture_dir: Path | None, payload: dict) -> None:
 class _CapturingClickSolver:
     """临时调试：保存实际送进 gtlv 点选模型的验证码图片及每次求解结果。"""
 
+    # 让浏览器流程与 gtlv 流程都把 pic_type 传进包装器，再转发给内部求解器。
+    supports_pic_type = True
+
     def __init__(self, capture_dir: Path, solver=None):
         self._dir = capture_dir
         self._solver = solver

@@ -85,6 +85,30 @@ def run():
             str(rec),
         )
 
+        class PicAwareSolver:
+            supports_pic_type = True
+
+            def __init__(self):
+                self.seen_pic_types = []
+
+            def solve(self, image: bytes, pic_type=None):
+                self.seen_pic_types.append(pic_type)
+                return FakeResult()
+
+        pic_aware = PicAwareSolver()
+        d_pic = root / "samples_pic"
+        d_pic.mkdir()
+        cap_pic = m._CapturingClickSolver(d_pic, solver=pic_aware)
+        check("样本捕获包装器声明支持 pic_type", cap_pic.supports_pic_type is True)
+        cap_pic.solve(b"\xff\xd8\xff\xe0fakejpeg2", pic_type="icon")
+        check(
+            "样本捕获包装器把 pic_type 转发给内部求解器",
+            pic_aware.seen_pic_types == ["icon"],
+            str(pic_aware.seen_pic_types),
+        )
+        rec_pic = json.loads((d_pic / "click_01.json").read_text(encoding="utf-8"))
+        check("点选捕获记录包含 pic_type", rec_pic.get("pic_type") == "icon", str(rec_pic))
+
         cap2 = m._CapturingClickSolver(d)
         cap2._solver = FailSolver()
         threw = False

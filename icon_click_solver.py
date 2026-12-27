@@ -56,15 +56,20 @@ def _find_prompt_bar(img: np.ndarray) -> tuple[int, int, int, int] | None:
     sub_w = min(200, w)
     sub = img[h - sub_h : h, 0:sub_w]
     gray = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY)
-    white = (gray > 200).astype(np.uint8) * 255
-    white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    num, _labels, stats, _cent = cv2.connectedComponentsWithStats(white, 8)
     best = None
-    for i in range(1, num):
-        x, y, ww, hh, area = (int(v) for v in stats[i])
-        if x <= 3 and ww >= 80 and hh >= 25 and area >= 1500 and y + hh >= sub_h - 5:
-            if best is None or area > best[0]:
-                best = (area, x, y, ww, hh)
+    # 提示条背景接近纯白；先用高阈值避免把背景照片里的浅色天空/雪地连进来。
+    for threshold in (235, 225, 200):
+        white = (gray > threshold).astype(np.uint8) * 255
+        white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        num, _labels, stats, _cent = cv2.connectedComponentsWithStats(white, 8)
+        best = None
+        for i in range(1, num):
+            x, y, ww, hh, area = (int(v) for v in stats[i])
+            if x <= 3 and ww >= 80 and hh >= 25 and area >= 1500 and y + hh >= sub_h - 5:
+                if best is None or area > best[0]:
+                    best = (area, x, y, ww, hh)
+        if best is not None:
+            break
     if best is None:
         return None
     _, x, y, ww, hh = best
@@ -101,6 +106,11 @@ def _extract_prompt_arrows_detail(image: bytes) -> tuple[list[dict], dict]:
     if bar is None:
         raise IconDirectionError("no prompt bar detected")
     bx, by, bw, bh = bar
+    # 即使浅色照片与提示条连成一块，也只取图像底部真实提示条区域。
+    max_bar_h = max(44, int(round(w * 44 / 344)))
+    if bh > max_bar_h:
+        by += bh - max_bar_h
+        bh = max_bar_h
     bar_img = img[by : by + bh, bx : bx + bw]
     # 去掉 2px 边框，避免边界线干扰连通域。
     inner = bar_img[2:-2, 2:-2]

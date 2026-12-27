@@ -37,6 +37,8 @@ def test_prompt_arrows():
     cases = {
         "7ea7e5a0_click_01.jpg": ["ru", "l", "r"],
         "0a04c264_click_01.jpg": ["u", "r", "ld"],
+        # 浅色叶片与白色提示条连成一片的历史失败样本
+        "3e08de02_click_01.jpg": ["ld", "u", "r"],
     }
     for name, expected in cases.items():
         raw = (DATA / name).read_bytes()

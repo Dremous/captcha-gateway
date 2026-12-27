@@ -65,7 +65,7 @@ def _recognize_phrase_chars(ps, img: np.ndarray, boxes: list[tuple]) -> tuple[li
         confs[i] = float(scores[i]) if i < len(scores) else 0.0
 
     # 空识别或低置信度时，对问题框做放大+白边 OCR 重试。
-    retry = [i for i, c in enumerate(chars) if not c or confs[i] < 0.55]
+    retry = [i for i, c in enumerate(chars) if not c or confs[i] < 0.75]
     if retry:
         variants: list[np.ndarray] = []
         owners: list[int] = []
