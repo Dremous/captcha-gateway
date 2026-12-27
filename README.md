@@ -49,7 +49,7 @@
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
 | v3 | Playwright 浏览器统一求解 / [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + 图标方向点选求解器 + `gt_nine.py` 协议适配 | 开启 `SLIDE_PLAYWRIGHT_FALLBACK`（默认）时先直接加载页面并在浏览器内点击开始验证，由页面实际出现的组件区分直通、滑块、图标点选、文字点选和 3×3 九宫格（`pic_type=nine` 由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案；`pic_type=icon` 优先用 `wulu-geetest-bypass-icon` 方向检测 + 提示条箭头抽取匹配，失败自动回退经典点选）；不提前请求 `get.php`/`ajax.php`，避免破坏同一 challenge；遇到 `pic_type=space` 快速报不支持。关闭开关时走 `gtlv` + 自建求解器流程 |
-| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python；已实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed`；`phrase` 增加低阈值定位兜底、缺字 OCR 放大/白边重试、CTC 候选字结合离线四字词表纠正 OCR/语序与诊断日志；`word` 在候选不足时按置信度逐级重试并尝试放大/对比度变体；`icon` 在未知方向 MD5 或漏检时回退 `similarity` 相似度匹配；`svg_icon` / `voice` 已做 `wreq 0.13+` 的 `memoryview` 兼容；`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 明确不支持 |
+| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python；已实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed`；`phrase` 增加低阈值定位兜底、缺字 OCR 放大/白边重试、CTC 候选字结合离线四字词表/二字词频纠正 OCR/语序与诊断日志；`word` 在候选不足时按置信度逐级重试并尝试放大/对比度变体；`icon` 在未知方向 MD5 或漏检时回退 `similarity` 相似度匹配；`svg_icon` / `voice` 已做 `wreq 0.13+` 的 `memoryview` 兼容；`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 明确不支持 |
 
 <a id="architecture"></a>
 ## 架构与流程
@@ -590,7 +590,7 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 
 - 真实识别成功率取决于极验风控、出口 IP 质量和验证码类型，不作保证。
 - v4 的 `canvas` / `pencil` / `space` 当前不支持：入口直接返回 `50001`，`error_stage=unsupported`、`solver=none`，错误信息为 `unsupported risk_type: <类型>`。
-- v4 的 `phrase` 在定位不足 4 框时会降低检测阈值重试，OCR 缺字或低置信度时对局部裁剪做放大/白边重试；结合识别模型 CTC 候选字与离线四字词表（`v4_phrase_lexicon.txt`）纠正形近字和语序，并记录候选字、命中来源与候选顺序；仍失败会如实返回非 0 码。
+- v4 的 `phrase` 在定位不足 4 框时会降低检测阈值重试，OCR 缺字或低置信度时对局部裁剪做放大/白边重试；结合识别模型 CTC 候选字、离线四字词表与二字词频（`v4_phrase_lexicon.txt`）纠正形近字和语序，并记录候选字、命中来源与候选顺序；仍失败会如实返回非 0 码。
 - v4 的 `word` 在 YOLO 候选数不足时按 `0.40→0.25→0.15` 降低置信度并尝试放大/对比度增强变体，记录每次尝试的候选数与最终采用结果；仍不足时保留上游 `word: N questions but only M candidates` 错误信息。
 - 调试 v4 `phrase`/`word` 时可在容器环境变量中设置 `V4_CAPTURE_DIR=/app/data/v4-captures`（或任意持久化目录），失败样本（背景图、题图、尝试记录 JSON）会自动落盘，默认未设置时不保存。
 - v4 的 `icon` 优先走方向资源匹配；遇到未知题目 MD5 或方向漏检时自动回退 `similarity` 相似度定位（依赖公开 `yolo-icon` 模型），回退也失败才返回 `50001`、`error_stage=recognize`，错误信息以 `v4 icon unavailable:` 开头。

@@ -10,6 +10,7 @@ from __future__ import annotations
 import itertools
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -69,43 +70,75 @@ def _first_cjk(text: object) -> str:
 
 
 @lru_cache(maxsize=1)
-def _phrase_lexicon() -> frozenset[str]:
-    """离线四字词表，用于在 OCR 候选组合/语序模型结果之间做选择。"""
-    words: set[str] = set()
+def _phrase_resources() -> tuple[frozenset[str], dict[str, int]]:
+    """加载离线资源：四字短语词表 + 二字词频（用于 2+2 词组组合评分）。"""
+    phrases: set[str] = set()
+    word_freq: dict[str, int] = {}
     try:
         with _PHRASE_LEXICON_FILE.open("r", encoding="utf-8") as fh:
             for line in fh:
-                word = line.strip()
-                if len(word) == 4 and all(_CJK_RE.fullmatch(ch) for ch in word):
-                    words.add(word)
+                raw = line.strip()
+                if not raw or raw.startswith("#"):
+                    continue
+                parts = raw.split()
+                if len(parts) == 1:
+                    word = parts[0]
+                    if len(word) == 4 and all(_CJK_RE.fullmatch(ch) for ch in word):
+                        phrases.add(word)
+                elif len(parts) == 2:
+                    word = parts[0]
+                    if len(word) == 2 and all(_CJK_RE.fullmatch(ch) for ch in word):
+                        try:
+                            word_freq[word] = int(parts[1])
+                        except ValueError:
+                            pass
     except OSError as exc:
         log.warning("v4 phrase lexicon unavailable: %s", exc)
-    return frozenset(words)
+    return frozenset(phrases), word_freq
+
+
+def _phrase_lexicon() -> frozenset[str]:
+    """离线四字词表，用于在 OCR 候选组合/语序模型结果之间做选择。"""
+    return _phrase_resources()[0]
+
+
+def _phrase_word_freq() -> dict[str, int]:
+    return _phrase_resources()[1]
+
+
+def _pad_resize(crop: np.ndarray, scale: float) -> np.ndarray:
+    h, w = crop.shape[:2]
+    resized = cv2.resize(
+        crop,
+        (max(1, round(w * scale)), max(1, round(h * scale))),
+        interpolation=cv2.INTER_CUBIC,
+    )
+    pad = 10
+    return cv2.copyMakeBorder(
+        resized,
+        pad,
+        pad,
+        pad,
+        pad,
+        cv2.BORDER_CONSTANT,
+        value=(255, 255, 255),
+    )
 
 
 def _ocr_variants(crop: np.ndarray) -> list[np.ndarray]:
     if crop is None or crop.size == 0:
         return []
-    h, w = crop.shape[:2]
-    variants = []
-    for scale in (2.0, 3.0):
-        resized = cv2.resize(
-            crop,
-            (max(1, round(w * scale)), max(1, round(h * scale))),
-            interpolation=cv2.INTER_CUBIC,
+    variants = [_pad_resize(crop, scale) for scale in (2.0, 3.0)]
+    try:
+        lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB)
+        l_ch, a_ch, b_ch = cv2.split(lab)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
+        enhanced = cv2.cvtColor(
+            cv2.merge([clahe.apply(l_ch), a_ch, b_ch]), cv2.COLOR_LAB2BGR
         )
-        # 增加白边，避免字贴边时识别模型切掉笔画。
-        pad = 10
-        padded = cv2.copyMakeBorder(
-            resized,
-            pad,
-            pad,
-            pad,
-            pad,
-            cv2.BORDER_CONSTANT,
-            value=(255, 255, 255),
-        )
-        variants.append(padded)
+        variants.append(_pad_resize(enhanced, 2.0))
+    except Exception as exc:
+        log.debug("v4 phrase contrast OCR variant failed: %s", exc)
     return variants
 
 
@@ -126,7 +159,7 @@ def _phrase_primary_ocr(ps, crops: list[np.ndarray]) -> tuple[list[str], list[fl
     return chars, confs
 
 
-def _phrase_ctc_candidates(ps, crops: list[np.ndarray], limit: int = 3) -> list[list[tuple[str, float]]]:
+def _phrase_ctc_candidates(ps, crops: list[np.ndarray], limit: int = 4) -> list[list[tuple[str, float]]]:
     """从 RapidOCR 识别模型的 CTC 后验里取每个单字的 top-k 候选。
 
     常规 ``recognize_txt`` 只返回 top1 文本，容易把形近字直接丢掉（例如 举/枚）。
@@ -179,6 +212,67 @@ def _phrase_ctc_candidates(ps, crops: list[np.ndarray], limit: int = 3) -> list[
     return result
 
 
+def _phrase_has_lexicon_match(chars: list[str]) -> bool:
+    if len(chars) != 4 or any(not c for c in chars):
+        return False
+    lexicon = _phrase_lexicon()
+    return any(
+        "".join(chars[i] for i in perm) in lexicon
+        for perm in itertools.permutations(range(4))
+    )
+
+
+def _chars_have_structured_phrase(
+    chars: list[str], lexicon: frozenset[str], word_freq: dict[str, int]
+) -> bool:
+    """轻量预筛：替代候选组合可能构成词表短语或 2+2 词组时才调用语序模型。"""
+    for perm in itertools.permutations(range(4)):
+        phrase = "".join(chars[i] for i in perm)
+        if phrase in lexicon:
+            return True
+        if phrase[:2] in word_freq and phrase[2:] in word_freq:
+            return True
+    return False
+
+
+def _ocr_variant_collect(
+    ps,
+    crops: list[np.ndarray],
+    owners: list[int],
+    candidate_maps: list[dict[str, float]],
+    chars: list[str],
+    confs: list[float],
+    allow_override: bool,
+) -> None:
+    variants: list[np.ndarray] = []
+    label_owners: list[int] = []
+    for i in owners:
+        for variant in _ocr_variants(crops[i]):
+            variants.append(variant)
+            label_owners.append(i)
+    if not variants:
+        return
+    try:
+        result = ps._ocr().recognize_txt(variants)
+    except Exception as exc:
+        log.info("v4 phrase OCR variants failed: %s", exc)
+        result = None
+    txts = list(getattr(result, "txts", None) or [])
+    scores = list(getattr(result, "scores", None) or [])
+    for n, owner in enumerate(label_owners):
+        raw = txts[n] if n < len(txts) else ""
+        ch = _first_cjk(raw)
+        if not ch:
+            continue
+        sc = float(scores[n]) if n < len(scores) else 0.0
+        candidate_maps[owner][ch] = max(candidate_maps[owner].get(ch, 0.0), sc)
+        if allow_override and (
+            not chars[owner] or (confs[owner] < 0.75 and sc > confs[owner])
+        ):
+            chars[owner] = ch
+            confs[owner] = sc
+
+
 def _recognize_phrase_candidates(
     ps, img: np.ndarray, boxes: list[tuple]
 ) -> tuple[list[str], list[float], list[list[tuple[str, float]]]]:
@@ -192,33 +286,25 @@ def _recognize_phrase_candidates(
             item[ch] = max(float(conf), 0.001)
         candidate_maps.append(item)
 
-    # 低置信度/空识别时的放大+白边 OCR 重试（保持原有行为）。
+    # 低置信度/空识别时的放大+白边 OCR 重试（保持原有行为，允许替换主字）。
     retry = [i for i, c in enumerate(chars) if not c or confs[i] < 0.75]
     if retry:
-        variants: list[np.ndarray] = []
-        owners: list[int] = []
-        for i in retry:
-            for variant in _ocr_variants(crops[i]):
-                variants.append(variant)
-                owners.append(i)
-        if variants:
-            try:
-                result2 = ps._ocr().recognize_txt(variants)
-            except Exception as exc:
-                log.info("v4 phrase OCR retry failed: %s", exc)
-                result2 = None
-            txts2 = list(getattr(result2, "txts", None) or [])
-            scores2 = list(getattr(result2, "scores", None) or [])
-            for n, owner in enumerate(owners):
-                raw = txts2[n] if n < len(txts2) else ""
-                ch = _first_cjk(raw)
-                if not ch:
-                    continue
-                sc = float(scores2[n]) if n < len(scores2) else 0.0
-                candidate_maps[owner][ch] = max(candidate_maps[owner].get(ch, 0.0), sc)
-                if not chars[owner] or sc > confs[owner]:
-                    chars[owner] = ch
-                    confs[owner] = sc
+        _ocr_variant_collect(
+            ps, crops, retry, candidate_maps, chars, confs, allow_override=True
+        )
+
+    # 主识别四字不在离线词表时，对全部字框再跑一遍放大/白边 OCR，
+    # 只把结果加入候选集合（不覆盖高置信主识别字），用于发现形近字误识别。
+    if not _phrase_has_lexicon_match(chars):
+        _ocr_variant_collect(
+            ps,
+            crops,
+            list(range(len(crops))),
+            candidate_maps,
+            chars,
+            confs,
+            allow_override=False,
+        )
 
     # 识别模型的 CTC 候选集合：即使 top1 置信度高，也保留第二候选用于纠错/词表选择。
     ctc_candidates = _phrase_ctc_candidates(ps, crops)
@@ -234,7 +320,7 @@ def _recognize_phrase_candidates(
         for alt, score in sorted(candidate_maps[i].items(), key=lambda item: -item[1]):
             if all(alt != seen for seen, _ in ordered):
                 ordered.append((alt, max(float(score), 0.001)))
-            if len(ordered) >= 2:  # 每框最多比较 2 个候选，避免组合爆炸
+            if len(ordered) >= 4:  # 保留主字 + 最多 3 个替代候选（组合先用词表/词频预筛）
                 break
         candidate_entries.append(ordered)
     return chars, confs, candidate_entries
@@ -255,22 +341,50 @@ def _ranked_orders(ps, chars: list[str]) -> list[tuple[int, ...]]:
         return []
 
 
-def _best_lexicon_order(
-    ps, chars: list[str], lexicon: frozenset[str]
-) -> tuple[tuple[int, ...] | None, str | None, int]:
-    """在语序模型排列中优先找离线词表收录的合法四字短语。"""
-    ranked = _ranked_orders(ps, chars)
-    for idx, order in enumerate(ranked):
-        phrase = "".join(chars[i] for i in order)
+def _phrase_quality(
+    phrase: str,
+    lexicon: frozenset[str],
+    word_freq: dict[str, int],
+    rank_idx: int,
+) -> tuple[bool, float]:
+    """四字短语评分：词表命中 + 2+2 词组频率 + 语序模型排名。"""
+    structured = False
+    score = -max(rank_idx, 0) * 0.15
+    if len(phrase) == 4:
         if phrase in lexicon:
-            return order, phrase, idx
-    # 语序模型异常时仍可用词表给出候选语序。
+            return True, score + 20.0
+        head, tail = phrase[:2], phrase[2:]
+        if head in word_freq and tail in word_freq:
+            score += 4.0 + 0.2 * (
+                math.log(word_freq[head]) + math.log(word_freq[tail])
+            )
+            structured = True
+    return structured, score
+
+
+def _best_phrase_order(
+    ps,
+    chars: list[str],
+    lexicon: frozenset[str],
+    word_freq: dict[str, int],
+) -> tuple[tuple[int, ...], str, int, bool, float]:
+    """在语序模型给出的排列中按短语质量选最优语序。"""
+    ranked = _ranked_orders(ps, chars)
     if not ranked:
-        for idx, order in enumerate(itertools.permutations(range(4))):
-            phrase = "".join(chars[i] for i in order)
-            if phrase in lexicon:
-                return order, phrase, idx + 100
-    return None, None, -1
+        ranked = [tuple(p) for p in itertools.permutations(range(4))]
+        rank_offset = 100
+    else:
+        rank_offset = 0
+    best: tuple[tuple[int, ...], str, int, bool, float] | None = None
+    for enum_idx, order in enumerate(ranked):
+        phrase = "".join(chars[i] for i in order)
+        rank_idx = enum_idx + (rank_offset if rank_offset else 0)
+        structured, quality = _phrase_quality(phrase, lexicon, word_freq, rank_idx)
+        candidate = (order, phrase, rank_idx, structured, quality)
+        if best is None or quality > best[4]:
+            best = candidate
+    assert best is not None
+    return best
 
 
 def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
@@ -319,15 +433,15 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
     confs = [candidate_scores[i].get(chars[i], confs[i]) for i in range(4)]
 
     lexicon = _phrase_lexicon()
+    word_freq = _phrase_word_freq()
     selected_chars = list(chars)
     selected_confs = [candidate_scores[i].get(selected_chars[i], confs[i]) for i in range(4)]
-    lex_order, lex_phrase, selected_rank_idx = _best_lexicon_order(ps, selected_chars, lexicon)
+    best_order, best_phrase, selected_rank_idx, structured, quality = _best_phrase_order(
+        ps, selected_chars, lexicon, word_freq
+    )
     selected_source = "primary"
     primary_ocr = sum(selected_confs)
-    best_score: tuple[int, float] | None = None
-    # 词表短语 + 语序模型排名靠前给高分；两项都优于主识别结果时才采用替代候选。
-    if lex_order is not None:
-        best_score = (1, primary_ocr - max(selected_rank_idx, 0) * 0.15)
+    best_score: float | None = (quality + primary_ocr) if structured else None
     best_combo = None
 
     # 即使主识别字能拼出词表短语，也要检查 CTC 替代候选：OCR 可能把字认成了
@@ -340,31 +454,47 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
             ocr_score = sum(candidate_scores[i].get(combo[i], 0.0) for i in range(4))
             if ocr_score < primary_ocr * 0.5:
                 continue
-            order, phrase, rank_idx = _best_lexicon_order(ps, combo_chars, lexicon)
-            if order is None:
+            if not _chars_have_structured_phrase(combo_chars, lexicon, word_freq):
                 continue
-            score = (1, ocr_score - max(rank_idx, 0) * 0.15)
+            order, phrase, rank_idx, combo_structured, combo_quality = _best_phrase_order(
+                ps, combo_chars, lexicon, word_freq
+            )
+            if not combo_structured:
+                continue
+            score = combo_quality + ocr_score
             if best_score is None or score > best_score:
                 best_score = score
-                best_combo = (combo_chars, order, phrase, rank_idx)
+                best_combo = (
+                    combo_chars,
+                    order,
+                    phrase,
+                    rank_idx,
+                    combo_structured,
+                    combo_quality,
+                )
         if best_combo is not None:
-            selected_chars, lex_order, lex_phrase, selected_rank_idx = best_combo
+            (
+                selected_chars,
+                best_order,
+                best_phrase,
+                selected_rank_idx,
+                structured,
+                quality,
+            ) = best_combo
             selected_confs = [
                 candidate_scores[i].get(selected_chars[i], 0.001) for i in range(4)
             ]
-            selected_source = "lexicon"
+            selected_source = "lexicon_alt" if best_phrase in lexicon else "segmentation_alt"
 
-    # 最终语序：优先尊重上游已验证的 dict/pending 答案；若上游只是模型猜错，
-    # 则用词表选出的合法短语覆盖。
-    if lex_order is None:
-        lex_order, lex_phrase, selected_rank_idx = _best_lexicon_order(ps, selected_chars, lexicon)
+    # 最终语序：优先尊重上游已验证的 dict 答案；若上游只是模型猜错，
+    # 则用词表/二字词组评分选出的合法短语覆盖。
     upstream_order = None
     try:
         candidate_order = tuple(int(i) for i in ps._order(selected_chars))
         if len(candidate_order) == 4 and sorted(candidate_order) == [0, 1, 2, 3]:
             upstream_order = candidate_order
     except Exception:
-        if lex_order is None:
+        if not structured:
             log.exception("v4 phrase ordering failed: chars=%s", selected_chars)
             _save_debug_sample(
                 "phrase", bg, info={"stage": "order", "chars": selected_chars, "candidates": candidate_chars}
@@ -373,12 +503,10 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
     upstream_phrase = (
         "".join(selected_chars[i] for i in upstream_order) if upstream_order is not None else None
     )
-    if upstream_order is not None and (
-        lex_order is None or upstream_phrase in lexicon
-    ):
+    if upstream_order is not None and (not structured or upstream_phrase in lexicon):
         order = upstream_order
-    elif lex_order is not None:
-        order = lex_order
+    elif structured:
+        order = best_order
     else:
         log.info(
             "v4 phrase ordering invalid: chars=%s order=%s",

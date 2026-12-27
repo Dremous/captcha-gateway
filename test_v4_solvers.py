@@ -95,8 +95,8 @@ def test_phrase_robust():
             str(locate_calls),
         )
         check(
-            "phrase OCR 仅对缺字框做放大预处理重试",
-            fake_ocr.calls == [4, 2],
+            "phrase OCR 缺字框先单独放大/对比度重试，再对全框补充候选",
+            fake_ocr.calls == [4, 3, 12],
             str(fake_ocr.calls),
         )
     finally:
@@ -130,10 +130,52 @@ def test_phrase_lexicon_and_candidates():
 
     lex = v4_solvers._phrase_lexicon()
     check(
-        "phrase 离线词表包含真实回归正确词组且不含错字组合",
-        all(w in lex for w in ("举不胜举", "更进一步", "专业技能", "国际市场"))
+        "phrase 离线词表覆盖真实常见四字短语",
+        all(
+            w in lex
+            for w in (
+                "举不胜举",
+                "更进一步",
+                "专业技能",
+                "国际市场",
+                "旅游景区",
+                "管理规定",
+                "学习方法",
+                "输出电压",
+                "今天晚上",
+                "大学毕业",
+            )
+        )
         and not any(w in lex for w in ("举不胜枚", "更一进步", "技业专能", "市场国际")),
         f"lexicon={len(lex)}",
+    )
+    word_freq = v4_solvers._phrase_word_freq()
+    seg_ok, seg_score = v4_solvers._phrase_quality(
+        "旅游景区", frozenset(), word_freq, 7
+    )
+    bad_ok, bad_score = v4_solvers._phrase_quality(
+        "旅游区景", frozenset(), word_freq, 0
+    )
+    swap_ok, swap_score = v4_solvers._phrase_quality(
+        "输出电压", frozenset(), word_freq, 2
+    )
+    swap_bad_ok, swap_bad_score = v4_solvers._phrase_quality(
+        "输出压电", frozenset(), word_freq, 0
+    )
+    check(
+        "phrase 词表未收录时用 2+2 二字词频评分选语序",
+        seg_ok and not bad_ok and seg_score > bad_score
+        and swap_ok and swap_bad_ok and swap_score > swap_bad_score,
+        f"seg={seg_score:.3f}/{bad_score:.3f} swap={swap_score:.3f}/{swap_bad_score:.3f}",
+    )
+    lex_ok, lex_score = v4_solvers._phrase_quality("民族文化", lex, word_freq, 14)
+    swap_bad_ok, swap_bad_score = v4_solvers._phrase_quality(
+        "文化民族", lex, word_freq, 0
+    )
+    check(
+        "phrase 词表命中优先于 2+2 词组反序（民族文化）",
+        lex_ok and lex_score > swap_bad_score,
+        f"lex={lex_score:.3f} swap={swap_bad_score:.3f}",
     )
 
     class FakeOCR:
