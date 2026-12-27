@@ -104,7 +104,7 @@ ghcr.io/dremous/captcha-gateway:sha-<短提交>
 > [!NOTE]
 > - 首次本地构建会下载识别依赖（`onnxruntime`、`opencv` 等）和九宫格 CLIP 量化 ONNX 模型（约 154 MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1971 个物体标签的文本向量），镜像较大属正常现象。
 > - v4 内核及图标方向模型首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`），默认缓存到 `/app/model-cache`；Compose 已把 `./model-cache` 挂载到该目录，容器重建后缓存保留，不会重复下载。
-> - 九宫格模型已内置在镜像的 `/app/models/clip-vit-base-patch32`，运行时无需联网；Compose 默认把本地目录 `./grid-model` 挂载到 `/app/grid-model` 并设置 `GRID_MODEL_DIR=/app/grid-model`，首次启动若本地目录为空，入口脚本会自动从镜像内置目录复制模型，之后所有容器重建都直接复用本地文件，不覆盖、不重复下载。
+> - 九宫格模型已内置在镜像的 `/app/models/clip-vit-base-patch32`，运行时直接使用镜像内模型，无需联网，也无需在 Compose 中挂载目录或设置 `GRID_MODEL_DIR`。
 > - 不设置 `API_KEY` 时，可在管理后台下发持久化 API Key；`API_KEY` 与 WebUI Key 同时生效。
 
 ### Docker 直接运行
@@ -118,9 +118,7 @@ docker run -d --name captcha-gateway --restart unless-stopped \
   -p 8000:8000 \
   -e API_KEY=你的密钥 \
   -e ADMIN_PASSWORD=你的管理密码 \
-  -e GRID_MODEL_DIR=/app/grid-model \
   -v captcha-gateway-data:/app/data \
-  -v "$PWD/grid-model:/app/grid-model" \
   ghcr.io/dremous/captcha-gateway:latest
 ```
 
@@ -394,7 +392,7 @@ X-API-Key: <你的Key>
 | --- | --- | --- |
 | `GRID_SOLVER_ENABLED` | `1` | `0` 关闭九宫格求解器，v3 全部走 `gtlv` 经典点选 |
 | `GRID_MODEL_NAME` | `clip-vit-base-patch32` | 九宫格 CLIP 模型规格名 |
-| `GRID_MODEL_DIR` | `/app/models/<模型名>`（直接运行镜像） | 九宫格 ONNX 模型与文本向量缓存目录；Compose 默认设为 `/app/grid-model` 并挂载本地 `./grid-model`，首次启动若该目录缺少 `vision_model.onnx` 会自动从镜像内置目录复制一份；自定义路径时需确保挂载目标一致 |
+| `GRID_MODEL_DIR` | `/app/models/<模型名>` | 九宫格 ONNX 模型与文本向量缓存目录；默认使用镜像内置模型，无需挂载或设置。仅手动覆盖该变量时才需确保目录可用，入口脚本会从镜像内置目录复制初始模型 |
 | `GRID_SCORE_METHOD` | `dot` | 打分方式：`dot`（标签分布点积，推荐）、`hist`（直方图交集）、`direct`（图像向量直接相似度） |
 | `GRID_SCORE_TEMPERATURE` | `150` | softmax 温度；默认按 22 张评测样本校准为 150 |
 | `GRID_SCORE_THRESHOLD_MODE` | `absolute` | 选格阈值模式：`absolute`（绝对分数，默认校准值）或 `relative_max`（最高分相对比例） |
