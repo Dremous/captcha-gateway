@@ -579,15 +579,10 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 <a id="limits"></a>
 ## 已知限制
 
-- 真实识别成功率取决于极验风控、出口 IP 质量和验证码类型，不作保证。
-- v4 的 `canvas` / `pencil` / `space` 当前不支持：入口直接返回 `50001`，`error_stage=unsupported`、`solver=none`，错误信息为 `unsupported risk_type: <类型>`。
-- v4 的 `phrase` 在定位不足 4 框时会降低检测阈值重试，OCR 缺字或低置信度时对局部裁剪做放大/白边重试；结合识别模型 CTC 候选字、离线四字词表与二字词频（`v4_phrase_lexicon.txt`）纠正形近字和语序，并记录候选字、命中来源与候选顺序；仍失败会如实返回非 0 码。
-- v4 的 `word` 在 YOLO 候选数不足时按 `0.40→0.25→0.15` 降低置信度并尝试放大/对比度增强变体，记录每次尝试的候选数与最终采用结果；仍不足时保留上游 `word: N questions but only M candidates` 错误信息。
-- 调试 v4 `phrase`/`word` 时可在容器环境变量中设置 `V4_CAPTURE_DIR=/app/data/v4-captures`（或任意持久化目录），失败样本（背景图、题图、尝试记录 JSON）会自动落盘，默认未设置时不保存。
-- v4 的 `icon` 优先走方向资源匹配；遇到未知题目 MD5 或方向漏检时自动回退 `similarity` 相似度定位（依赖公开 `yolo-icon` 模型），回退也失败才返回 `50001`、`error_stage=recognize`，错误信息以 `v4 icon unavailable:` 开头。
-- v4 的 `nine` 需要可用的 `nine.onnx` 模型：可通过 `WULU_NINE_MODEL_PATH` 挂载合法获取的模型，或设置 `HF_TOKEN` 让内核从上游下载；模型文件 401/403/404、下载超时或连接失败时返回 `50001`、`error_stage=load`、`solver=wulu`，错误信息以 `v4 nine model unavailable:` 开头（不再误报 `unknown`）。
-- `wreq 0.13+` 的 `Response.bytes()` 可能返回 `memoryview`；兼容层会将 v4 资源响应统一转换为 `bytes`，避免 `svg_icon` / `voice` 等题型出现 `decode` 或 `ctype` 错误。
-- v3 的 `nine` 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；`pic_type=icon` 的方向题优先用提示箭头 + 8 方向检测求解（首次使用会从公开仓库 `wulu007/gt` 下载方向模型并缓存到 `WULU_CACHE_DIR`，默认 `/app/model-cache`，可用 `WULU_ICON_MODEL_PATH` 指定本地模型；方向检测置信度下限固定为 `0.35`，不通过环境变量调整），失败自动回退 `gtlv` 经典点选；点选答案记录沿用 `gtlv` 的 `x_y` 编码。验证失败会如实返回非 0 码。
+- 真实识别成功率取决于极验风控、出口 IP 质量和验证码题型，不作保证。
+- v4 的 `canvas` / `pencil` / `space` 当前不支持，请求会直接返回 `error_stage=unsupported`。
+- v4 `nine` 需要自行提供可用模型：配置 `WULU_NINE_MODEL_PATH`，或提供有权限的 `HF_TOKEN`，否则会在 `load` 阶段返回 `50001`。
+- v3 `nine` 九宫格真实触发依赖具体业务入口，且识别准确率仍受样本影响；失败时按 `50001` 处理并重新获取验证码。
 - 单机内存有限时请调低 `MAX_CONCURRENCY`。
 
 ---
