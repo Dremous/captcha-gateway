@@ -6,3 +6,4 @@ data/
 webui/node_modules/
 webui/dist/
 *.db
+model-cache/

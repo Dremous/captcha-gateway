@@ -33,7 +33,7 @@ RUN python grid_solver.py --prepare \
       --model clip-vit-base-patch32 \
       --model-dir /app/models/clip-vit-base-patch32
 
-RUN mkdir -p /app/data
+RUN mkdir -p /app/data /app/model-cache
 
 ENV MAX_CONCURRENCY=2 \
     QUEUE_TIMEOUT=10 \
@@ -43,6 +43,7 @@ ENV MAX_CONCURRENCY=2 \
     GRID_SOLVER_ENABLED=1 \
     GRID_MODEL_NAME=clip-vit-base-patch32 \
     GRID_MODEL_DIR=/app/models/clip-vit-base-patch32 \
+    WULU_CACHE_DIR=/app/model-cache \
     SLIDE_PLAYWRIGHT_FALLBACK=1 \
     WEBUI_DIST=/app/webui_dist \
     DATA_DIR=/app/data \

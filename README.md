@@ -103,7 +103,7 @@ ghcr.io/dremous/captcha-gateway:sha-<短提交>
 
 > [!NOTE]
 > - 首次本地构建会下载识别依赖（`onnxruntime`、`opencv` 等）和九宫格 CLIP 量化 ONNX 模型（约 154 MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1971 个物体标签的文本向量），镜像较大属正常现象。
-> - v4 内核模型首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）。
+> - v4 内核及图标方向模型首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`），默认缓存到 `/app/model-cache`；Compose 已把 `./model-cache` 挂载到该目录，容器重建后缓存保留，不会重复下载。
 > - 九宫格模型已打包进镜像，运行时无需联网。
 > - 不设置 `API_KEY` 时，可在管理后台下发持久化 API Key；`API_KEY` 与 WebUI Key 同时生效。
 
@@ -419,12 +419,13 @@ X-API-Key: <你的Key>
 </details>
 
 <details>
-<summary><b>v4 资源与模型</b>（2 项）</summary>
+<summary><b>v4 资源与模型</b>（3 项）</summary>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `WULU_NINE_MODEL_PATH` | 空 | 第三方合法获取的 v4 `nine.onnx` 本地路径；设置后 `wulu-geetest-bypass-nine` 直接使用该文件，不再联网下载 |
 | `HF_TOKEN` | 空 | 可选 HuggingFace 只读 Token；用于下载上游受权限保护的 v4 模型文件（如 `nine.onnx`） |
+| `WULU_CACHE_DIR` | `/app/model-cache` | `wulu-geetest-bypass` 系列模型缓存目录（v3 图标方向、v4 `phrase`/`icon` 共用）；镜像内已设置为 `/app/model-cache`，Compose 默认把 `./model-cache` 挂载到这里并在重建容器后保留缓存。手动覆盖时请填容器内绝对路径，并确保与实际挂载目标一致 |
 
 </details>
 
@@ -591,7 +592,7 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 - v4 的 `icon` 优先走方向资源匹配；遇到未知题目 MD5 或方向漏检时自动回退 `similarity` 相似度定位（依赖公开 `yolo-icon` 模型），回退也失败才返回 `50001`、`error_stage=recognize`，错误信息以 `v4 icon unavailable:` 开头。
 - v4 的 `nine` 需要可用的 `nine.onnx` 模型：可通过 `WULU_NINE_MODEL_PATH` 挂载合法获取的模型，或设置 `HF_TOKEN` 让内核从上游下载；模型文件 401/403/404、下载超时或连接失败时返回 `50001`、`error_stage=load`、`solver=wulu`，错误信息以 `v4 nine model unavailable:` 开头（不再误报 `unknown`）。
 - `wreq 0.13+` 的 `Response.bytes()` 可能返回 `memoryview`；兼容层会将 v4 资源响应统一转换为 `bytes`，避免 `svg_icon` / `voice` 等题型出现 `decode` 或 `ctype` 错误。
-- v3 的 `nine` 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；`pic_type=icon` 的方向题优先用提示箭头 + 8 方向检测求解（首次使用会从公开仓库 `wulu007/gt` 下载方向模型并缓存，可用 `WULU_CACHE_DIR` 指定缓存目录、`WULU_ICON_MODEL_PATH` 指定本地模型），失败自动回退 `gtlv` 经典点选；其他文字点选仍沿用 `gtlv` 的 `x_y` 编码。验证失败会如实返回非 0 码。
+- v3 的 `nine` 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；`pic_type=icon` 的方向题优先用提示箭头 + 8 方向检测求解（首次使用会从公开仓库 `wulu007/gt` 下载方向模型并缓存到 `WULU_CACHE_DIR`，默认 `/app/model-cache`，可用 `WULU_ICON_MODEL_PATH` 指定本地模型），失败自动回退 `gtlv` 经典点选；其他文字点选仍沿用 `gtlv` 的 `x_y` 编码。验证失败会如实返回非 0 码。
 - 单机内存有限时请调低 `MAX_CONCURRENCY`。
 
 ---
