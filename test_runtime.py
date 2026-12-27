@@ -507,10 +507,46 @@ def test_async_logging():
 
 def test_slide_browser_helpers():
     check(
-        "缺口检测包含拼图块轮廓掩码匹配",
+        "缺口检测以 left 为锚点做轮廓掩码匹配",
         "geetest_canvas_slice" in slide_browser._DETECT_JS
         and "holeMask" in slide_browser._DETECT_JS
-        and "matchX" in slide_browser._DETECT_JS,
+        and "const base = (left >= 0 ? left : minX) - pieceLeft" in slide_browser._DETECT_JS
+        and "hasPiece" in slide_browser._DETECT_JS,
+    )
+    check(
+        "形状匹配低分时不再采用错误 matchX",
+        slide_browser._shape_match_ok({"hasPiece": True, "matchX": 80, "matchScore": 0.997})
+        and not slide_browser._shape_match_ok(
+            {"hasPiece": True, "matchX": -5, "matchScore": 0.007}
+        )
+        and slide_browser._resolve_slide_distance(
+            {
+                "hasPiece": True,
+                "matchX": 80,
+                "matchScore": 0.997,
+                "left": 86,
+                "pieceLeft": 6,
+                "scale": 1.0,
+            }
+        )
+        == 80.0
+        and slide_browser._resolve_slide_distance(
+            {
+                "hasPiece": False,
+                "matchX": -5,
+                "matchScore": 0.007,
+                "left": 140,
+                "pieceLeft": 6,
+                "minX": 1,
+                "scale": 1.0,
+            }
+        )
+        == 134.0
+        and slide_browser._resolve_slide_distance(
+            {"hasPiece": False, "left": 140, "pieceLeft": -1, "scale": 0.5}
+        )
+        == 70.0,
+        "shape fallback distance",
     )
     track = slide_browser._human_track(120.0)
     times = [p[2] for p in track]

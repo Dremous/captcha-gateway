@@ -210,7 +210,7 @@ _DETECT_JS = r"""
       }
     }
     const pArea = px.length;
-    const base = minX - pieceLeft;
+    const base = (left >= 0 ? left : minX) - pieceLeft;
     for (let dy = -4; dy <= 4; dy++) {
       for (let dx = base - 10; dx <= base + 10; dx++) {
         let hit = 0;
@@ -227,12 +227,13 @@ _DETECT_JS = r"""
       }
     }
   }
+  const hasPiece = Boolean(pmask && pieceW > 0 && pieceH > 0);
   const rect = bg.getBoundingClientRect();
   return {
     w, h, count, minX, maxX, minY, maxY, left, fullNonZero, bgNonZero,
     cssW: rect.width, cssH: rect.height,
     scale: rect.width / w,
-    pieceLeft, pieceW, pieceTop, pieceH, matchX,
+    pieceLeft, pieceW, pieceTop, pieceH, matchX, hasPiece,
     matchScore: Math.round(matchScore * 1000) / 1000
   };
 }
@@ -304,6 +305,35 @@ def _approach(page, tx: float, ty: float) -> None:
         )
         time.sleep(random.uniform(0.008, 0.025))
     page.mouse.move(tx, ty, steps=1)
+
+
+def _shape_match_ok(info: dict) -> bool:
+    """形状匹配结果是否可信到足以直接作为拖动距离。"""
+    match_x = info.get("matchX")
+    score = float(info.get("matchScore") or 0)
+    return (
+        bool(info.get("hasPiece"))
+        and isinstance(match_x, (int, float))
+        and match_x > 0
+        and score >= 0.75
+    )
+
+
+def _resolve_slide_distance(info: dict) -> float:
+    scale = info.get("scale", 1) or 1
+    if _shape_match_ok(info):
+        return round(float(info["matchX"]) * scale, 1)
+    left = info.get("left")
+    piece_left = info.get("pieceLeft")
+    if (
+        isinstance(left, (int, float))
+        and isinstance(piece_left, (int, float))
+        and left >= 0
+        and piece_left >= 0
+    ):
+        return round(max(0.0, left - piece_left) * scale, 1)
+    fallback_left = float(left) if isinstance(left, (int, float)) and left >= 0 else 0.0
+    return round(fallback_left * scale, 1)
 
 
 def map_result_stage(stage: str, *, success: bool = False) -> tuple[str, bool]:
@@ -498,7 +528,10 @@ class _BrowserSession:
                 result.update({"stage": "no_slider", "error": "未出现滑块"})
                 return result
 
-            deadline = time.time() + timeout_ms / 1000.0
+            # 等拼图块画布完成首轮渲染，避免把动画/逐块绘制中的临时轮廓当成稳定结果。
+            time.sleep(0.3)
+            detect_started = time.time()
+            deadline = detect_started + timeout_ms / 1000.0
             info = None
             prev_key = None
             stable = 0
@@ -511,10 +544,25 @@ class _BrowserSession:
                         info.get("fullNonZero", 0) >= area * 0.5
                         and info.get("bgNonZero", 0) >= area * 0.4
                     )
-                    if painted and info.get("count", 0) > 0 and info.get("left", -1) >= 0:
-                        key = info.get("matchX", -1)
-                        if key is None or key <= 0:
-                            key = info.get("left")
+                    base_ok = (
+                        painted
+                        and info.get("count", 0) > 0
+                        and info.get("left", -1) >= 0
+                    )
+                    key = None
+                    if base_ok and _shape_match_ok(info):
+                        key = (
+                            "shape",
+                            info.get("matchX"),
+                            info.get("pieceLeft"),
+                            info.get("pieceW"),
+                            info.get("pieceTop"),
+                            info.get("pieceH"),
+                        )
+                    elif base_ok and time.time() - detect_started >= 5.0:
+                        # 无 slice 轮廓或形状匹配不可用时，等待一段时间后回退到列阈值位置。
+                        key = ("fallback", info.get("left"), info.get("pieceLeft"))
+                    if key is not None:
                         if key == prev_key:
                             stable += 1
                             if stable >= 2:
@@ -542,17 +590,11 @@ class _BrowserSession:
                 "minX": info.get("minX"),
                 "maxX": info.get("maxX"),
                 "matchX": info.get("matchX", -1),
+                "hasPiece": bool(info.get("hasPiece")),
                 "matchScore": info.get("matchScore"),
             }
             result["detect"] = detect
-            scale = info.get("scale", 1)
-            match_x = info.get("matchX", -1)
-            if match_x is not None and match_x > 0:
-                distance = round(match_x * scale, 1)
-            elif info.get("pieceLeft", -1) >= 0 and info.get("minX", -1) > 0:
-                distance = round((info["minX"] - info["pieceLeft"]) * scale, 1)
-            else:
-                distance = round(info["left"] * scale, 1)
+            distance = _resolve_slide_distance(info)
             result["distance"] = distance
             result["stage"] = "drag"
             box = page.locator(".geetest_slider_button").first.bounding_box()
