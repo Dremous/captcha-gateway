@@ -325,6 +325,8 @@ def test_slide_fallback_helpers():
             slide_browser.map_result_stage("verify_failed") == ("verify", True)
             and slide_browser.map_result_stage("detect_failed") == ("recognize", False)
             and slide_browser.map_result_stage("no_widget") == ("recognize", False)
+            and slide_browser.map_result_stage("recognize") == ("recognize", False)
+            and slide_browser.map_result_stage("load") == ("load", False)
             and slide_browser.map_result_stage("not_ready") == ("load", False)
             and slide_browser.map_result_stage("unexpected") == ("unknown", False),
         )

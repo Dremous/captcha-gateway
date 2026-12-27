@@ -594,9 +594,9 @@ def map_result_stage(stage: str, *, success: bool = False) -> tuple[str, bool]:
         return "verify", False
     if stage == "verify_failed":
         return "verify", True
-    if stage in ("detect_failed", "no_slider", "no_widget", "drag"):
+    if stage in ("detect_failed", "no_slider", "no_widget", "drag", "recognize", "click", "wait_click", "submit"):
         return "recognize", False
-    if stage in ("load_page", "captcha_error", "not_ready", "wait_slider", "click_radar"):
+    if stage in ("load_page", "captcha_error", "not_ready", "wait_slider", "click_radar", "load"):
         return "load", False
     return "unknown", False
 
