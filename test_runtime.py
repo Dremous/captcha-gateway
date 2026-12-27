@@ -316,45 +316,66 @@ def test_grid_details_race():
         )
 
 
-def test_health_access_log_filter():
-    filt = m.HealthCheckAccessFilter()
-    health_record = logging.LogRecord(
-        "uvicorn.access",
-        logging.INFO,
-        __file__,
-        1,
-        '127.0.0.1:54532 - "GET /health HTTP/1.1" 200',
-        (),
-        None,
-    )
-    health_query_record = logging.LogRecord(
-        "uvicorn.access",
-        logging.INFO,
-        __file__,
-        1,
-        '127.0.0.1:54533 - "GET /health?probe=1 HTTP/1.1" 200',
-        (),
-        None,
-    )
-    solve_record = logging.LogRecord(
-        "uvicorn.access",
-        logging.INFO,
-        __file__,
-        1,
-        '127.0.0.1:54534 - "GET /solve?version=3 HTTP/1.1" 200',
-        (),
-        None,
-    )
+def test_access_200_log_filter():
+    filt = m.Access200Filter()
+    records = {
+        "健康检查 200": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '127.0.0.1:54532 - "GET /health HTTP/1.1" 200', (), None,
+        ),
+        "健康检查带查询参数 200": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '127.0.0.1:54533 - "GET /health?probe=1 HTTP/1.1" 200', (), None,
+        ),
+        "管理后台 200": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '192.168.0.2:57722 - "GET /api/admin/settings HTTP/1.1" 200 OK', (), None,
+        ),
+        "识别接口 200": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '172.20.0.1:48392 - "GET /solve?version=3 HTTP/1.1" 200', (), None,
+        ),
+        "静态资源 200": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '192.168.0.2:51899 - "GET /admin/assets/index.js HTTP/1.1" 200', (), None,
+        ),
+        "未授权 401": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '192.168.0.2:65156 - "GET /api/admin/me HTTP/1.1" 401 Unauthorized', (), None,
+        ),
+        "服务错误 500": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '192.168.0.2:65156 - "GET /solve HTTP/1.1" 500 Internal Server Error', (), None,
+        ),
+        "健康检查失败 503": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '127.0.0.1:54532 - "GET /health HTTP/1.1" 503', (), None,
+        ),
+        "uvicorn 参数形式 200": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '%s - "%s %s HTTP/%s" %d',
+            ("192.168.0.2:57722", "GET", "/api/admin/keys", "1.1", 200), None,
+        ),
+        "uvicorn 参数形式 400": logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '%s - "%s %s HTTP/%s" %d',
+            ("192.168.0.2:57722", "POST", "/api/admin/login", "1.1", 400), None,
+        ),
+    }
     check(
-        "健康检查访问日志被过滤且正常接口日志保留",
-        filt.filter(health_record) is False
-        and filt.filter(health_query_record) is False
-        and filt.filter(solve_record) is True,
+        "所有 200 访问日志被过滤，非 200 访问日志保留",
+        all(
+            (filt.filter(records[name]) is False)
+            if name.endswith("200") or " 200 " in name or name == "uvicorn 参数形式 200"
+            else (filt.filter(records[name]) is True)
+            for name in records
+        ),
+        {name: filt.filter(rec) for name, rec in records.items()},
     )
     access_logger = logging.getLogger("uvicorn.access")
     check(
-        "健康检查访问日志过滤器已安装",
-        any(isinstance(item, m.HealthCheckAccessFilter) for item in access_logger.filters),
+        "200 访问日志过滤器已安装",
+        any(isinstance(item, m.Access200Filter) for item in access_logger.filters),
         str(access_logger.filters),
     )
 
@@ -921,7 +942,7 @@ async def run():
     test_settings_cache()
     test_key_cache()
     test_grid_details_race()
-    test_health_access_log_filter()
+    test_access_200_log_filter()
     test_clip_lazy_text()
     test_playwright_browser_reuse()
     test_async_logging()

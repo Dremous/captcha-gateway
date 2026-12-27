@@ -331,7 +331,7 @@ X-API-Key: <你的Key>
 
 - `status`：`ok` 全部主要能力可用；`degraded` 部分能力不可用（例如九宫格模型缺失但 `gtlv` 可用）；`unavailable` 数据库异常，此时 HTTP 状态码为 `503`
 - 健康检查不会加载 ONNX 模型，也不会启动 Playwright 浏览器页面；Chromium 就绪检查结果会缓存
-- `/health` 的访问日志会被自动过滤，避免 Docker/K8s 定时健康检查刷屏；其他接口访问日志保留
+- 所有状态码为 200 的 `uvicorn.access` 访问日志会被自动过滤，减少管理后台轮询、健康检查和识别请求刷屏；非 200 访问日志（如 401/4xx/5xx）及业务日志仍保留
 - `Dockerfile` 和两个 Compose 文件都已内置 `HEALTHCHECK` / `healthcheck`，默认每 30 秒访问一次 `/health`（启动后 40 秒内不将失败计入重试）
 
 <a id="env"></a>

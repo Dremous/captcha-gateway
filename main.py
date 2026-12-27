@@ -60,35 +60,44 @@ GRID_MODEL_DIR = os.getenv("GRID_MODEL_DIR", f"/app/models/{GRID_MODEL_NAME}")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("captcha-server")
 
-_HEALTH_ACCESS_RE = re.compile(
-    r'"(?:GET|HEAD) /health/?(?:\?[^" ]*)?(?: HTTP/[0-9.]+)?"'
-)
+_ACCESS_STATUS_RE = re.compile(r'"\s+(\d{3})(?:\s|$)')
 
 
-class HealthCheckAccessFilter(logging.Filter):
-    """过滤 Docker/K8s 健康检查产生的访问日志，避免 /health 刷屏。"""
+def _access_status(record: logging.LogRecord) -> int | None:
+    """从 uvicorn.access 日志记录中提取 HTTP 状态码。"""
+    args = record.args
+    if isinstance(args, tuple) and args:
+        match = re.match(r"\s*(\d{3})", str(args[-1]))
+        if match:
+            return int(match.group(1))
+    try:
+        message = record.getMessage()
+    except Exception:
+        return None
+    match = _ACCESS_STATUS_RE.search(message)
+    return int(match.group(1)) if match else None
+
+
+class Access200Filter(logging.Filter):
+    """过滤 uvicorn.access 中所有 200 响应，减少管理后台轮询和健康检查刷屏。"""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            message = record.getMessage()
-        except Exception:
-            return True
-        return _HEALTH_ACCESS_RE.search(message) is None
+        return _access_status(record) != 200
 
 
-def _install_health_access_filter() -> None:
+def _install_access_200_filter() -> None:
     access_logger = logging.getLogger("uvicorn.access")
-    if not any(isinstance(item, HealthCheckAccessFilter) for item in access_logger.filters):
-        access_logger.addFilter(HealthCheckAccessFilter())
+    if not any(isinstance(item, Access200Filter) for item in access_logger.filters):
+        access_logger.addFilter(Access200Filter())
 
 
-_install_health_access_filter()
+_install_access_200_filter()
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     # uvicorn 可能在导入应用后重新应用 logging 配置，启动时再挂一次过滤。
-    _install_health_access_filter()
+    _install_access_200_filter()
     yield
 
 
