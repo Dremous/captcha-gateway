@@ -373,7 +373,7 @@ async def case_probe_failure_fallback():
             result.validate == "fallback-pw-validate"
             and result.challenge == "fallback-pw-challenge"
             and pw_calls == [("gt-abc", "challenge-6")]
-            and paths(http) == ["/get.php", "/ajax.php"],
+            and paths(http) == ["/ajax.php", "/get.php", "/ajax.php"],
             f"{result!r} pw={pw_calls} calls={http.calls}",
         )
     finally:
