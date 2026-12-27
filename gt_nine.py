@@ -35,6 +35,8 @@ def _solver_label(solver: Any) -> str:
         inner = getattr(solver, "solver", None)
     if inner is None:
         inner = solver
+    if type(inner).__name__ == "RoutingClickSolver":
+        inner = getattr(inner, "_fallback", inner)
     name = type(inner).__name__
     if "Grid" in name or "Hybrid" in name:
         return "grid"
@@ -361,7 +363,10 @@ class NineAwareClient(Client):
         image = await self._download(image_url)
         self.last_stage = "recognize"
         try:
-            result = await run_blocking(solver.solve, image)
+            if getattr(solver, "supports_pic_type", False):
+                result = await run_blocking(solver.solve, image, pic_type=self.pic_type)
+            else:
+                result = await run_blocking(solver.solve, image)
         except _LOCAL_SOLVE_ERRORS as exc:
             raise _RetryableSolveError() from exc
         coords = list(result.coords)

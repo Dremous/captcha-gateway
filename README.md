@@ -48,8 +48,8 @@
 
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
-| v3 | Playwright 浏览器统一求解 / [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + `gt_nine.py` 协议适配 | 开启 `SLIDE_PLAYWRIGHT_FALLBACK`（默认）时先直接加载页面并在浏览器内点击开始验证，由页面实际出现的组件区分直通、滑块、图标点选、文字点选和 3×3 九宫格（`pic_type=nine` 由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案）；不提前请求 `get.php`/`ajax.php`，避免破坏同一 challenge；遇到 `pic_type=space` 快速报不支持。关闭开关时走 `gtlv` + 自建求解器流程 |
-| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python；已实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed`；`svg_icon` / `voice` 已做 `wreq 0.13+` 的 `memoryview` 兼容；`icon` 依赖上游方向资源、`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 明确不支持 |
+| v3 | Playwright 浏览器统一求解 / [gtlv](https://pypi.org/project/gtlv/) + 自建九宫格求解器 + 图标方向点选求解器 + `gt_nine.py` 协议适配 | 开启 `SLIDE_PLAYWRIGHT_FALLBACK`（默认）时先直接加载页面并在浏览器内点击开始验证，由页面实际出现的组件区分直通、滑块、图标点选、文字点选和 3×3 九宫格（`pic_type=nine` 由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案；`pic_type=icon` 优先用 `wulu-geetest-bypass-icon` 方向检测 + 提示条箭头抽取匹配，失败自动回退经典点选）；不提前请求 `get.php`/`ajax.php`，避免破坏同一 challenge；遇到 `pic_type=space` 快速报不支持。关闭开关时走 `gtlv` + 自建求解器流程 |
+| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python；已实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed`；`phrase` 增加低阈值定位兜底、缺字 OCR 放大/白边重试与诊断日志；`icon` 在未知方向 MD5 或漏检时回退 `similarity` 相似度匹配；`svg_icon` / `voice` 已做 `wreq 0.13+` 的 `memoryview` 兼容；`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 明确不支持 |
 
 <a id="architecture"></a>
 ## 架构与流程
@@ -71,8 +71,8 @@ flowchart LR
     Gateway --> Pages["/ · /admin · /apply"]
 ```
 
-- **v3 调用链**：`SLIDE_PLAYWRIGHT_FALLBACK=1`（默认）时，`/solve` 直接进入 Playwright 页面加载流程，在浏览器内完成题型判别与求解（直通/滑块/图标点选/文字点选/九宫格），不做 `get.php`/`ajax.php` 预检；设为 `0` 时由 `gtlv` 负责协议与经典题型，九宫格交给本地 CLIP 求解器。
-- **v4 调用链**：由 `wulu-geetest-bypass` 统一求解，首次使用时会自动下载所需模型（国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）；`canvas` / `pencil` / `space` 在入口直接返回 `error_stage=unsupported`，不消耗上游验证码。
+- **v3 调用链**：`SLIDE_PLAYWRIGHT_FALLBACK=1`（默认）时，`/solve` 直接进入 Playwright 页面加载流程，在浏览器内完成题型判别与求解（直通/滑块/图标点选/文字点选/九宫格），不做 `get.php`/`ajax.php` 预检；`pic_type=icon` 为方向箭头匹配题时，由 `icon_click_solver.py` 抽取提示条方向并调用方向检测模型，结果与提示方向不匹配时自动回退原有经典点选；设为 `0` 时由 `gtlv` 负责协议与经典题型，九宫格交给本地 CLIP 求解器。
+- **v4 调用链**：由 `wulu-geetest-bypass` 统一求解，首次使用时会自动下载所需模型（国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）；`v4_solvers.py` 为 `phrase` 增加定位低阈值兜底与缺字 OCR 重试，为 `icon` 未知方向资源增加 `similarity` 相似度回退；`canvas` / `pencil` / `space` 在入口直接返回 `error_stage=unsupported`，不消耗上游验证码。
 - **数据面**：API Key、打码记录、错误日志和系统设置保存在 SQLite；管理后台通过 `/api/admin/*` 访问，自助申请走 `/api/public/*`。
 
 <a id="quick-start"></a>
@@ -455,7 +455,7 @@ X-API-Key: <你的Key>
 ### 1. 协议与接口自测（Mock 模式，不触网）
 
 ```bash
-pip install fastapi uvicorn httpx numpy pillow gtlv
+pip install fastapi uvicorn httpx numpy pillow opencv-python-headless gtlv
 python smoke_test.py
 python test_admin.py
 python test_auth_bypass.py
@@ -463,12 +463,14 @@ python test_self_service.py
 python test_capture.py
 python test_v3_direct_pass.py
 python test_grid_layout.py
+python test_icon_click.py
 python test_health_stage.py
 python test_runtime.py
 
-# v4 内核参数兼容回归
-pip install wulu-geetest-bypass
+# v4 内核参数兼容与 phrase/icon 兜底回归
+pip install wulu-geetest-bypass wulu-geetest-bypass-phrase wulu-geetest-bypass-icon
 python test_v4_compat.py
+python test_v4_solvers.py
 ```
 
 也可以直接在 GitHub Actions 查看 `smoke-test` 工作流结果；提交代码前建议在 Actions 或本地跑一遍上述脚本。
@@ -515,7 +517,7 @@ python eval_grid.py \
 
 | 工作流 | 触发 | 内容 |
 | --- | --- | --- |
-| `smoke-test` | push / PR | 构建 React WebUI，运行协议、管理后台、免鉴权、自助申请、v3 样本保存、v3 直通、九宫格几何、v4 兼容及健康检查/失败阶段测试 |
+| `smoke-test` | push / PR | 构建 React WebUI，运行协议、管理后台、免鉴权、自助申请、v3 样本保存、v3 直通、九宫格几何、图标方向点选、v4 兼容与 phrase/icon 兜底及健康检查/失败阶段测试 |
 | `eval-grid` | 手动触发 | 九宫格离线评测 |
 | `docker` | push main / 手动触发 | 构建并推送 GHCR 镜像，启动容器检查 `/health` 和 Mock 识别 |
 
@@ -566,7 +568,7 @@ docker run -d --name captcha-gateway -p 8000:8000 \
   captcha-gateway:slim
 ```
 
-- 开启时 v3 请求直接加载极验页面并点击「开始验证」，在浏览器内按实际出现的组件处理：直通读取 validate、滑块模拟拖动、图标/文字点选与九宫格调用本地求解器计算坐标后在页面内点击并提交
+- 开启时 v3 请求直接加载极验页面并点击「开始验证」，在浏览器内按实际出现的组件处理：直通读取 validate、滑块模拟拖动、图标/文字点选与九宫格调用本地求解器计算坐标后在页面内点击并提交；图标方向题优先走方向箭头匹配，不适用时自动回退经典点选
 - 不再在浏览器流程前调用 `get.php`/`ajax.php` 预检，避免提前消耗同一 challenge 导致滑块流程出现 `未出现滑块` 或 `old challenge`
 - 仅在 `SLIDE_PLAYWRIGHT_FALLBACK=0` 时才走 gtlv 原生流程；关闭浏览器安装时可配合关闭开关使用轻量镜像
 - 浏览器通过真实 HTTP 源加载极验官方 JS 生成 `w`（提交由页面自身完成）；滑块使用 canvas 缺口/拼图块轮廓掩码匹配定位目标并模拟拖动，点选/九宫格按图片原始尺寸与元素宽度比例映射点击坐标
@@ -585,10 +587,11 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 
 - 真实识别成功率取决于极验风控、出口 IP 质量和验证码类型，不作保证。
 - v4 的 `canvas` / `pencil` / `space` 当前不支持：入口直接返回 `50001`，`error_stage=unsupported`、`solver=none`，错误信息为 `unsupported risk_type: <类型>`。
-- v4 的 `icon` 依赖上游方向资源表；遇到未知题目 MD5 时返回 `50001`、`error_stage=recognize`，错误信息以 `v4 icon unavailable:` 开头。
-- v4 的 `nine` 需要可用的 `nine.onnx` 模型：可通过 `WULU_NINE_MODEL_PATH` 挂载合法获取的模型，或设置 `HF_TOKEN` 让内核从上游下载；模型不可用时返回 `50001`、`error_stage=load`，错误信息以 `v4 nine model unavailable:` 开头。
+- v4 的 `phrase` 在定位不足 4 框时会降低检测阈值重试，OCR 缺字或低置信度时对局部裁剪做放大/白边重试，并记录题目字符与候选顺序；仍失败会如实返回非 0 码。
+- v4 的 `icon` 优先走方向资源匹配；遇到未知题目 MD5 或方向漏检时自动回退 `similarity` 相似度定位（依赖公开 `yolo-icon` 模型），回退也失败才返回 `50001`、`error_stage=recognize`，错误信息以 `v4 icon unavailable:` 开头。
+- v4 的 `nine` 需要可用的 `nine.onnx` 模型：可通过 `WULU_NINE_MODEL_PATH` 挂载合法获取的模型，或设置 `HF_TOKEN` 让内核从上游下载；模型文件 401/403/404、下载超时或连接失败时返回 `50001`、`error_stage=load`、`solver=wulu`，错误信息以 `v4 nine model unavailable:` 开头（不再误报 `unknown`）。
 - `wreq 0.13+` 的 `Response.bytes()` 可能返回 `memoryview`；兼容层会将 v4 资源响应统一转换为 `bytes`，避免 `svg_icon` / `voice` 等题型出现 `decode` 或 `ctype` 错误。
-- v3 的 `nine` 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；`icon` / `icon1` / 文字点选仍沿用 `gtlv` 的 `x_y` 编码。验证失败会如实返回非 0 码。
+- v3 的 `nine` 九宫格已适配 `pic_type=nine` 的 1 基 `col_row` 答案格式与 `pic` 字段；`pic_type=icon` 的方向题优先用提示箭头 + 8 方向检测求解（首次使用会从公开仓库 `wulu007/gt` 下载方向模型并缓存，可用 `WULU_CACHE_DIR` 指定缓存目录、`WULU_ICON_MODEL_PATH` 指定本地模型），失败自动回退 `gtlv` 经典点选；其他文字点选仍沿用 `gtlv` 的 `x_y` 编码。验证失败会如实返回非 0 码。
 - 单机内存有限时请调低 `MAX_CONCURRENCY`。
 
 ---

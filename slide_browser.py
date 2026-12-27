@@ -850,7 +850,10 @@ class _BrowserSession:
 
         result["stage"] = "recognize"
         try:
-            solve_result = click_solver.solve(image_bytes)
+            if getattr(click_solver, "supports_pic_type", False):
+                solve_result = click_solver.solve(image_bytes, pic_type=pic_type)
+            else:
+                solve_result = click_solver.solve(image_bytes)
         except Exception as exc:
             result.update(
                 {

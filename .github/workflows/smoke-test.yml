@@ -22,7 +22,7 @@ jobs:
         working-directory: webui
         run: node test_stats.mjs
       - name: Install test deps
-        run: pip install fastapi uvicorn httpx numpy pillow gtlv
+        run: pip install fastapi uvicorn httpx numpy pillow opencv-python-headless gtlv
       - name: Run protocol smoke test (mock mode)
         run: python smoke_test.py
       - name: Run WebUI admin API test
@@ -37,11 +37,15 @@ jobs:
         run: python test_v3_direct_pass.py
       - name: Run grid captcha geometry test
         run: python test_grid_layout.py
+      - name: Run v3 icon direction click test
+        run: python test_icon_click.py
       - name: Run health check, failure stage and Playwright fallback logic test
         run: python test_health_stage.py
       - name: Run runtime optimization regression test
         run: python test_runtime.py
       - name: Install v4 kernel
-        run: pip install wulu-geetest-bypass
+        run: pip install wulu-geetest-bypass wulu-geetest-bypass-phrase wulu-geetest-bypass-icon
       - name: Run v4 kernel params compat test
         run: python test_v4_compat.py
+      - name: Run v4 phrase/icon fallback solver test
+        run: python test_v4_solvers.py

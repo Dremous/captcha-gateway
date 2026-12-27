@@ -170,6 +170,60 @@ async def run():
             detail = f"{exc!r} stage={exc.stage} solver={exc.solver}"
         check("nine 模型 401 分类为 v4 nine model unavailable", ok, detail)
 
+        # 404 / 超时等模型下载失败同样归为 load 阶段，不再落到 unknown
+        for label, exc_factory in (
+            (
+                "404",
+                lambda: RuntimeError(
+                    "404 Client Error: Not Found for url: "
+                    "https://hf-mirror.com/wulu007/gt2/resolve/main/261019/nine.onnx"
+                ),
+            ),
+            (
+                "timeout",
+                lambda: TimeoutError(
+                    "timed out downloading https://huggingface.co/wulu007/gt2/resolve/main/261019/nine.onnx"
+                ),
+            ),
+        ):
+            def raising_factory(_factory=exc_factory):
+                class FakeModelErrorKernel:
+                    def __init__(self, **kwargs):
+                        pass
+
+                    async def resolve(self, retry=3):
+                        raise _factory()
+
+                return FakeModelErrorKernel
+
+            m._geetest_v4_class = raising_factory
+            try:
+                await m.solve_v4("cid-n", "nine", None)
+                ok = False
+                detail = "未抛异常"
+            except SolveFailure as exc:
+                ok = (
+                    str(exc).startswith("v4 nine model unavailable:")
+                    and exc.stage == "load"
+                    and exc.solver == "wulu"
+                    and exc.captcha_type == "v4"
+                )
+                detail = f"{exc!r} stage={exc.stage} solver={exc.solver}"
+            check(f"nine 模型 {label} 分类为 v4 nine model unavailable", ok, detail)
+
+        # 非模型加载问题的 nine 失败仍保持 verify
+        m._geetest_v4_class = lambda: raising_kernel(
+            "verify fail (fail_count=1) after 3 attempt(s)"
+        )
+        try:
+            await m.solve_v4("cid-n", "nine", None)
+            ok = False
+            detail = "未抛异常"
+        except SolveFailure as exc:
+            ok = exc.stage == "verify" and exc.solver == "wulu"
+            detail = f"{exc!r} stage={exc.stage} solver={exc.solver}"
+        check("nine 验证失败保持 verify 阶段", ok, detail)
+
         # icon 未知方向资源 MD5 转为明确上游资源缺失
         m._geetest_v4_class = lambda: raising_kernel(
             "icon: question MD5 'c9adbdd89951d65129af961ec28f5444' is not a known direction asset"

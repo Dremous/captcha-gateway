@@ -219,7 +219,7 @@ class _CapturingClickSolver:
         except OSError as exc:
             log.warning("保存点选结果失败 dir=%s err=%s", self._dir, exc)
 
-    def solve(self, image: bytes):
+    def solve(self, image: bytes, pic_type: str | None = None):
         if self._solver is None:
             from gtlv import Solver
 
@@ -231,8 +231,13 @@ class _CapturingClickSolver:
         image_name = f"click_{n:02d}{_image_ext(image)}"
         self._save(self._dir / image_name, image)
         record = {"attempt": n, "image": image_name}
+        if pic_type:
+            record["pic_type"] = pic_type
         try:
-            result = self._solver.solve(image)
+            if pic_type is not None and getattr(self._solver, "supports_pic_type", False):
+                result = self._solver.solve(image, pic_type=pic_type)
+            else:
+                result = self._solver.solve(image)
         except Exception as exc:
             record["error"] = f"{type(exc).__name__}: {exc}"
             self._write_record(n, record)
@@ -323,20 +328,23 @@ def _get_grid_solver():
 
 
 def _build_click_solver(capture_dir: Path | None):
-    """按配置构建 v3 点选求解器：九宫格优先，经典题型自动回退。"""
+    """按配置构建 v3 点选求解器：九宫格优先，其余题型交给方向/经典兜底。"""
+    from icon_click_solver import RoutingClickSolver
+
     grid_solver = _get_grid_solver() if GRID_SOLVER_ENABLED else None
-    classic_solver = None
     if grid_solver is not None:
         from grid_solver import HybridClickSolver
 
-        solver = HybridClickSolver(
+        base_solver = HybridClickSolver(
             grid_solver=grid_solver, include_details=capture_dir is not None
         )
     else:
         from gtlv import Solver
 
-        classic_solver = Solver()
-        solver = classic_solver
+        base_solver = Solver()
+    solver = RoutingClickSolver(
+        base_solver, include_details=capture_dir is not None
+    )
     if capture_dir is not None:
         return _CapturingClickSolver(capture_dir, solver=solver)
     return solver
@@ -461,6 +469,13 @@ def _geetest_v4_class():
                 data = await super()._load_resource(path)
                 return bytes(data)
 
+        try:
+            from v4_solvers import register_v4_solvers
+
+            register_v4_solvers(GeetestV4Compat)
+        except Exception:
+            log.exception("注册 v4 兜底求解器失败，沿用上游默认求解器")
+
         _GEETEST_V4_CLASS = GeetestV4Compat
     return _GEETEST_V4_CLASS
 
@@ -490,6 +505,35 @@ def _v4_risk_name(risk_type: str | None) -> str:
     if not isinstance(risk_type, str):
         return ""
     return risk_type.split("|", 1)[0].strip().lower()
+
+
+def _is_v4_nine_model_unavailable(exc: BaseException) -> bool:
+    """判断异常是否属于 v4 nine 模型下载/加载不可用。"""
+    text = str(exc).lower()
+    markers = (
+        "nine.onnx",
+        "wulu007/gt2",
+        "hf-mirror.com/wulu007/gt2",
+        "wulu-geetest-bypass-nine",
+    )
+    if any(marker in text for marker in markers):
+        return True
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return True
+    status_or_transport = (
+        "401",
+        "403",
+        "404",
+        "unauthorized",
+        "not found",
+        "timed out",
+        "timeout",
+        "connection",
+    )
+    context = ("huggingface", "hf-mirror", "onnx", "pooch", "model", "download", "resolve/main")
+    return any(key in text for key in status_or_transport) and any(
+        key in text for key in context
+    )
 
 
 async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None) -> dict:
@@ -532,9 +576,9 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
     except Exception as exc:
         name = type(exc).__name__.lower()
         text = str(exc).lower()
-        if risk_name == "nine" and ("401" in text or "unauthorized" in text):
+        if risk_name == "nine" and _is_v4_nine_model_unavailable(exc):
             raise SolveFailure(
-                "v4 nine model unavailable: 401 Unauthorized when downloading nine.onnx; "
+                f"v4 nine model unavailable: {exc}; "
                 "provide WULU_NINE_MODEL_PATH or HF_TOKEN",
                 stage="load",
                 captcha_type="v4",
