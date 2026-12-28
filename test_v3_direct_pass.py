@@ -8,7 +8,11 @@
 """
 
 import asyncio
+import io
 import sys
+from types import SimpleNamespace
+
+from PIL import Image
 
 import slide_browser
 from errors import SolveFailure
@@ -202,10 +206,224 @@ async def case_browser_nine_and_space():
         slide_browser.solve_v3_with_playwright = orig_solve
 
 
+class FakeClickMouse:
+    def __init__(self):
+        self.down_positions = []
+
+    def move(self, x, y, steps=1):
+        self.last = (float(x), float(y))
+
+    def down(self):
+        self.down_positions.append(self.last)
+
+    def up(self):
+        pass
+
+
+class FakeCellLocator:
+    def __init__(self, page, index):
+        self.page = page
+        self.index = index
+
+    def bounding_box(self):
+        return self.page.cell_boxes[self.index]
+
+
+class FakeLocator:
+    def __init__(self, page, selector):
+        self.page = page
+        self.selector = selector
+
+    @property
+    def first(self):
+        return self
+
+    def count(self):
+        if self.selector == ".geetest_item_wrap":
+            return len(self.page.cell_boxes)
+        return 1
+
+    def nth(self, index):
+        return FakeCellLocator(self.page, index)
+
+    def bounding_box(self):
+        if self.selector == ".geetest_item_wrap":
+            return self.page.cell_boxes[0]
+        if self.selector == ".geetest_commit":
+            return self.page.commit_box
+        return None
+
+    def click(self, timeout=None):
+        self.page.commit_clicks += 1
+
+    def inner_text(self, timeout=None):
+        return ""
+
+
+class FakePage:
+    def __init__(self, image_info):
+        self.image_info = image_info
+        self.cell_boxes = [
+            {"x": 100.0 + (i % 3) * 120.0, "y": 80.0 + (i // 3) * 120.0, "width": 100.0, "height": 100.0}
+            for i in range(9)
+        ]
+        self.commit_box = {"x": 280.0, "y": 430.0, "width": 120.0, "height": 40.0}
+        self.commit_clicks = 0
+        self.evaluated = []
+
+    def evaluate(self, script):
+        self.evaluated.append(script)
+        if script == slide_browser._CLICK_IMAGE_JS:
+            return self.image_info
+        if script == "window.__result":
+            return {"geetest_validate": "nine-validate", "geetest_challenge": "ch-nine"}
+        if script == "window.__error":
+            return None
+        return None
+
+    def locator(self, selector):
+        return FakeLocator(self, selector)
+
+    def wait_for_function(self, script, timeout=None):
+        return True
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self.status = 200
+        self._body = body
+
+    def body(self):
+        return self._body
+
+
+class FakeRequest:
+    def __init__(self, body):
+        self.body_bytes = body
+        self.urls = []
+
+    def get(self, url, timeout=None):
+        self.urls.append(url)
+        return FakeResponse(self.body_bytes)
+
+
+class FakeContext:
+    def __init__(self, body):
+        self.request = FakeRequest(body)
+
+
+class NineFakeSolver:
+    supports_pic_type = True
+
+    def __init__(self):
+        self.calls = []
+
+    def solve(self, image, pic_type=None):
+        self.calls.append((image, pic_type))
+        return SimpleNamespace(
+            coords=[(56.0, 56.0), (169.0, 169.0)],
+            grid_indices=[0, 4],
+        )
+
+
+async def case_browser_nine_click():
+    png = io.BytesIO()
+    Image.new("RGB", (344, 384), (255, 255, 255)).save(png, format="PNG")
+    image_bytes = png.getvalue()
+
+    page = FakePage(
+        {
+            "url": "https://static.geetest.com/captcha_v3/batch/v3/x/nine/a.jpg",
+            "source": "img",
+            "count": 9,
+        }
+    )
+    ctx = FakeContext(image_bytes)
+    mouse = FakeClickMouse()
+    solver = NineFakeSolver()
+    result = slide_browser._empty_result()
+    captured = {"click_config": {"pic_type": "nine", "pic": "/captcha_v3/nine/a.jpg"}}
+    session = slide_browser._BrowserSession()
+    out = session._solve_click_page(
+        page, ctx, mouse, result, solver, captured, "ch-nine", 8000
+    )
+    check(
+        "九宫格从子元素 img.src 取图并按 pic_type=nine 求解",
+        out["success"] is True
+        and out["validate"] == "nine-validate"
+        and out["captcha_type"] == "nine"
+        and out["pic_type"] == "nine"
+        and out["pic"] == "/captcha_v3/nine/a.jpg"
+        and solver.calls
+        and solver.calls[0][1] == "nine"
+        and solver.calls[0][0] == image_bytes
+        and ctx.request.urls == [page.image_info["url"]],
+        f"{out!r} calls={solver.calls!r} urls={ctx.request.urls!r}",
+    )
+    check(
+        "九宫格按 grid_indices 点击对应格中心后再点击确认",
+        len(mouse.down_positions) == 3
+        and abs(mouse.down_positions[0][0] - 150.0) <= 2.0
+        and abs(mouse.down_positions[0][1] - 130.0) <= 2.0
+        and abs(mouse.down_positions[1][0] - 270.0) <= 2.0
+        and abs(mouse.down_positions[1][1] - 250.0) <= 2.0
+        and abs(mouse.down_positions[2][0] - 340.0) <= 2.0
+        and abs(mouse.down_positions[2][1] - 450.0) <= 2.0,
+        f"downs={mouse.down_positions!r}",
+    )
+
+    # 取不到图片时错误阶段应为 load，题型保持 nine，不再误报成 slide
+    fail_page = FakePage({})
+    fail_result = slide_browser._empty_result()
+    fail_out = session._solve_click_page(
+        fail_page,
+        FakeContext(image_bytes),
+        FakeClickMouse(),
+        fail_result,
+        solver,
+        {"click_config": {"pic_type": "nine", "pic": "/captcha_v3/nine/a.jpg"}},
+        "ch-nine-fail",
+        1,
+    )
+    check(
+        "九宫格取图失败标为 load/nine 并保留原始错误",
+        fail_out["success"] is False
+        and fail_out["stage"] == "load"
+        and fail_out["captcha_type"] == "nine"
+        and fail_out["error"] == "未获取到点选图片",
+        f"{fail_out!r}",
+    )
+
+    orig_solve = slide_browser.solve_v3_with_playwright
+    try:
+        slide_browser.solve_v3_with_playwright = lambda gt, challenge, solver=None: dict(
+            fail_out
+        )
+        async with NineAwareClient(
+            click_solver=RecordingSolver(), max_attempts=1, verify_delay=0
+        ) as client:
+            raised = None
+            try:
+                await client.solve("gt-nine", "ch-nine-fail")
+            except SolveFailure as exc:
+                raised = exc
+        check(
+            "九宫格取图失败错误文案使用 nine 且阶段为 load",
+            raised is not None
+            and raised.stage == "load"
+            and raised.captcha_type == "nine"
+            and "playwright nine failed: 未获取到点选图片" in str(raised),
+            f"{raised!r}",
+        )
+    finally:
+        slide_browser.solve_v3_with_playwright = orig_solve
+
+
 async def run_async():
     await case_direct_pass()
     await case_slide_playwright()
     await case_browser_nine_and_space()
+    await case_browser_nine_click()
 
 
 def run():

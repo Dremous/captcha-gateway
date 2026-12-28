@@ -133,6 +133,50 @@ window.initGeetest({
     )
 
 
+_CLICK_IMAGE_JS = r"""
+() => {
+  const wraps = Array.from(document.querySelectorAll('.geetest_item_wrap'));
+  if (!wraps.length) return {};
+  const rectOf = (e) => {
+    const r = e.getBoundingClientRect();
+    return {x: r.x, y: r.y, width: r.width, height: r.height};
+  };
+  const urlFromBg = (value) => {
+    const m = String(value || '').match(/url\(["']?(.*?)["']?\)/);
+    return m && m[1] ? m[1] : '';
+  };
+  let url = '';
+  let source = '';
+  for (const wrap of wraps) {
+    url = urlFromBg(getComputedStyle(wrap).backgroundImage || '');
+    if (url) { source = 'background'; break; }
+  }
+  if (!url) {
+    for (const wrap of wraps) {
+      const img = wrap.querySelector('img');
+      if (!img) continue;
+      const src = img.currentSrc || img.src || '';
+      if (src) { url = src; source = 'img'; break; }
+    }
+  }
+  if (!url) {
+    for (const wrap of wraps) {
+      for (const el of wrap.querySelectorAll('*')) {
+        url = urlFromBg(getComputedStyle(el).backgroundImage || '');
+        if (url) { source = 'child-background'; break; }
+      }
+      if (url) break;
+    }
+  }
+  return {
+    url,
+    source,
+    count: wraps.length,
+    rect: rectOf(wraps[0]),
+  };
+}
+"""
+
 _DETECT_JS = r"""
 () => {
   const bg = document.querySelector('canvas.geetest_canvas_bg');
@@ -765,31 +809,17 @@ class _BrowserSession:
         timeout_ms: int,
     ) -> dict:
         result["stage"] = "wait_click"
+        result["captcha_type"] = "click"
         info: dict = {}
         deadline = time.time() + min(timeout_ms / 1000.0, 8.0)
         while time.time() < deadline:
             try:
-                info = page.evaluate(
-                    """() => {
-                      const e = document.querySelector('.geetest_item_wrap');
-                      if (!e) return {};
-                      const r = e.getBoundingClientRect();
-                      const bg = getComputedStyle(e).backgroundImage || '';
-                      const m = bg.match(/url\\(["']?(.*?)["']?\\)/);
-                      return {
-                        url: m ? m[1] : '',
-                        rect: {x: r.x, y: r.y, width: r.width, height: r.height},
-                      };
-                    }"""
-                ) or {}
+                info = page.evaluate(_CLICK_IMAGE_JS) or {}
             except Exception:
                 info = {}
             if isinstance(info, dict) and info.get("url"):
                 break
             time.sleep(0.2)
-        if not isinstance(info, dict) or not info.get("url"):
-            result.update({"stage": "detect_failed", "error": "未获取到点选图片"})
-            return result
 
         cfg = captured.get("click_config") or {}
         pic_type = str(cfg.get("pic_type") or "")
@@ -806,6 +836,9 @@ class _BrowserSession:
         result["captcha_type"] = captcha_type
         result["pic_type"] = pic_type or "click"
         result["pic"] = str(cfg.get("pic") or "")
+        if not isinstance(info, dict) or not info.get("url"):
+            result.update({"stage": "load", "error": "未获取到点选图片"})
+            return result
         if click_solver is None:
             result.update(
                 {"stage": "unknown", "error": "click captcha requires a Solver"}
@@ -878,18 +911,57 @@ class _BrowserSession:
         result["coords"] = [[round(x, 2), round(y, 2)] for x, y in coords]
         result["grid_indices"] = grid_indices
         result["stage"] = "click"
-        box = page.locator(".geetest_item_wrap").first.bounding_box()
-        if not box:
-            result.update({"stage": "detect_failed", "error": "无法获取点选图片位置"})
-            return result
-        scale = float(box["width"]) / max(1.0, float(image_w))
-        for cx, cy in coords:
-            px = float(box["x"]) + cx * scale
-            py = float(box["y"]) + cy * scale
-            _click_human(
-                mouse, {"x": px - 1.0, "y": py - 1.0, "width": 2.0, "height": 2.0}
-            )
-            time.sleep(random.uniform(0.18, 0.32))
+        if captcha_type == "nine":
+            if not grid_indices:
+                result.update(
+                    {
+                        "stage": "recognize",
+                        "error": "nine captcha result is missing grid indices",
+                        "challenge_expired": False,
+                    }
+                )
+                return result
+            cells = page.locator(".geetest_item_wrap")
+            try:
+                cell_count = int(cells.count())
+            except Exception:
+                cell_count = 0
+            for index in grid_indices:
+                if index < 0 or index >= cell_count:
+                    result.update(
+                        {
+                            "stage": "detect_failed",
+                            "error": f"九宫格索引越界: {index}",
+                        }
+                    )
+                    return result
+                cell_box = cells.nth(index).bounding_box()
+                if not cell_box:
+                    result.update(
+                        {
+                            "stage": "detect_failed",
+                            "error": f"无法获取九宫格第 {index + 1} 格位置",
+                        }
+                    )
+                    return result
+                _click_human(mouse, cell_box)
+                time.sleep(random.uniform(0.18, 0.32))
+        else:
+            box = page.locator(".geetest_item_wrap").first.bounding_box()
+            if not box:
+                result.update(
+                    {"stage": "detect_failed", "error": "无法获取点选图片位置"}
+                )
+                return result
+            scale = float(box["width"]) / max(1.0, float(image_w))
+            for cx, cy in coords:
+                px = float(box["x"]) + cx * scale
+                py = float(box["y"]) + cy * scale
+                _click_human(
+                    mouse,
+                    {"x": px - 1.0, "y": py - 1.0, "width": 2.0, "height": 2.0},
+                )
+                time.sleep(random.uniform(0.18, 0.32))
 
         result["stage"] = "submit"
         try:
