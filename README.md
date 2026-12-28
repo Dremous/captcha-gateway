@@ -49,7 +49,9 @@
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
 | v3 | Playwright 浏览器统一求解 + 自建九宫格/图标方向点选求解器 + [gtlv](https://pypi.org/project/gtlv/) 经典点选回退 + `gt_nine.py` 结果适配 | 直接加载页面并在浏览器内点击开始验证，由页面实际出现的组件区分直通、滑块、图标点选、文字点选和 3×3 九宫格（`pic_type=nine` 由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案；`pic_type=icon` 优先用 `wulu-geetest-bypass-icon` 方向检测 + 提示条箭头抽取匹配，失败自动回退经典点选）；不提前请求 `get.php`/`ajax.php`，避免破坏同一 challenge；遇到 `pic_type=space` 快速报不支持 |
-| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python；已实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed`；`phrase` 增加低阈值定位兜底、缺字 OCR 放大/白边重试、CTC 候选字结合离线四字词表/二字词频纠正 OCR/语序与诊断日志；`word` 在候选不足时按置信度逐级重试并尝试放大/对比度变体；`icon` 在未知方向 MD5 或漏检时回退 `similarity` 相似度匹配；`svg_icon` / `voice` 已做 `wreq 0.13+` 的 `memoryview` 兼容；`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 明确不支持 |
+| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python；已支持并实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed` / `icon` / `svg_icon` / `voice`；`phrase` 增强 OCR 与离线词表语序校正，`word` 增强候选字重试，`icon` 未知方向资源回退 `similarity`；`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 不支持 |
+
+> v3 文字点选（`pic_type=word`）按底部提示字顺序点击；v4 `phrase`（语序点选）不提供目标字提示，由字典/语序模型推断点击顺序。
 
 <a id="architecture"></a>
 ## 架构与流程
@@ -428,7 +430,7 @@ X-API-Key: <你的Key>
 | --- | --- | --- |
 | `WULU_NINE_MODEL_PATH` | 空 | 第三方合法获取的 v4 `nine.onnx` 本地路径；设置后 `wulu-geetest-bypass-nine` 直接使用该文件，不再联网下载 |
 | `HF_TOKEN` | 空 | 可选 HuggingFace 只读 Token；用于下载上游受权限保护的 v4 模型文件（如 `nine.onnx`） |
-| `WULU_CACHE_DIR` | `/app/model-cache` | `wulu-geetest-bypass` 系列模型缓存目录（v3 图标方向、v4 `phrase`/`icon` 共用）；镜像内已设置为 `/app/model-cache`，Compose 默认把 `./model-cache` 挂载到这里并在重建容器后保留缓存。手动覆盖时请填容器内绝对路径，并确保与实际挂载目标一致 |
+| `WULU_CACHE_DIR` | `/app/model-cache` | `wulu-geetest-bypass` 系列模型缓存目录（v3 图标方向，v4 `phrase`/`word`/`icon` 等共用）；镜像内已设置为 `/app/model-cache`，Compose 默认把 `./model-cache` 挂载到这里并在重建容器后保留缓存。手动覆盖时请填容器内绝对路径，并确保与实际挂载目标一致 |
 
 </details>
 
