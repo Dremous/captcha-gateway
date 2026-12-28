@@ -407,6 +407,37 @@ def _click_human(mouse, box: dict) -> None:
     mouse.up()
 
 
+def _click_grid_cell_human(mouse, box: dict) -> None:
+    """九宫格连续勾选：缩短单格移动和停顿，保留轨迹、抖动与随机间隔。"""
+    tx = box["x"] + box["width"] / 2
+    ty = box["y"] + box["height"] / 2
+    try:
+        start_x, start_y = mouse.position()
+    except Exception:
+        start_x = tx + random.uniform(-60.0, 60.0)
+        start_y = ty + random.uniform(-40.0, 40.0)
+    _move_with_ease(
+        mouse,
+        float(start_x),
+        float(start_y),
+        tx,
+        ty,
+        steps=random.randint(4, 7),
+    )
+    for _ in range(random.randint(1, 2)):
+        mouse.move(
+            tx + random.uniform(-1.2, 1.2),
+            ty + random.uniform(-1.2, 1.2),
+            steps=1,
+        )
+        time.sleep(random.uniform(0.025, 0.06))
+    mouse.move(tx, ty, steps=1)
+    time.sleep(random.uniform(0.03, 0.07))
+    mouse.down()
+    time.sleep(random.uniform(0.04, 0.08))
+    mouse.up()
+
+
 def _display_usable(display: str) -> bool:
     env = dict(os.environ)
     env["DISPLAY"] = display
@@ -944,8 +975,8 @@ class _BrowserSession:
                         }
                     )
                     return result
-                _click_human(mouse, cell_box)
-                time.sleep(random.uniform(0.18, 0.32))
+                _click_grid_cell_human(mouse, cell_box)
+                time.sleep(random.uniform(0.07, 0.15))
         else:
             box = page.locator(".geetest_item_wrap").first.bounding_box()
             if not box:

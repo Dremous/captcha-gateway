@@ -209,15 +209,18 @@ async def case_browser_nine_and_space():
 class FakeClickMouse:
     def __init__(self):
         self.down_positions = []
+        self.up_count = 0
+        self.move_count = 0
 
     def move(self, x, y, steps=1):
+        self.move_count += 1
         self.last = (float(x), float(y))
 
     def down(self):
         self.down_positions.append(self.last)
 
     def up(self):
-        pass
+        self.up_count += 1
 
 
 class FakeCellLocator:
@@ -370,6 +373,20 @@ async def case_browser_nine_click():
         and abs(mouse.down_positions[2][0] - 340.0) <= 2.0
         and abs(mouse.down_positions[2][1] - 450.0) <= 2.0,
         f"downs={mouse.down_positions!r}",
+    )
+
+    probe_mouse = FakeClickMouse()
+    slide_browser._click_grid_cell_human(
+        probe_mouse, {"x": 100.0, "y": 80.0, "width": 100.0, "height": 100.0}
+    )
+    check(
+        "九宫格单格轻量点击保留短轨迹、抖动和按压间隔",
+        7 <= probe_mouse.move_count <= 11
+        and len(probe_mouse.down_positions) == 1
+        and probe_mouse.up_count == 1
+        and abs(probe_mouse.down_positions[0][0] - 150.0) <= 1.5
+        and abs(probe_mouse.down_positions[0][1] - 130.0) <= 1.5,
+        f"moves={probe_mouse.move_count} downs={probe_mouse.down_positions!r}",
     )
 
     # 取不到图片时错误阶段应为 load，题型保持 nine，不再误报成 slide
