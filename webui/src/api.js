@@ -44,6 +44,12 @@ export const api = {
   settings: () => request('/settings'),
   updateSettings: (payload) =>
     request('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  runtimeSettings: () => request('/runtime-settings'),
+  updateRuntimeSettings: (values) =>
+    request('/runtime-settings', { method: 'PUT', body: JSON.stringify(values) }),
+  resetRuntimeSetting: (key) =>
+    request(`/runtime-settings/${encodeURIComponent(key)}`, { method: 'DELETE' }),
+  restartService: () => request('/restart', { method: 'POST' }),
   createKey: (name) =>
     request('/keys', { method: 'POST', body: JSON.stringify({ name }) }),
   toggleKey: (id, enabled) =>

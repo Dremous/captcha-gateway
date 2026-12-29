@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import secrets
+import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -14,7 +17,10 @@ from fastapi.responses import JSONResponse
 
 from rate_limit import SlidingWindowLimiter
 import access
+import runtime_settings
 import storage
+
+log = logging.getLogger("captcha-server.admin")
 
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
@@ -199,6 +205,102 @@ async def settings_update(request: Request):
     except ValueError as exc:
         return _error(str(exc), 400)
     return {"ok": True, "settings": settings}
+
+
+@router.get("/runtime-settings")
+async def runtime_settings_get(request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    payload = await asyncio.to_thread(runtime_settings.get_public_payload)
+    return {"ok": True, **payload}
+
+
+@router.put("/runtime-settings")
+async def runtime_settings_update(request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    body = await _json_body(request)
+    if body is None:
+        return _error("请求格式错误，请提交 JSON 对象")
+    try:
+        payload = await asyncio.to_thread(runtime_settings.update_settings, body)
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    return {"ok": True, **payload}
+
+
+@router.delete("/runtime-settings/{key}")
+async def runtime_settings_reset(key: str, request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    try:
+        payload = await asyncio.to_thread(runtime_settings.reset_setting, key)
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    return {"ok": True, **payload}
+
+
+# ---------------- 服务原地重启 ----------------
+
+_restart_lock = threading.Lock()
+_restart_scheduled = False
+
+
+def _restart_command() -> list[str]:
+    """构造重新执行当前 Python/uvicorn 进程的命令行。"""
+    cmdline = Path("/proc/self/cmdline")
+    if cmdline.is_file():
+        try:
+            parts = [p.decode("utf-8", "replace") for p in cmdline.read_bytes().split(b"\0") if p]
+            if parts and Path(parts[0]).name.startswith("python"):
+                return [sys.executable, *parts[1:]]
+            if parts:
+                return [sys.executable, *parts]
+        except OSError:
+            pass
+    return [sys.executable, *sys.argv]
+
+
+def _perform_restart() -> None:
+    """关闭浏览器 worker 后原地 execv 重启当前服务进程。"""
+    global _restart_scheduled
+    try:
+        slide_browser = sys.modules.get("slide_browser")
+        if slide_browser is not None and hasattr(slide_browser, "shutdown_browser_worker"):
+            slide_browser.shutdown_browser_worker(wait=True, timeout=3.0)
+    except Exception:
+        log.exception("重启前关闭浏览器 worker 失败，继续重启服务")
+    command = _restart_command()
+    log.info("服务即将重启: %s", " ".join(command))
+    logging.shutdown()
+    try:
+        os.execv(sys.executable, command)
+    except Exception:
+        log.exception("服务原地重启失败")
+        with _restart_lock:
+            _restart_scheduled = False
+
+
+def _schedule_restart(delay: float = 0.8) -> bool:
+    """安排一次进程重启；已有重启计划时返回 False。"""
+    global _restart_scheduled
+    with _restart_lock:
+        if _restart_scheduled:
+            return False
+        _restart_scheduled = True
+        timer = threading.Timer(max(0.05, float(delay)), _perform_restart)
+        timer.daemon = True
+        timer.start()
+        return True
+
+
+@router.post("/restart")
+async def restart_service(request: Request):
+    if not _is_admin(request):
+        return _unauthorized()
+    if not _schedule_restart():
+        return _error("服务正在重启，请稍候", 409)
+    return {"ok": True, "restarting": True}
 
 
 @router.get("/keys")

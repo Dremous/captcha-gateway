@@ -271,6 +271,7 @@ X-API-Key: <你的Key>
 | **API Key** | 下发、启停和撤销 API Key；完整 Key 只在创建时显示一次，数据库仅保存 SHA-256 哈希和前缀；列表展示累计调用、打码成功率、来源、用途与申请 IP |
 | **打码记录** | 只显示已进入识别流程的记录，可按版本、结果、API Key 筛选 |
 | **错误日志** | 单独显示未进入识别的调用，例如 `40101` 鉴权失败、`40001` 缺少参数、限流、排队失败 |
+| **运行配置** | 在 WebUI 中配置并发、限流、自助申请、Playwright、九宫格和日志/样本目录，支持保存并重启服务 |
 | **系统设置** | 配置接口访问域名、本机免鉴权开关和 IP 子网白名单 |
 
 后台数据保存在 SQLite（默认 `/app/data/captcha-gateway.db`），Docker 部署请挂载 `/app/data` 持久化。打码记录和错误日志默认保留 30 天、最多 20000 条，自动清理。
@@ -292,6 +293,22 @@ X-API-Key: <你的Key>
 - 页面展示当前接口地址，支持复制接口地址、复制 API Key，或一键复制接口地址和 API Key。
 - 管理员可在「API Key」列表看到来源标签「自助申请」、用途说明和申请 IP，并可随时停用或撤销。
 - 自助申请默认关闭；`/api/public/keys` 只负责创建 Key，不能查询列表、统计或其他用户数据。
+
+### 运行配置
+
+管理后台「运行配置」提供独立的可视化运行参数配置页，无需再为了改并发、限流或 Playwright 参数频繁编辑 Docker Compose：
+
+- 配置持久化到 SQLite `settings` 表，随 `/app/data` 数据卷保留。
+- 优先级：**WebUI 覆盖 > 环境变量 > 默认值**；每项显示当前生效值来源（WebUI / 环境变量 / 默认值）。
+- 支持分组配置：并发与超时、调用限流、自助申请、Playwright 浏览器、九宫格求解器、日志与样本。
+- 「恢复默认」清除 WebUI 覆盖，回退到环境变量或默认值。
+- 「保存配置」立即应用无需重启的项，并提示哪些修改需要重启。
+- 「保存并重启服务」会先保存全部修改，再在容器内原地重启服务进程，使 `V3_WORKERS`、`V4_MAX_CONCURRENCY`、`PLAYWRIGHT_CHROMIUM_PATH` 等启动期配置生效；不依赖 Docker restart 策略。
+- 重启会中断当前正在处理的识别请求，并清空内存中的管理员会话，重启完成后需要重新登录管理后台；页面会自动等待 `/health` 恢复后刷新。
+- 修改 `CAPTURE_DIR`、`V4_CAPTURE_DIR` 前需确保对应目录已挂载进容器并可写。
+- `DATA_DIR`、`DB_PATH`、`WEBUI_DIST`、`TZ`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`ADMIN_SESSION_HOURS`、`COOKIE_SECURE`、`API_KEY`、`TLS_CA_CERT`、`SSL_CERT_FILE`、`MOCK_MODE`、`MOCK_DELAY`、`GRID_MODEL_DIR`、`WULU_CACHE_DIR`、`WULU_NINE_MODEL_PATH`、`HF_TOKEN` 仍只能通过环境变量配置。
+
+管理接口：`GET /api/admin/runtime-settings`、`PUT /api/admin/runtime-settings`、`DELETE /api/admin/runtime-settings/{key}`、`POST /api/admin/restart`（均需要管理员登录）。
 
 ### 系统设置
 
@@ -348,7 +365,7 @@ X-API-Key: <你的Key>
 <a id="env"></a>
 ## 环境变量
 
-以下变量均可在 Docker Compose 的 `environment` 或 `docker run -e` 中覆盖，点击分组展开查看完整说明。
+以下变量均可继续在 Docker Compose 的 `environment` 或 `docker run -e` 中覆盖。其中并发、限流、自助申请、Playwright、九宫格、日志与样本目录等运行参数也可以直接在管理后台「运行配置」中修改（优先级：WebUI 覆盖 > 环境变量 > 默认值）；`DATA_DIR`、`DB_PATH`、`ADMIN_PASSWORD`、`TZ`、模型路径与 `HF_TOKEN` 等启动/安全配置仍需通过环境变量设置。点击分组展开查看完整说明。
 
 <details open>
 <summary><b>基础运行与并发</b>（10 项）</summary>

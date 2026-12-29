@@ -1653,3 +1653,203 @@ code,
   background: rgba(239, 68, 68, 0.14);
   color: #dc2626;
 }
+
+/* ---------- 运行配置 ---------- */
+
+.runtime-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.runtime-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #edf1f8;
+  border-radius: 10px;
+  background: #f8faff;
+  color: #5f6b85;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.runtime-tip svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--primary);
+}
+
+.runtime-group .panel-head {
+  margin-bottom: 4px;
+}
+
+.runtime-fields {
+  display: flex;
+  flex-direction: column;
+}
+
+.runtime-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 0;
+  border-top: 1px solid #edf1f8;
+}
+
+.runtime-field:first-child {
+  border-top: 0;
+  padding-top: 6px;
+}
+
+.runtime-field:last-child {
+  padding-bottom: 2px;
+}
+
+.runtime-field-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.runtime-field-copy {
+  min-width: 0;
+}
+
+.runtime-field-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.runtime-field-title code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(91, 108, 255, 0.09);
+  color: var(--primary-dark);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.runtime-field-desc {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.runtime-field-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(100%, 540px);
+}
+
+.runtime-input {
+  width: 100%;
+}
+
+.runtime-number-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.runtime-unit {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.runtime-field-meta {
+  color: #8b96ad;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.config-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.config-badge.is-webui {
+  color: #4338ca;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+}
+
+.config-badge.is-env {
+  color: #0369a1;
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+}
+
+.config-badge.is-default {
+  color: #64748b;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+}
+
+.config-badge.is-warn {
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+}
+
+.runtime-actions-panel {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08);
+}
+
+.runtime-actions-copy {
+  min-width: 0;
+}
+
+.runtime-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .runtime-field-head {
+    flex-direction: column;
+  }
+
+  .runtime-field-control {
+    width: 100%;
+  }
+
+  .runtime-actions-panel {
+    align-items: stretch;
+  }
+
+  .runtime-actions {
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .runtime-actions .button {
+    width: 100%;
+  }
+}

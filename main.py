@@ -18,6 +18,7 @@ import math
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import uuid
@@ -29,16 +30,21 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from admin import router as admin_router
-from blocking import run_blocking
-from public import router as public_router
-from landing import render_landing
-from errors import SolveFailure
-from rate_limit import SlidingWindowLimiter
-import access
-import config
-import public
-import storage
+import runtime_settings
+
+# 先加载 WebUI 的启动期配置（SQLite 覆盖 -> 环境变量），再导入 config/blocking 等模块
+runtime_settings.apply_startup_overrides()
+
+from admin import router as admin_router  # noqa: E402
+from blocking import run_blocking  # noqa: E402
+from public import router as public_router  # noqa: E402
+from landing import render_landing  # noqa: E402
+from errors import SolveFailure  # noqa: E402
+from rate_limit import SlidingWindowLimiter  # noqa: E402
+import access  # noqa: E402
+import config  # noqa: E402
+import public  # noqa: E402
+import storage  # noqa: E402
 
 # ---------------- 配置 ----------------
 API_KEY = os.getenv("API_KEY", "")                      # 为空则不校验 X-API-Key
@@ -115,11 +121,70 @@ _rate_limiter = SlidingWindowLimiter(60, max_keys=4096)
 _auth_fail_limiter = SlidingWindowLimiter(AUTH_FAIL_WINDOW, max_keys=2048)
 _invalid_param_limiter = SlidingWindowLimiter(INVALID_PARAM_WINDOW, max_keys=2048)
 _background_v3_tasks: set[asyncio.Task] = set()
+_BOOT_ID = uuid.uuid4().hex
 _GEETEST_V4_CLASS = None
 _GRID_SOLVER = None
 _GRID_SOLVER_LOCK = threading.Lock()
 # 这些 v4 题型内核未实现或明确不支持，直接在入口拒绝，避免内部异常/资源下载。
 _V4_UNSUPPORTED_RISK_TYPES = frozenset({"canvas", "pencil", "space"})
+_GRID_CONFIG_KEYS = frozenset(
+    {
+        "GRID_SOLVER_ENABLED",
+        "GRID_SCORE_METHOD",
+        "GRID_SCORE_TEMPERATURE",
+        "GRID_SCORE_THRESHOLD_MODE",
+        "GRID_SCORE_THRESHOLD",
+        "GRID_MAX_MATCHES",
+        "GRID_ORT_THREADS",
+    }
+)
+
+
+def _apply_runtime_settings(changed_keys: set[str] | None = None) -> None:
+    """把 WebUI 运行配置同步到热更新模块全局变量；重启项由启动阶段处理。"""
+    global QUEUE_TIMEOUT, SOLVE_TIMEOUT, RETRY_AFTER, RATE_LIMIT_RPM
+    global AUTH_FAIL_MAX, AUTH_FAIL_WINDOW, INVALID_PARAM_MAX, INVALID_PARAM_WINDOW
+    global CAPTURE_DIR, GRID_SOLVER_ENABLED, _GRID_SOLVER
+
+    QUEUE_TIMEOUT = runtime_settings.get_float("QUEUE_TIMEOUT")
+    SOLVE_TIMEOUT = runtime_settings.get_float("SOLVE_TIMEOUT")
+    RETRY_AFTER = runtime_settings.get_int("RETRY_AFTER")
+    RATE_LIMIT_RPM = runtime_settings.get_int("RATE_LIMIT_RPM")
+    AUTH_FAIL_MAX = runtime_settings.get_int("AUTH_FAIL_MAX")
+    AUTH_FAIL_WINDOW = runtime_settings.get_int("AUTH_FAIL_WINDOW")
+    INVALID_PARAM_MAX = runtime_settings.get_int("INVALID_PARAM_MAX")
+    INVALID_PARAM_WINDOW = runtime_settings.get_int("INVALID_PARAM_WINDOW")
+    CAPTURE_DIR = runtime_settings.get_str("CAPTURE_DIR").strip()
+    GRID_SOLVER_ENABLED = runtime_settings.get_bool("GRID_SOLVER_ENABLED")
+
+    config.QUEUE_TIMEOUT = QUEUE_TIMEOUT
+    config.SOLVE_TIMEOUT = SOLVE_TIMEOUT
+    config.RETRY_AFTER = RETRY_AFTER
+    config.RATE_LIMIT_RPM = RATE_LIMIT_RPM
+    config.AUTH_FAIL_MAX = AUTH_FAIL_MAX
+    config.AUTH_FAIL_WINDOW = AUTH_FAIL_WINDOW
+    config.INVALID_PARAM_MAX = INVALID_PARAM_MAX
+    config.INVALID_PARAM_WINDOW = INVALID_PARAM_WINDOW
+    config.PLAYWRIGHT_TIMEOUT = runtime_settings.get_float("PLAYWRIGHT_TIMEOUT")
+
+    storage.LOG_RETENTION_DAYS = runtime_settings.get_int("LOG_RETENTION_DAYS")
+    storage.LOG_MAX_ROWS = runtime_settings.get_int("LOG_MAX_ROWS")
+
+    if "public" in sys.modules:
+        public.SELF_SERVICE_ENABLED = runtime_settings.get_bool("SELF_SERVICE_ENABLED")
+        public.SELF_SERVICE_IP_DAILY_LIMIT = runtime_settings.get_int(
+            "SELF_SERVICE_IP_DAILY_LIMIT"
+        )
+
+    _auth_fail_limiter.set_window(AUTH_FAIL_WINDOW)
+    _invalid_param_limiter.set_window(INVALID_PARAM_WINDOW)
+    if changed_keys is None or (changed_keys & _GRID_CONFIG_KEYS):
+        with _GRID_SOLVER_LOCK:
+            _GRID_SOLVER = None
+
+
+runtime_settings.register_listener(_apply_runtime_settings)
+_apply_runtime_settings()
 
 
 # ---------------- 统一异常：任何失败都返回 JSON 信封 ----------------
@@ -736,6 +801,7 @@ async def health():
     payload = {
         "ok": status in ("ok", "degraded"),
         "status": status,
+        "boot_id": _BOOT_ID,
         "mode": "mock" if MOCK_MODE else "live",
         "database": {"ok": database_ok, "error": database_error},
         "v3_click": v3_click,

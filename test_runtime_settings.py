@@ -1,0 +1,324 @@
+"""WebUI 运行配置回归测试：校验、热更新、回退、重启配置同步与重启接口。"""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+_TMP = tempfile.TemporaryDirectory()
+os.environ.update(
+    MOCK_MODE="1",
+    API_KEY="",
+    ADMIN_PASSWORD="runtime-settings-pass",
+    DATA_DIR=_TMP.name,
+    LOG_RETENTION_DAYS="45",
+    LOG_MAX_ROWS="1000",
+    AUTH_FAIL_WINDOW="70",
+    INVALID_PARAM_WINDOW="80",
+    SELF_SERVICE_ENABLED="0",
+    SELF_SERVICE_IP_DAILY_LIMIT="1",
+    PLAYWRIGHT_HEADLESS="1",
+    V3_WORKERS="1",
+    V4_MAX_CONCURRENCY="2",
+)
+for _key in (
+    "QUEUE_TIMEOUT",
+    "SOLVE_TIMEOUT",
+    "PLAYWRIGHT_TIMEOUT",
+    "RATE_LIMIT_RPM",
+    "PLAYWRIGHT_MOUSE_BACKEND",
+    "PLAYWRIGHT_LOADER_JS",
+    "CAPTURE_DIR",
+    "V4_CAPTURE_DIR",
+    "GRID_SCORE_THRESHOLD",
+    "GRID_ORT_THREADS",
+    "PLAYWRIGHT_CHROMIUM_PATH",
+):
+    os.environ.pop(_key, None)
+
+import httpx  # noqa: E402
+import admin  # noqa: E402
+import config  # noqa: E402
+import main as m  # noqa: E402
+import public  # noqa: E402
+import slide_browser  # noqa: E402
+import storage  # noqa: E402
+
+PASS, FAIL = 0, 0
+
+
+def check(name: str, cond: bool, detail: str = ""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"  PASS  {name}")
+    else:
+        FAIL += 1
+        print(f"  FAIL  {name}  {detail}")
+
+
+def client_for(ip: str) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=m.app, client=(ip, 12345)),
+        base_url="http://test",
+    )
+
+
+async def run():
+    async with client_for("10.20.0.1") as anon:
+        r = await anon.get("/api/admin/runtime-settings")
+        check("未登录不能读取运行配置", r.status_code == 401)
+        r = await anon.post("/api/admin/restart")
+        check("未登录不能触发服务重启", r.status_code == 401)
+
+    async with client_for("10.20.0.2") as admin_client:
+        r = await admin_client.post(
+            "/api/admin/login", json={"password": "runtime-settings-pass"}
+        )
+        check("管理员登录成功", r.status_code == 200 and r.json().get("ok") is True)
+
+        r = await admin_client.get("/api/admin/runtime-settings")
+        j = r.json()
+        items = {item["key"]: item for item in j.get("items", [])}
+        check(
+            "运行配置接口返回分组和全部配置项",
+            r.status_code == 200
+            and j.get("ok") is True
+            and len(j.get("groups", [])) == 6
+            and all(
+                key in items
+                for key in (
+                    "V3_WORKERS",
+                    "QUEUE_TIMEOUT",
+                    "SELF_SERVICE_ENABLED",
+                    "PLAYWRIGHT_LOADER_JS",
+                    "GRID_SCORE_THRESHOLD",
+                    "LOG_MAX_ROWS",
+                )
+            ),
+            str(j)[:300],
+        )
+        check(
+            "生效值来源区分环境变量与默认值",
+            items["LOG_RETENTION_DAYS"]["value"] == 45
+            and items["LOG_RETENTION_DAYS"]["source"] == "env"
+            and items["QUEUE_TIMEOUT"]["value"] == 10.0
+            and items["QUEUE_TIMEOUT"]["source"] == "default",
+            f"{items.get('LOG_RETENTION_DAYS')} {items.get('QUEUE_TIMEOUT')}",
+        )
+        check(
+            "重启项标记正确",
+            items["V3_WORKERS"]["requires_restart"] is True
+            and items["V4_MAX_CONCURRENCY"]["requires_restart"] is True
+            and items["PLAYWRIGHT_CHROMIUM_PATH"]["requires_restart"] is True
+            and items["QUEUE_TIMEOUT"]["requires_restart"] is False,
+        )
+
+        r = await admin_client.put(
+            "/api/admin/runtime-settings",
+            json={"V3_WORKERS": 5, "QUEUE_TIMEOUT": 3.5},
+        )
+        check("非法范围保存被拒绝", r.status_code == 400 and "V3_WORKERS" in r.json().get("error", ""))
+
+        r = await admin_client.get("/api/admin/runtime-settings")
+        items_after_invalid = {item["key"]: item for item in r.json().get("items", [])}
+        check(
+            "校验失败时不部分保存",
+            items_after_invalid["QUEUE_TIMEOUT"]["value"] == 10.0
+            and items_after_invalid["QUEUE_TIMEOUT"]["source"] == "default",
+            str(items_after_invalid["QUEUE_TIMEOUT"]),
+        )
+
+        m._GRID_SOLVER = object()
+        payload = {
+            "QUEUE_TIMEOUT": 3.5,
+            "SOLVE_TIMEOUT": 88,
+            "PLAYWRIGHT_TIMEOUT": 25.5,
+            "RATE_LIMIT_RPM": 7,
+            "AUTH_FAIL_WINDOW": 120,
+            "INVALID_PARAM_WINDOW": 90,
+            "SELF_SERVICE_ENABLED": True,
+            "SELF_SERVICE_IP_DAILY_LIMIT": 3,
+            "PLAYWRIGHT_MOUSE_BACKEND": "cdp",
+            "PLAYWRIGHT_HEADLESS": False,
+            "PLAYWRIGHT_LOADER_JS": "https://example.test/loader.js",
+            "CAPTURE_DIR": "/tmp/captcha-ui-captures",
+            "V4_CAPTURE_DIR": "/tmp/captcha-ui-v4",
+            "GRID_SCORE_THRESHOLD": 0.012,
+            "GRID_ORT_THREADS": 4,
+            "LOG_RETENTION_DAYS": 15,
+            "LOG_MAX_ROWS": 500,
+        }
+        r = await admin_client.put("/api/admin/runtime-settings", json=payload)
+        j = r.json()
+        check(
+            "热配置批量保存成功且无需重启",
+            r.status_code == 200
+            and j.get("ok") is True
+            and j.get("restart_required") == [],
+            str(j)[:300],
+        )
+        check(
+            "热配置立即更新主程序全局变量",
+            m.QUEUE_TIMEOUT == 3.5
+            and m.SOLVE_TIMEOUT == 88.0
+            and config.PLAYWRIGHT_TIMEOUT == 25.5
+            and m.RATE_LIMIT_RPM == 7
+            and m.AUTH_FAIL_MAX == 60
+            and m.CAPTURE_DIR == "/tmp/captcha-ui-captures"
+            and m.GRID_SOLVER_ENABLED is True,
+            f"{m.QUEUE_TIMEOUT} {m.SOLVE_TIMEOUT} {config.PLAYWRIGHT_TIMEOUT} {m.RATE_LIMIT_RPM}",
+        )
+        check(
+            "限流窗口与自助申请立即生效",
+            m._auth_fail_limiter.window == 120
+            and m._invalid_param_limiter.window == 90
+            and public.SELF_SERVICE_ENABLED is True
+            and public.SELF_SERVICE_IP_DAILY_LIMIT == 3,
+            f"{m._auth_fail_limiter.window} {m._invalid_param_limiter.window}",
+        )
+        check(
+            "Playwright 环境配置立即生效",
+            slide_browser.script_config()["loader_js"] == "https://example.test/loader.js"
+            and os.environ.get("PLAYWRIGHT_MOUSE_BACKEND") == "cdp"
+            and os.environ.get("PLAYWRIGHT_HEADLESS") == "0",
+            str(slide_browser.script_config()),
+        )
+        check(
+            "v4 样本目录与日志清理配置立即生效",
+            os.environ.get("V4_CAPTURE_DIR") == "/tmp/captcha-ui-v4"
+            and storage.LOG_RETENTION_DAYS == 15
+            and storage.LOG_MAX_ROWS == 500,
+        )
+        check(
+            "九宫格参数修改后清理求解器单例",
+            m._GRID_SOLVER is None and os.environ.get("GRID_SCORE_THRESHOLD") == "0.012",
+            str(m._GRID_SOLVER),
+        )
+
+        r = await admin_client.get("/api/admin/runtime-settings")
+        items_webui = {item["key"]: item for item in r.json().get("items", [])}
+        check(
+            "保存后来源显示为 WebUI 覆盖",
+            items_webui["QUEUE_TIMEOUT"]["source"] == "webui"
+            and items_webui["QUEUE_TIMEOUT"]["value"] == 3.5,
+            str(items_webui["QUEUE_TIMEOUT"]),
+        )
+
+        async with client_for("10.20.0.3") as visitor:
+            r = await visitor.get("/api/public/status")
+            j = r.json()
+            check(
+                "公开状态接口读取到 WebUI 自助申请配置",
+                j.get("enabled") is True and j.get("ip_daily_limit") == 3,
+                str(j),
+            )
+
+        r = await admin_client.delete("/api/admin/runtime-settings/QUEUE_TIMEOUT")
+        check("恢复单个配置项成功", r.status_code == 200 and r.json().get("ok") is True)
+        check(
+            "恢复后回退默认值并还原环境变量",
+            m.QUEUE_TIMEOUT == 10.0
+            and "QUEUE_TIMEOUT" not in os.environ,
+            f"value={m.QUEUE_TIMEOUT} env={os.environ.get('QUEUE_TIMEOUT')}",
+        )
+        r = await admin_client.delete("/api/admin/runtime-settings/NOT_A_CONFIG")
+        check("恢复未知配置项返回 400", r.status_code == 400)
+
+        # 重启后生效项：只写入数据库，不立即改变当前进程的并发与浏览器配置
+        r = await admin_client.put(
+            "/api/admin/runtime-settings",
+            json={
+                "V3_WORKERS": 2,
+                "V4_MAX_CONCURRENCY": 3,
+                "PLAYWRIGHT_CHROMIUM_PATH": "/opt/test/chrome",
+            },
+        )
+        j = r.json()
+        check(
+            "重启项保存返回 restart_required 标记",
+            r.status_code == 200
+            and set(j.get("restart_required", []))
+            == {"V3_WORKERS", "V4_MAX_CONCURRENCY", "PLAYWRIGHT_CHROMIUM_PATH"},
+            str(j.get("restart_required")),
+        )
+        check(
+            "重启项不影响当前进程并发数",
+            m.V3_WORKERS == 1
+            and m.V4_MAX_CONCURRENCY == 2
+            and os.environ.get("V3_WORKERS") == "1",
+            f"{m.V3_WORKERS} {m.V4_MAX_CONCURRENCY} {os.environ.get('V3_WORKERS')}",
+        )
+
+    # 用子进程模拟重启：只依赖持久化的 SQLite 配置和环境变量
+    code = (
+        "import json, os, runtime_settings;"
+        "runtime_settings.apply_startup_overrides();"
+        "import config, blocking;"
+        "print(json.dumps({"
+        "'v3': config.V3_WORKERS,"
+        "'v4': config.V4_MAX_CONCURRENCY,"
+        "'blocking': blocking._default_pool.max_workers,"
+        "'chrome': os.environ.get('PLAYWRIGHT_CHROMIUM_PATH')"
+        "}))"
+    )
+    env = os.environ.copy()
+    env["DATA_DIR"] = _TMP.name
+    for key in ("V3_WORKERS", "V4_MAX_CONCURRENCY", "PLAYWRIGHT_CHROMIUM_PATH"):
+        env.pop(key, None)
+    p = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(Path(__file__).resolve().parent),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    data = json.loads(p.stdout.strip()) if p.returncode == 0 else {}
+    check(
+        "重启后启动期配置从 SQLite 覆盖加载",
+        p.returncode == 0
+        and data
+        == {
+            "v3": 2,
+            "v4": 3,
+            "blocking": 2,
+            "chrome": "/opt/test/chrome",
+        },
+        p.stderr or p.stdout,
+    )
+
+    async with client_for("10.20.0.4") as admin_client:
+        await admin_client.post(
+            "/api/admin/login", json={"password": "runtime-settings-pass"}
+        )
+        orig_schedule = admin._schedule_restart
+        try:
+            admin._schedule_restart = lambda delay=0.8: True
+            r = await admin_client.post("/api/admin/restart")
+            check(
+                "管理员可以触发服务重启",
+                r.status_code == 200
+                and r.json().get("ok") is True
+                and r.json().get("restarting") is True,
+                str(r.json()),
+            )
+            admin._schedule_restart = lambda delay=0.8: False
+            r = await admin_client.post("/api/admin/restart")
+            check("重复触发重启返回 409", r.status_code == 409 and r.json().get("ok") is False)
+        finally:
+            admin._schedule_restart = orig_schedule
+
+
+def main_entry():
+    asyncio.run(run())
+    print(f"\n结果: {PASS} 通过, {FAIL} 失败")
+    if FAIL:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main_entry()

@@ -108,6 +108,22 @@ class SlidingWindowLimiter:
             self._evict_locked()
         return None
 
+    def set_window(self, window_seconds: float) -> None:
+        """动态调整统计窗口，并按新窗口清理已过期事件。"""
+        new_window = max(0.001, float(window_seconds))
+        if abs(new_window - self.window) < 1e-9:
+            return
+        now = self._clock()
+        with self._lock:
+            self.window = new_window
+            self._sweep_interval = min(max(self.window, 1.0), 60.0)
+            for key in list(self._events):
+                dq = self._events[key]
+                self._prune_deque(dq, now)
+                if not dq:
+                    self._events.pop(key, None)
+            self._next_sweep = now + self._sweep_interval
+
     def clear(self, key: str) -> None:
         """清除某个 key 的计数。"""
         with self._lock:

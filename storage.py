@@ -188,6 +188,21 @@ def set_settings(values: dict[str, str]) -> None:
             )
 
 
+def replace_settings(upserts: dict[str, str], deletes: list[str]) -> None:
+    """在一个事务中写入和删除设置项，保证批量保存要么全部成功要么全部回滚。"""
+    _ensure_db()
+    now = time.time()
+    with _DB_LOCK, _db() as conn:
+        for key, value in upserts.items():
+            conn.execute(
+                "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (key, value, now),
+            )
+        for key in deletes:
+            conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+
+
 def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
     """兼容旧数据库：缺少列时自动 ALTER TABLE 补齐。"""
     existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}

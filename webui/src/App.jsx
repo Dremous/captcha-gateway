@@ -6,6 +6,7 @@ import Icon from './components/Icons.jsx'
 import Keys from './components/Keys.jsx'
 import Login from './components/Login.jsx'
 import Requests from './components/Requests.jsx'
+import RuntimeSettings from './components/RuntimeSettings.jsx'
 import Settings from './components/Settings.jsx'
 
 const NAV = [
@@ -13,6 +14,7 @@ const NAV = [
   { id: 'keys', label: 'API Key', icon: 'key', desc: '下发与启停 API Key' },
   { id: 'requests', label: '打码记录', icon: 'logs', desc: '已进入识别的打码记录' },
   { id: 'errors', label: '错误日志', icon: 'alert', desc: '未进入识别的调用记录' },
+  { id: 'runtime', label: '运行配置', icon: 'sliders', desc: '并发、限流、Playwright 与求解器配置' },
   { id: 'settings', label: '系统设置', icon: 'settings', desc: '访问控制与免鉴权设置' },
 ]
 
@@ -125,6 +127,7 @@ function AdminApp() {
           {page === 'keys' && <Keys />}
           {page === 'requests' && <Requests scope="attempted" />}
           {page === 'errors' && <Requests scope="invalid" />}
+          {page === 'runtime' && <RuntimeSettings />}
           {page === 'settings' && <Settings />}
         </main>
       </div>
