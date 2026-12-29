@@ -10,9 +10,16 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+ARG HF_ENDPOINT=https://huggingface.co
+ENV WULU_CACHE_DIR=/app/model-cache
+
 # 识别内核与 ONNX 运行时依赖较大，单独成层便于缓存
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# 构建阶段预下载 v4 公开模型（fixed SHA256 by upstream hub），运行时无需访问 HuggingFace
+COPY prepare_v4_models.py ./
+RUN HF_ENDPOINT="${HF_ENDPOINT}" python prepare_v4_models.py
 
 # v3 使用 Playwright 浏览器求解，安装 Chromium 与 Xvfb/xdotool
 # Playwright 版本固定，保证与对应 Chromium 浏览器一致；升级时同步修改版本号
@@ -44,7 +51,6 @@ ENV V3_WORKERS=1 \
     RATE_LIMIT_RPM=0 \
     GRID_SOLVER_ENABLED=1 \
     GRID_MODEL_DIR=/app/models/clip-vit-base-patch32 \
-    WULU_CACHE_DIR=/app/model-cache \
     WEBUI_DIST=/app/webui_dist \
     DATA_DIR=/app/data \
     ADMIN_USERNAME=admin \

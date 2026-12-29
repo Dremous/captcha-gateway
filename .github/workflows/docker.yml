@@ -64,6 +64,51 @@ jobs:
               if not out:
                   raise SystemExit("chromium version is empty")
           PY
+      - name: v4 baked models check
+        run: |
+          set -e
+          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            docker pull "$IMAGE"
+          fi
+          docker run --rm --network none -i --entrypoint python "$IMAGE" - <<'PY'
+          from pathlib import Path
+
+          from wulu_geetest_bypass_icon.hub import (
+              get_locate_model_path as get_icon_locate_model_path,
+              get_model_path as get_icon_model_path,
+              get_siamese_model_path,
+          )
+          from wulu_geetest_bypass_phrase.hub import (
+              get_detect_model_path,
+              get_dict_path,
+              get_order_model_path,
+              get_tokenizer_path,
+          )
+          from wulu_geetest_bypass_word.hub import (
+              get_locate_model_path as get_word_locate_model_path,
+              get_rec_model_path,
+          )
+
+          cache_dir = Path("/app/model-cache").resolve()
+          getters = {
+              "phrase/order.onnx": get_order_model_path,
+              "phrase/detect.onnx": get_detect_model_path,
+              "phrase/tokenizer.json": get_tokenizer_path,
+              "phrase/dict.json": get_dict_path,
+              "word/locate.onnx": get_word_locate_model_path,
+              "word/ppocrv6_rec.onnx": get_rec_model_path,
+              "icon/direction.onnx": get_icon_model_path,
+              "icon/locate.onnx": get_icon_locate_model_path,
+              "icon/siamese.onnx": get_siamese_model_path,
+          }
+          for name, getter in getters.items():
+              path = Path(getter()).resolve()
+              assert cache_dir in path.parents, (name, path)
+              assert path.is_file() and path.stat().st_size > 0, (name, path)
+              print(f"{name}: {path.stat().st_size} bytes")
+          print("v4 baked models check: OK")
+          PY
       - name: Container startup check (mock mode)
         run: |
           set -e

@@ -17,7 +17,6 @@ services:
       - captcha-data:/app/data
       - ./captures:/app/captures
       - ./v4_captures:/app/v4_captures
-      - ./model-cache:${WULU_CACHE_DIR:-/app/model-cache}
 
 volumes:
   captcha-data:

@@ -21,7 +21,7 @@ flowchart LR
 ```
 
 - **v3 调用链**：`/solve` 直接进入 Playwright 页面加载流程，在浏览器内完成题型判别与求解（直通/滑块/图标点选/文字点选/九宫格），不做 `get.php`/`ajax.php` 预检；`pic_type=icon` 为方向箭头匹配题时，由 `icon_click_solver.py` 抽取提示条方向并调用方向检测模型，结果与提示方向不匹配时自动回退经典点选；九宫格交给本地 CLIP 求解器。
-- **v4 调用链**：由 `wulu-geetest-bypass` 统一求解，首次使用时会自动下载所需模型（国内可设置 `HF_ENDPOINT=https://hf-mirror.com`）；`v4_solvers.py` 为 `phrase` 增加定位低阈值兜底、缺字 OCR 重试、CTC 候选字与离线四字词表辅助语序，为 `word` 增加候选不足时的置信度/图像变体重试，为 `icon` 未知方向资源增加 `similarity` 相似度回退；`canvas` / `pencil` / `space` 在入口直接返回 `error_stage=unsupported`，不消耗上游验证码。
+- **v4 调用链**：由 `wulu-geetest-bypass` 统一求解；镜像构建阶段已将公开的 `phrase`/`word`/`icon` 模型预下载到 `/app/model-cache`，运行时无需访问 HuggingFace（`nine` 仍需自行提供模型）；`v4_solvers.py` 为 `phrase` 增加定位低阈值兜底、缺字 OCR 重试、CTC 候选字与离线四字词表辅助语序，为 `word` 增加候选不足时的置信度/图像变体重试，为 `icon` 未知方向资源增加 `similarity` 相似度回退；`canvas` / `pencil` / `space` 在入口直接返回 `error_stage=unsupported`，不消耗上游验证码。
 - **数据面**：API Key、打码记录、错误日志和系统设置保存在 SQLite；管理后台通过 `/api/admin/*` 访问，自助申请走 `/api/public/*`。
 
 ## 识别内核

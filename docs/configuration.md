@@ -119,7 +119,7 @@
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `GRID_MODEL_DIR` | `/app/models/clip-vit-base-patch32` | 九宫格 ONNX 模型与文本向量缓存目录；默认使用镜像内置模型，无需挂载或设置。仅手动覆盖该变量时才需确保目录可用，入口脚本会从镜像内置目录复制初始模型 |
-| `WULU_CACHE_DIR` | `/app/model-cache` | `wulu-geetest-bypass` 系列模型缓存目录（v3 图标方向，v4 `phrase`/`word`/`icon` 等共用）；镜像内已设置为 `/app/model-cache`，Compose 默认把 `./model-cache` 挂载到这里并在重建容器后保留缓存。手动覆盖时请填容器内绝对路径，并确保与实际挂载目标一致 |
+| `WULU_CACHE_DIR` | `/app/model-cache` | `wulu-geetest-bypass` 系列模型缓存目录（v3 图标方向，v4 `phrase`/`word`/`icon` 等共用）；镜像已预置公开模型到 `/app/model-cache`，运行时无需联网下载，也无需挂载缓存目录。手动覆盖时请填容器内绝对路径并确保目录可用 |
 | `WULU_NINE_MODEL_PATH` | 空 | 第三方合法获取的 v4 `nine.onnx` 本地路径；设置后 `wulu-geetest-bypass-nine` 直接使用该文件，不再联网下载 |
 | `HF_TOKEN` | 空 | 可选 HuggingFace 只读 Token；用于下载上游受权限保护的 v4 模型文件（如 `nine.onnx`） |
 

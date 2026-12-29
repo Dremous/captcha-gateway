@@ -28,8 +28,8 @@ ghcr.io/dremous/captcha-gateway:sha-<短提交>
 ```
 
 > [!NOTE]
-> - 首次本地构建会下载识别依赖（`onnxruntime`、`opencv` 等）和九宫格 CLIP 量化 ONNX 模型（约 154 MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1971 个物体标签的文本向量），镜像较大属正常现象。
-> - v4 内核及图标方向模型首次使用时自动下载（托管在 HuggingFace，国内可设置 `HF_ENDPOINT=https://hf-mirror.com`），默认缓存到 `/app/model-cache`；Compose 已把 `./model-cache` 挂载到该目录，容器重建后缓存保留，不会重复下载。
+> - 首次本地构建会下载识别依赖（`onnxruntime`、`opencv` 等）、九宫格 CLIP 量化 ONNX 模型（约 154 MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1971 个物体标签的文本向量）以及 v4 `phrase`/`word`/`icon` 公开模型（约 84 MB，SHA256 校验），并打包进镜像，因此镜像较大属正常现象。构建时如需走镜像站可传 `--build-arg HF_ENDPOINT=https://hf-mirror.com`。
+> - v4 `phrase`/`word`/`icon` 公开模型已内置在镜像的 `/app/model-cache`，运行时不访问 HuggingFace，也无需挂载模型缓存目录；`nine` 模型仍需通过 `WULU_NINE_MODEL_PATH` 或 `HF_TOKEN` 提供。
 > - 九宫格模型已内置在镜像的 `/app/models/clip-vit-base-patch32`，运行时直接使用镜像内模型，无需联网，也无需在 Compose 中挂载目录或设置 `GRID_MODEL_DIR`。
 > - 不设置 `API_KEY` 时，可在管理后台下发持久化 API Key；`API_KEY` 与 WebUI Key 同时生效。
 
