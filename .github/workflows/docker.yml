@@ -50,7 +50,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
             docker pull "$IMAGE"
           fi
-          docker run --rm --entrypoint python "$IMAGE" - <<'PY'
+          docker run --rm -i --entrypoint python "$IMAGE" - <<'PY'
           import subprocess
           from importlib.metadata import version
           from playwright.sync_api import sync_playwright
