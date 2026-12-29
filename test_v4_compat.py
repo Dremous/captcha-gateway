@@ -91,6 +91,24 @@ async def run():
     check("bytes 资源响应保持可用",
           isinstance(raw2, bytes) and raw2 == b"plain-bytes", repr(raw2))
 
+    # 0.6.0 起 resolve() 以 pointer_type 关键字调用 auto_solve，兼容层必须透传
+    seen_auto = {}
+    orig_auto = Geetest.auto_solve
+
+    def fake_upstream_auto(cls, data, *, pointer_type=None):
+        seen_auto["pointer_type"] = pointer_type
+        seen_auto["data"] = data
+        return {"userresponse": "", "passtime": 0}
+
+    Geetest.auto_solve = classmethod(fake_upstream_auto)
+    try:
+        auto_ans = Kernel.auto_solve({"captcha_type": "ai"}, pointer_type="touch")
+    finally:
+        Geetest.auto_solve = orig_auto
+    check("v4 兼容层 auto_solve 接收并透传 pointer_type",
+          seen_auto.get("pointer_type") == "touch" and auto_ans.get("userresponse") == "",
+          f"seen={seen_auto!r} ans={auto_ans!r}")
+
     # solve_v4 字段提取：内核 resolve() 当前返回 dict，同时兼容带属性的数据对象
     orig_cls, orig_mock = m._geetest_v4_class, m.MOCK_MODE
 

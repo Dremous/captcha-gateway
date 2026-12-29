@@ -536,6 +536,7 @@ def _geetest_v4_class():
     wulu-geetest-bypass 0.6.x 与规范的差异：
     请求未带 risk_type 时，原库默认发送 risk_type=ai；规范要求“没有时不发送”。
     0.6.x 已原生转发 user_info，并修复 wreq 0.13+ 响应 memoryview 到 bytes 的转换。
+    0.6.0 起 resolve() 会以 auto_solve(data, pointer_type=...) 调用，必须透传关键字参数。
     """
     global _GEETEST_V4_CLASS
     if _GEETEST_V4_CLASS is None:
@@ -556,7 +557,7 @@ def _geetest_v4_class():
                 return await super()._get_jsonp(path, query, what)
 
             @classmethod
-            def auto_solve(cls, data):
+            def auto_solve(cls, data, **kwargs):
                 try:
                     from v4_solvers import (
                         save_v4_answer,
@@ -564,10 +565,10 @@ def _geetest_v4_class():
                         save_v4_attempt,
                     )
                 except Exception:
-                    return super().auto_solve(data)
+                    return super().auto_solve(data, **kwargs)
                 save_v4_attempt(data)
                 try:
-                    answer = super().auto_solve(data)
+                    answer = super().auto_solve(data, **kwargs)
                 except Exception as exc:
                     save_v4_answer_error(exc)
                     raise
