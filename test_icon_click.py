@@ -14,7 +14,7 @@ import cv2  # noqa: E402
 import icon_click_solver as ics  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "tests" / "icon_samples"
+DATA = ROOT / "tests" / "samples" / "icon"
 
 PASS = FAIL = 0
 

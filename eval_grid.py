@@ -17,7 +17,7 @@ import numpy as np
 from grid_solver import GridSolver, MODEL_SPECS, _softmax, select_matches
 
 ROOT = Path(__file__).resolve().parent
-DATA_DIR = ROOT / "tests" / "grid_samples"
+DATA_DIR = ROOT / "tests" / "samples" / "grid"
 
 
 def load_samples(data_dir: Path) -> list[dict]:
