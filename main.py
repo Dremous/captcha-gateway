@@ -432,9 +432,9 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
 def _geetest_v4_class():
     """返回补齐了规范差异的 v4 内核类（惰性导入，MOCK_MODE 下不加载）。
 
-    wulu-geetest-bypass 0.5.x 与规范的差异：
-    1. 请求未带 risk_type 时，原库默认发送 risk_type=ai；规范要求“没有时不发送”。
-    2. user_info 仅在类型定义中声明，原库 load 并未实际发送；规范要求 load 原样带上。
+    wulu-geetest-bypass 0.6.x 与规范的差异：
+    请求未带 risk_type 时，原库默认发送 risk_type=ai；规范要求“没有时不发送”。
+    0.6.x 已原生转发 user_info，并修复 wreq 0.13+ 响应 memoryview 到 bytes 的转换。
     """
     global _GEETEST_V4_CLASS
     if _GEETEST_V4_CLASS is None:
@@ -443,20 +443,16 @@ def _geetest_v4_class():
         class GeetestV4Compat(Geetest):
             def __init__(self, *, captcha_id, risk_type=None, user_info=None, **kwargs):
                 # risk_type=None 会覆盖原库默认值 'ai'，由 _get_jsonp 过滤掉空值
-                super().__init__(captcha_id=captcha_id, risk_type=risk_type, **kwargs)
-                self._user_info = user_info
+                super().__init__(
+                    captcha_id=captcha_id,
+                    risk_type=risk_type,
+                    user_info=user_info,
+                    **kwargs,
+                )
 
             async def _get_jsonp(self, path, query, what):
                 query = {k: v for k, v in query.items() if v is not None}
-                if path == "/load" and self._user_info is not None:
-                    query["user_info"] = self._user_info
                 return await super()._get_jsonp(path, query, what)
-
-            async def _load_resource(self, path: str) -> bytes:
-                # wreq 0.13+ 的 Response.bytes() 返回 memoryview，而内核按 bytes 使用
-                # （如 svg_icon / voice 会触发 decode / ctype 异常），这里统一归一化。
-                data = await super()._load_resource(path)
-                return bytes(data)
 
         try:
             from v4_solvers import register_v4_solvers
@@ -483,7 +479,7 @@ def _v4_client_options() -> dict | None:
 
 
 def _kernel_field(sec, key: str):
-    """兼容内核返回 dict（0.5.x 实际行为）或带属性的数据对象。"""
+    """兼容内核返回 dict（0.6.x 实际行为）或带属性的数据对象。"""
     if isinstance(sec, dict):
         return sec.get(key)
     return getattr(sec, key, None)

@@ -1,8 +1,8 @@
 """v4 内核兼容层回归测试：验证查询参数、资源 bytes 归一化与错误分类。
 
 - risk_type 有值（含签名串）原样发送；缺省时不发送（不能变成 'ai'）
-- user_info 仅在 load 中原样发送；缺省时不发送
-- wreq 0.13+ 的 memoryview 响应在兼容层统一转换为 bytes
+- 0.6.x 上游在 load 中原样发送 user_info；缺省时不发送
+- 0.6.x 上游将 wreq 0.13+ 的 memoryview 资源响应转换为 bytes
 - canvas/pencil/space 前置返回 unsupported；nine/icon 上游错误有明确语义
 
 不发起网络请求：替换基类 _get_jsonp 与 client 以模拟内核响应。需要安装 wulu-geetest-bypass。
@@ -80,18 +80,18 @@ async def run():
     check("缺省 risk_type 在 verify 也不发送", "risk_type" not in captured["/verify"],
           repr(captured["/verify"]))
 
-    # wreq 0.13+ 返回 memoryview；兼容层必须归一化为 bytes
+    # 0.6.x 上游将 wreq 0.13+ 的 memoryview 响应归一化为 bytes
     k2.static_url = "https://static.example.test"
     k2.client = FakeResourceClient(memoryview(b"resource-bytes"))
     raw = await k2._load_resource("/captcha.svg")
-    check("memoryview 资源响应归一化为 bytes",
+    check("上游 memoryview 资源响应归一化为 bytes",
           isinstance(raw, bytes) and raw == b"resource-bytes", repr(raw))
     k2.client = FakeResourceClient(b"plain-bytes")
     raw2 = await k2._load_resource("/captcha.svg")
     check("bytes 资源响应保持可用",
           isinstance(raw2, bytes) and raw2 == b"plain-bytes", repr(raw2))
 
-    # solve_v4 字段提取：内核 resolve() 0.5.x 实际返回 dict（文档写的是数据对象）
+    # solve_v4 字段提取：内核 resolve() 当前返回 dict，同时兼容带属性的数据对象
     orig_cls, orig_mock = m._geetest_v4_class, m.MOCK_MODE
 
     class FakeDictKernel:

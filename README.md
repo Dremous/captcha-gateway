@@ -28,7 +28,7 @@
 ## 功能与入口
 
 - **统一接口**：`GET /solve` 兼容 v3/v4，支持 `X-API-Key`、本机免鉴权、IP 子网白名单和无效 Key 限流。
-- **多内核求解**：v3 由 Playwright 在浏览器内直接判型并求解直通/滑块/图标点选/文字点选/九宫格（点选复用自建 CLIP/图标方向/经典求解器）；v4 使用 `wulu-geetest-bypass` 并在兼容层补齐 `wreq 0.13+` 的 `memoryview` 响应处理。
+- **多内核求解**：v3 由 Playwright 在浏览器内直接判型并求解直通/滑块/图标点选/文字点选/九宫格（点选复用自建 CLIP/图标方向/经典求解器）；v4 使用 `wulu-geetest-bypass` 0.6.x，兼容层仅保留缺省 `risk_type` 不发送的规范差异处理。
 - **管理后台**：React 18 + Vite，提供仪表盘、API Key 管理、打码记录、错误日志和系统设置。
 - **自助申请**：可选开放 `/apply`，访客可自助领取 `cgw_` API Key。
 - **可观测性**：`/health` 健康检查、失败阶段字段、SQLite 持久化与自动日志清理。
@@ -49,7 +49,7 @@
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
 | v3 | Playwright 浏览器统一求解 + 自建九宫格/图标方向点选求解器 + [gtlv](https://pypi.org/project/gtlv/) 经典点选回退 + `gt_nine.py` 结果适配 | 直接加载页面并在浏览器内点击开始验证，由页面实际出现的组件区分直通、滑块、图标点选、文字点选和 3×3 九宫格（`pic_type=nine` 由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案；`pic_type=icon` 优先用 `wulu-geetest-bypass-icon` 方向检测 + 提示条箭头抽取匹配，失败自动回退经典点选）；不提前请求 `get.php`/`ajax.php`，避免破坏同一 challenge；遇到 `pic_type=space` 快速报不支持 |
-| v4 | [wulu-geetest-bypass](https://github.com/wulu007/geetest-bypass) | 纯 Python；已支持并实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed` / `icon` / `svg_icon` / `voice`；`phrase` 增强 OCR 与离线词表语序校正，`word` 增强候选字重试，`icon` 未知方向资源回退 `similarity`；`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 不支持 |
+| v4 | [wulu-geetest-bypass 0.6.x](https://github.com/wulu007/geetest-bypass) | 纯 Python；已支持并实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed` / `icon` / `svg_icon` / `voice`；`phrase` 增强 OCR 与离线词表语序校正，`word` 增强候选字重试，`icon` 未知方向资源回退 `similarity`；`nine` 依赖本地/授权模型；`canvas` / `pencil` / `space` 不支持 |
 
 > v3 文字点选（`pic_type=word`）按底部提示字顺序点击；v4 `phrase`（语序点选）不提供目标字提示，由字典/语序模型推断点击顺序。
 
@@ -204,7 +204,7 @@ captcha:
 | `gt`、`challenge` | v3 | 极验三代验证参数，例如 `GET /solve?version=3&gt=...&challenge=...` |
 | `captcha_id`、`risk_type`、`user_info` | v4 | 极验四代验证参数，例如 `GET /solve?version=4&captcha_id=...&risk_type=...&user_info=...` |
 | `risk_type` | v4 | 有值时原样发送，不做截断；基础题型为 `canvas` / `pencil` / `space`（含签名串）时在入口直接返回 `error_stage=unsupported`，其余不做枚举校验；未传时不发送（签名串格式见下方说明） |
-| `user_info` | v4 | 有值时在 v4 `load` 请求中原样作为查询参数带上；未传时不发送（兼容层补齐了 `wulu-geetest-bypass` 0.5.x 未实现该参数的问题） |
+| `user_info` | v4 | 有值时在 v4 `load` 请求中原样作为查询参数带上；未传时不发送（`wulu-geetest-bypass` 0.6.x 原生支持） |
 
 `risk_type` 的签名串形如 `icon|<ts>|<nonce>|<hmac>`，会原样发送。
 
@@ -482,7 +482,7 @@ python test_health_stage.py
 python test_runtime.py
 
 # v4 内核参数兼容与 phrase/icon 兜底回归（升级 wulu-geetest-bypass 前必须运行）
-pip install wulu-geetest-bypass wulu-geetest-bypass-phrase wulu-geetest-bypass-word wulu-geetest-bypass-icon
+pip install "wulu-geetest-bypass>=0.6.0,<0.7.0" "wulu-geetest-bypass-phrase>=0.1.1,<0.2.0" "wulu-geetest-bypass-word>=0.1.1,<0.2.0" "wulu-geetest-bypass-icon>=0.2.1,<0.3.0"
 python test_v4_compat.py
 python test_v4_solvers.py
 ```

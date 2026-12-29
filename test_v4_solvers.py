@@ -404,6 +404,37 @@ def test_icon_robust():
         icon_solver.solve_icon = saved
 
 
+def test_v3_icon_adapter():
+    """v3 图标方向点选依赖 icon 扩展的私有 _detect，升级内核时守住返回契约。"""
+    import icon_click_solver as ics
+    from wulu_geetest_bypass_icon import solver as icon_solver
+
+    saved = icon_solver._detect
+    calls = []
+
+    def fake_detect(bg, max_det=10):
+        calls.append(bg.shape[:2])
+        return [
+            {"direction": "u", "bbox": [10, 0, 30, 20], "conf": 0.9},
+            {"direction": "l", "bbox": [5, 5, 15, 15], "conf": 0.2},
+        ]
+
+    icon_solver._detect = fake_detect
+    try:
+        got = ics.detect_direction_icons(make_image_bytes())
+        ok = (
+            len(got) == 1
+            and got[0]["direction"] == "u"
+            and got[0]["bbox"] == [10, 0, 30, 20]
+            and abs(got[0]["conf"] - 0.9) < 1e-9
+            and calls == [(299, 200)]
+        )
+        check("v3 图标方向适配兼容 0.6.x icon._detect 返回契约并过滤低置信框", ok,
+              f"got={got} calls={calls}")
+    finally:
+        icon_solver._detect = saved
+
+
 def test_register():
     class Kernel:
         _solvers = {}
@@ -423,6 +454,7 @@ if __name__ == "__main__":
     test_phrase_lexicon_and_candidates()
     test_word_robust()
     test_icon_robust()
+    test_v3_icon_adapter()
     test_register()
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")
     sys.exit(1 if FAIL else 0)
