@@ -43,6 +43,27 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Playwright browser version check
+        run: |
+          set -e
+          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            docker pull "$IMAGE"
+          fi
+          docker run --rm --entrypoint python "$IMAGE" - <<'PY'
+          import subprocess
+          from importlib.metadata import version
+          from playwright.sync_api import sync_playwright
+
+          print(f"playwright=={version('playwright')}")
+          with sync_playwright() as p:
+              exe = p.chromium.executable_path
+              print(f"chromium_executable={exe}")
+              out = subprocess.check_output([exe, "--version"], text=True).strip()
+              print(f"chromium_version={out}")
+              if not out:
+                  raise SystemExit("chromium version is empty")
+          PY
       - name: Container startup check (mock mode)
         run: |
           set -e

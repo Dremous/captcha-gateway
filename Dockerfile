@@ -15,10 +15,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # v3 使用 Playwright 浏览器求解，安装 Chromium 与 Xvfb/xdotool
+# Playwright 版本固定，保证与对应 Chromium 浏览器一致；升级时同步修改版本号
 RUN apt-get update && \
     apt-get install -y --no-install-recommends libatomic1 xvfb xdotool && \
     rm -rf /var/lib/apt/lists/* && \
-    pip install --no-cache-dir playwright && \
+    pip install --no-cache-dir playwright==1.66.1 && \
     playwright install --with-deps chromium
 
 COPY main.py blocking.py config.py grid_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py storage.py rate_limit.py labels.txt v4_phrase_lexicon.txt ./
