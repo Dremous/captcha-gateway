@@ -1337,6 +1337,7 @@ def test_log_queue_full_drops():
             success=True,
             latency_ms=1.0,
             ip="198.51.100.80",
+            error=None,
             attempted=True,
         )
     finally:
