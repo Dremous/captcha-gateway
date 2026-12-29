@@ -274,7 +274,7 @@ def _perform_restart() -> None:
     log.info("服务即将重启: %s", " ".join(command))
     logging.shutdown()
     try:
-        os.execv(sys.executable, command)
+        os.execve(sys.executable, command, runtime_settings.restart_environment())
     except Exception:
         log.exception("服务原地重启失败")
         with _restart_lock:

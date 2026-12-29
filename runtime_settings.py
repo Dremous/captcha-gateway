@@ -564,3 +564,16 @@ def reset_setting(key: str) -> dict[str, Any]:
     if key not in FIELD_MAP:
         raise ValueError(f"不支持的配置项: {key}")
     return update_settings({key: None})
+
+
+def restart_environment() -> dict[str, str]:
+    """返回用于 exec 重启的干净环境：恢复容器原始环境变量，新进程再读取 SQLite 覆盖。"""
+    env = dict(os.environ)
+    for spec in FIELDS:
+        for env_key in spec["env_keys"]:
+            base = _BASE_ENV.get(env_key)
+            if base is None:
+                env.pop(env_key, None)
+            else:
+                env[env_key] = base
+    return env

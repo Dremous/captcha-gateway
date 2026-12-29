@@ -44,6 +44,7 @@ import admin  # noqa: E402
 import config  # noqa: E402
 import main as m  # noqa: E402
 import public  # noqa: E402
+import runtime_settings  # noqa: E402
 import slide_browser  # noqa: E402
 import storage  # noqa: E402
 
@@ -252,8 +253,16 @@ async def run():
             and os.environ.get("V3_WORKERS") == "1",
             f"{m.V3_WORKERS} {m.V4_MAX_CONCURRENCY} {os.environ.get('V3_WORKERS')}",
         )
+        clean_env = runtime_settings.restart_environment()
+        check(
+            "重启环境恢复容器原始变量，不携带 WebUI 热覆盖",
+            clean_env.get("LOG_RETENTION_DAYS") == "45"
+            and clean_env.get("V4_CAPTURE_DIR") is None
+            and clean_env.get("SOLVE_TIMEOUT") is None,
+            f"log={clean_env.get('LOG_RETENTION_DAYS')} v4cap={clean_env.get('V4_CAPTURE_DIR')} solve={clean_env.get('SOLVE_TIMEOUT')}",
+        )
 
-    # 用子进程模拟重启：只依赖持久化的 SQLite 配置和环境变量
+    # 用子进程模拟重启：使用干净环境变量 + 持久化的 SQLite 配置重新启动
     code = (
         "import json, os, runtime_settings;"
         "runtime_settings.apply_startup_overrides();"
@@ -262,13 +271,13 @@ async def run():
         "'v3': config.V3_WORKERS,"
         "'v4': config.V4_MAX_CONCURRENCY,"
         "'blocking': blocking._default_pool.max_workers,"
-        "'chrome': os.environ.get('PLAYWRIGHT_CHROMIUM_PATH')"
+        "'chrome': os.environ.get('PLAYWRIGHT_CHROMIUM_PATH'),"
+        "'solve_timeout': config.SOLVE_TIMEOUT,"
+        "'log_retention': os.environ.get('LOG_RETENTION_DAYS')"
         "}))"
     )
-    env = os.environ.copy()
+    env = clean_env
     env["DATA_DIR"] = _TMP.name
-    for key in ("V3_WORKERS", "V4_MAX_CONCURRENCY", "PLAYWRIGHT_CHROMIUM_PATH"):
-        env.pop(key, None)
     p = subprocess.run(
         [sys.executable, "-c", code],
         cwd=str(Path(__file__).resolve().parent),
@@ -287,6 +296,8 @@ async def run():
             "v4": 3,
             "blocking": 2,
             "chrome": "/opt/test/chrome",
+            "solve_timeout": 88.0,
+            "log_retention": "15",
         },
         p.stderr or p.stdout,
     )
