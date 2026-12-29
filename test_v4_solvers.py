@@ -36,12 +36,20 @@ def make_image_bytes():
     return buf.tobytes()
 
 
+def matrix_for_order(order, strength=8.0):
+    """构造让指定排列得分最高的 4x4 语序模型打分矩阵。"""
+    matrix = np.zeros((len(order), len(order)), dtype=float)
+    for pos, idx in enumerate(order):
+        matrix[idx, pos] = strength
+    return matrix
+
+
 def test_phrase_robust():
     from wulu_geetest_bypass_phrase import solver as ps
 
     saved = {
         key: getattr(ps, key)
-        for key in ("_locate", "_ocr", "_order", "_rank")
+        for key in ("_locate", "_ocr", "_order", "_rank", "_matrix")
     }
     locate_calls = []
 
@@ -81,6 +89,7 @@ def test_phrase_robust():
     ps._ocr = lambda: fake_ocr
     ps._order = fake_order
     ps._rank = fake_rank
+    ps._matrix = lambda chars: matrix_for_order((2, 0, 3, 1), strength=8.0)
     try:
         clicks = v4_solvers.solve_phrase_robust(make_image_bytes())
         expected = [(105 / 200, 25 / 344), (25 / 200, 25 / 344), (145 / 200, 25 / 344), (65 / 200, 25 / 344)]
@@ -117,7 +126,7 @@ def test_phrase_lexicon_and_candidates():
 
     saved = {
         key: getattr(ps, key)
-        for key in ("_locate", "_ocr", "_order", "_rank")
+        for key in ("_locate", "_ocr", "_order", "_rank", "_matrix")
     }
     saved_ctc = v4_solvers._phrase_ctc_candidates
     locate = lambda img, *, conf=0.70, iou=0.45: [
@@ -150,32 +159,36 @@ def test_phrase_lexicon_and_candidates():
         f"lexicon={len(lex)}",
     )
     word_freq = v4_solvers._phrase_word_freq()
-    seg_ok, seg_score = v4_solvers._phrase_quality(
-        "旅游景区", frozenset(), word_freq, 7
+    seg_kind, seg_score = v4_solvers._phrase_quality(
+        "旅游景区", frozenset(), word_freq, 0.0
     )
-    bad_ok, bad_score = v4_solvers._phrase_quality(
-        "旅游区景", frozenset(), word_freq, 0
+    bad_kind, bad_score = v4_solvers._phrase_quality(
+        "旅游区景", frozenset(), word_freq, 0.0
     )
-    swap_ok, swap_score = v4_solvers._phrase_quality(
-        "输出电压", frozenset(), word_freq, 2
+    swap_kind, swap_score = v4_solvers._phrase_quality(
+        "输出电压", frozenset(), word_freq, 0.0
     )
-    swap_bad_ok, swap_bad_score = v4_solvers._phrase_quality(
-        "输出压电", frozenset(), word_freq, 0
-    )
-    check(
-        "phrase 词表未收录时用 2+2 二字词频评分选语序",
-        seg_ok and not bad_ok and seg_score > bad_score
-        and swap_ok and swap_bad_ok and swap_score > swap_bad_score,
-        f"seg={seg_score:.3f}/{bad_score:.3f} swap={swap_score:.3f}/{swap_bad_score:.3f}",
-    )
-    lex_ok, lex_score = v4_solvers._phrase_quality("民族文化", lex, word_freq, 14)
-    swap_bad_ok, swap_bad_score = v4_solvers._phrase_quality(
-        "文化民族", lex, word_freq, 0
+    swap_bad_kind, swap_bad_score = v4_solvers._phrase_quality(
+        "输出压电", frozenset(), word_freq, 0.0
     )
     check(
-        "phrase 词表命中优先于 2+2 词组反序（民族文化）",
-        lex_ok and lex_score > swap_bad_score,
-        f"lex={lex_score:.3f} swap={swap_bad_score:.3f}",
+        "phrase 2+2 词组作为小权重加分且保留词频区分",
+        seg_kind == "word_pair" and bad_kind == "plain"
+        and seg_score > bad_score and swap_kind == "word_pair"
+        and swap_bad_kind == "word_pair" and swap_score > swap_bad_score
+        and seg_score < 0.06 and swap_score < 0.06,
+        f"seg={seg_kind}:{seg_score:.3f}/{bad_kind}:{bad_score:.3f} "
+        f"swap={swap_kind}:{swap_score:.3f}/{swap_bad_kind}:{swap_bad_score:.3f}",
+    )
+    lex_kind, lex_score = v4_solvers._phrase_quality("民族文化", lex, word_freq, 0.0)
+    swap_bad_kind, swap_bad_score = v4_solvers._phrase_quality(
+        "文化民族", lex, word_freq, 0.0
+    )
+    check(
+        "phrase 词表命中作为强证据且分数高于 2+2 词组",
+        lex_kind == "lexicon" and swap_bad_kind == "word_pair"
+        and lex_score > swap_bad_score and lex_score >= 3.0,
+        f"lex={lex_kind}:{lex_score:.3f} swap={swap_bad_kind}:{swap_bad_score:.3f}",
     )
 
     class FakeOCR:
@@ -187,7 +200,7 @@ def test_phrase_lexicon_and_candidates():
             self.calls.append(len(imgs))
             return SimpleNamespace(txts=tuple(self.txts), scores=[0.99] * len(self.txts))
 
-    # 语序模型选错（更一进步第一），但词表应选回 更进一步。
+    # 语序模型强烈偏向错误顺序（更一进步），但词表命中应强覆盖为 更进一步。
     fake_ocr = FakeOCR(["步", "更", "进", "一"])
     order_called = []
 
@@ -195,14 +208,10 @@ def test_phrase_lexicon_and_candidates():
         order_called.append(chars)
         return (1, 3, 2, 0)
 
-    def fake_rank(chars):
-        # 真实语序模型把 更一进步 排第 1，但 更进一步 在词表里，应被纠正。
-        return [(1, 3, 2, 0), (1, 2, 3, 0), (2, 1, 0, 3)]
-
     ps._locate = locate
     ps._ocr = lambda: fake_ocr
     ps._order = wrong_order
-    ps._rank = fake_rank
+    ps._matrix = lambda chars: matrix_for_order((1, 3, 2, 0), strength=8.0)
     v4_solvers._phrase_ctc_candidates = lambda ps_, crops, limit=3: [[] for _ in crops]
     try:
         clicks = v4_solvers.solve_phrase_robust(make_image_bytes())
@@ -215,27 +224,21 @@ def test_phrase_lexicon_and_candidates():
             abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6
             for a, b in zip(clicks, expected)
         )
-        check("phrase 词表纠正语序模型错误（更进一步）", ok, f"clicks={clicks} expected={expected}")
+        check("phrase 词表强覆盖语序模型错误（更进一步）", ok, f"clicks={clicks} expected={expected}")
         check("phrase 上游模型错序时调用 _order 但不采用其错误答案", order_called == [["步", "更", "进", "一"]], str(order_called))
 
-        # OCR top1 把“举”误识别为“枚”，且原始四字恰好也能拼成“不胜枚举”；
-        # 此时 CTC 第二候选“举”形成的“举不胜举”在语序模型排名更靠前，应纠正回来。
+        # OCR top1 把“举”误识别为“枚”，原始四字也能拼成“不胜枚举”；
+        # 但语序模型对“举不胜举”的组合置信度更高，应结合 CTC 候选选回正确组合。
         fake_ocr = FakeOCR(["胜", "枚", "不", "举"])
         ps._ocr = lambda: fake_ocr
 
-        def fake_rank_ambiguous(chars):
-            all_perms = list(itertools.permutations(range(4)))
-            if chars == ["胜", "枚", "不", "举"]:
-                target = (2, 0, 1, 3)  # 不胜枚举（错误字组合），排到第 15 位
-                others = [p for p in all_perms if p != target]
-                return others[:14] + [target] + others[14:]
+        def fake_matrix_ambiguous(chars):
             if chars == ["胜", "举", "不", "举"]:
-                target = (1, 2, 0, 3)  # 举不胜举（正确），排到第 5 位
-                others = [p for p in all_perms if p != target]
-                return others[:4] + [target] + others[4:]
-            return all_perms
+                return matrix_for_order((1, 2, 0, 3), strength=8.0)
+            # 原始四字组合的 24 个排列概率接近（均匀分布）
+            return np.zeros((4, 4), dtype=float)
 
-        ps._rank = fake_rank_ambiguous
+        ps._matrix = fake_matrix_ambiguous
         v4_solvers._phrase_ctc_candidates = (
             lambda ps_, crops, limit=3: [[], [("举", 0.40)], [], []]
         )
@@ -250,6 +253,64 @@ def test_phrase_lexicon_and_candidates():
             for a, b in zip(clicks, expected)
         )
         check("phrase OCR 形近字 + 二义成语候选结合语序选回（举不胜举）", ok, f"clicks={clicks}")
+    finally:
+        v4_solvers._phrase_ctc_candidates = saved_ctc
+        for key, value in saved.items():
+            setattr(ps, key, value)
+
+
+def test_phrase_word_pair_tiebreak():
+    from wulu_geetest_bypass_phrase import solver as ps
+
+    saved = {
+        key: getattr(ps, key)
+        for key in ("_locate", "_ocr", "_order", "_matrix")
+    }
+    saved_ctc = v4_solvers._phrase_ctc_candidates
+    boxes = [
+        (10, 10, 30, 30),
+        (50, 10, 30, 30),
+        (90, 10, 30, 30),
+        (130, 10, 30, 30),
+    ]
+
+    class FakeOCR:
+        def recognize_txt(self, imgs):
+            return SimpleNamespace(txts=("编", "辑", "扩", "大"), scores=[0.99] * 4)
+
+    ps._locate = lambda img, *, conf=0.70, iou=0.45: boxes
+    ps._ocr = lambda: FakeOCR()
+    v4_solvers._phrase_ctc_candidates = lambda ps_, crops, limit=3: [[] for _ in crops]
+
+    def center_order(clicks):
+        centers = [((x + bw / 2) / 200, (y + bh / 2) / 344) for x, y, bw, bh in boxes]
+        out = []
+        for click in clicks:
+            out.append(
+                min(range(4), key=lambda i: abs(centers[i][0] - click[0]) + abs(centers[i][1] - click[1]))
+            )
+        return tuple(out)
+
+    try:
+        # 模型强烈偏好非 2+2 排列“辑编大扩”，2+2 词组不能推翻明显更优的模型结果。
+        ps._matrix = lambda chars: matrix_for_order((1, 0, 3, 2), strength=8.0)
+        ps._order = lambda chars: (1, 0, 3, 2)
+        clicks = v4_solvers.solve_phrase_robust(make_image_bytes())
+        check(
+            "phrase 2+2 词组不覆盖明显更优的语序模型结果",
+            center_order(clicks) == (1, 0, 3, 2),
+            f"order={center_order(clicks)} clicks={clicks}",
+        )
+
+        # 模型各排列概率接近时，2+2 词组作为破平项选出 编辑扩大。
+        ps._matrix = lambda chars: np.zeros((4, 4), dtype=float)
+        ps._order = lambda chars: (2, 3, 0, 1)
+        clicks = v4_solvers.solve_phrase_robust(make_image_bytes())
+        check(
+            "phrase 2+2 词组只在模型概率接近时作为破平项",
+            center_order(clicks) == (0, 1, 2, 3),
+            f"order={center_order(clicks)} clicks={clicks}",
+        )
     finally:
         v4_solvers._phrase_ctc_candidates = saved_ctc
         for key, value in saved.items():
@@ -452,6 +513,7 @@ def test_register():
 if __name__ == "__main__":
     test_phrase_robust()
     test_phrase_lexicon_and_candidates()
+    test_phrase_word_pair_tiebreak()
     test_word_robust()
     test_icon_robust()
     test_v3_icon_adapter()

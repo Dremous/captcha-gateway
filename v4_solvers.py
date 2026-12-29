@@ -26,6 +26,11 @@ log = logging.getLogger("captcha_gateway.v4_solvers")
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _PHRASE_LEXICON_FILE = Path(__file__).with_name("v4_phrase_lexicon.txt")
+# 归一化后的语序模型概率范围为 0~1；词表命中作为强证据，2+2 词组仅作近似平手时的小权重加分。
+_PHRASE_LEXICON_BONUS = 3.0
+_PHRASE_WORD_PAIR_BONUS_MIN = 0.02
+_PHRASE_WORD_PAIR_BONUS_MAX = 0.05
+_PHRASE_WORD_PAIR_TIE_MARGIN = 0.02
 _V4_CAPTURE_CTX: ContextVar[dict | None] = ContextVar("v4_capture_ctx", default=None)
 
 
@@ -460,34 +465,78 @@ def _recognize_phrase_candidates(
     return chars, confs, candidate_entries
 
 
-def _ranked_orders(ps, chars: list[str]) -> list[tuple[int, ...]]:
+def _model_order_scores(ps, chars: list[str]) -> list[tuple[tuple[int, ...], float]]:
+    """返回语序模型对全部排列的归一化概率，按概率降序排列。
+
+    使用上游 ``_matrix()`` 的原始打分做 softmax 归一化；若内部接口不可用，
+    依次回退到 ``_rank()`` 的排名归一化与均匀分布。
+    """
+    n = len(chars)
+    perms = list(itertools.permutations(range(n)))
     try:
-        ranked = ps._rank(chars)
-        out = [tuple(int(i) for i in perm) for perm in ranked]
-        return [p for p in out if len(p) == 4 and sorted(p) == [0, 1, 2, 3]]
-    except Exception:
-        return []
+        matrix = np.asarray(ps._matrix(chars), dtype=float)
+        if matrix.shape != (n, n):
+            raise ValueError(f"unexpected matrix shape {matrix.shape}")
+        totals = np.array(
+            [sum(float(matrix[i, pos]) for pos, i in enumerate(perm)) for perm in perms],
+            dtype=float,
+        )
+        shifted = totals - float(totals.max())
+        weights = np.exp(shifted)
+        probs = weights / max(float(weights.sum()), 1e-12)
+        ranked = np.argsort(-totals, kind="stable")
+        return [(perms[int(j)], float(probs[int(j)])) for j in ranked]
+    except Exception as exc:
+        log.debug("v4 phrase model matrix unavailable: %s", exc)
+    try:
+        ranked_orders = [
+            tuple(int(i) for i in perm) for perm in ps._rank(chars)
+        ]
+        ranked_orders = [
+            p for p in ranked_orders if len(p) == n and sorted(p) == list(range(n))
+        ]
+        if ranked_orders:
+            count = len(ranked_orders)
+            denom = count * (count + 1) / 2.0
+            return [
+                (perm, (count - idx) / denom)
+                for idx, perm in enumerate(ranked_orders)
+            ]
+    except Exception as exc:
+        log.debug("v4 phrase order rank fallback unavailable: %s", exc)
+    uniform = 1.0 / max(len(perms), 1)
+    return [(perm, uniform) for perm in perms]
+
+
+def _ranked_orders(ps, chars: list[str]) -> list[tuple[int, ...]]:
+    return [order for order, _ in _model_order_scores(ps, chars)]
 
 
 def _phrase_quality(
     phrase: str,
     lexicon: frozenset[str],
     word_freq: dict[str, int],
-    rank_idx: int,
-) -> tuple[bool, float]:
-    """四字短语评分：词表命中 + 2+2 词组频率 + 语序模型排名。"""
-    structured = False
-    score = -max(rank_idx, 0) * 0.15
+    model_score: float,
+) -> tuple[str, float]:
+    """四字短语评分，返回 (类别, 分数)。
+
+    类别：``lexicon``（四字词表命中，可强覆盖语序模型）、
+    ``word_pair``（仅 2+2 二字词组，作为模型分数接近时的小权重加分）、
+    ``plain``（无结构证据）。
+    """
+    score = float(model_score)
     if len(phrase) == 4:
         if phrase in lexicon:
-            return True, score + 20.0
+            return "lexicon", score + _PHRASE_LEXICON_BONUS
         head, tail = phrase[:2], phrase[2:]
         if head in word_freq and tail in word_freq:
-            score += 4.0 + 0.2 * (
-                math.log(word_freq[head]) + math.log(word_freq[tail])
-            )
-            structured = True
-    return structured, score
+            freq_log = math.log(word_freq[head]) + math.log(word_freq[tail])
+            ratio = min(1.0, max(freq_log, 0.0) / 20.0)
+            bonus = _PHRASE_WORD_PAIR_BONUS_MIN + (
+                _PHRASE_WORD_PAIR_BONUS_MAX - _PHRASE_WORD_PAIR_BONUS_MIN
+            ) * ratio
+            return "word_pair", score + bonus
+    return "plain", score
 
 
 def _best_phrase_order(
@@ -495,23 +544,24 @@ def _best_phrase_order(
     chars: list[str],
     lexicon: frozenset[str],
     word_freq: dict[str, int],
-) -> tuple[tuple[int, ...], str, int, bool, float]:
-    """在语序模型给出的排列中按短语质量选最优语序。"""
-    ranked = _ranked_orders(ps, chars)
-    if not ranked:
-        ranked = [tuple(p) for p in itertools.permutations(range(4))]
-        rank_offset = 100
-    else:
-        rank_offset = 0
-    best: tuple[tuple[int, ...], str, int, bool, float] | None = None
-    for enum_idx, order in enumerate(ranked):
+) -> tuple[tuple[int, ...], str, str, float, float]:
+    """按归一化语序模型分数 + 词表/词组评分选择最优排列。
+
+    返回 ``(order, phrase, kind, quality, model_prob)``。
+    """
+    model_scores = _model_order_scores(ps, chars)
+    best: tuple[tuple[int, ...], str, str, float, float] | None = None
+    for order, model_prob in model_scores:
         phrase = "".join(chars[i] for i in order)
-        rank_idx = enum_idx + (rank_offset if rank_offset else 0)
-        structured, quality = _phrase_quality(phrase, lexicon, word_freq, rank_idx)
-        candidate = (order, phrase, rank_idx, structured, quality)
-        if best is None or quality > best[4]:
+        kind, quality = _phrase_quality(phrase, lexicon, word_freq, model_prob)
+        candidate = (order, phrase, kind, quality, model_prob)
+        if best is None or quality > best[3]:
             best = candidate
-    assert best is not None
+    if best is None:
+        fallback = tuple(range(len(chars)))
+        phrase = "".join(chars[i] for i in fallback)
+        kind, quality = _phrase_quality(phrase, lexicon, word_freq, 0.0)
+        return fallback, phrase, kind, quality, 0.0
     return best
 
 
@@ -564,12 +614,12 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
     word_freq = _phrase_word_freq()
     selected_chars = list(chars)
     selected_confs = [candidate_scores[i].get(selected_chars[i], confs[i]) for i in range(4)]
-    best_order, best_phrase, selected_rank_idx, structured, quality = _best_phrase_order(
+    best_order, best_phrase, best_kind, quality, best_model_prob = _best_phrase_order(
         ps, selected_chars, lexicon, word_freq
     )
     selected_source = "primary"
-    primary_ocr = sum(selected_confs)
-    best_score: float | None = (quality + primary_ocr) if structured else None
+    primary_ocr = sum(selected_confs) / 4.0
+    best_score: float | None = (quality + primary_ocr) if best_kind != "plain" else None
     best_combo = None
 
     # 即使主识别字能拼出词表短语，也要检查 CTC 替代候选：OCR 可能把字认成了
@@ -579,15 +629,15 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
             combo_chars = list(combo)
             if combo_chars == list(chars):
                 continue
-            ocr_score = sum(candidate_scores[i].get(combo[i], 0.0) for i in range(4))
+            ocr_score = sum(candidate_scores[i].get(combo[i], 0.0) for i in range(4)) / 4.0
             if ocr_score < primary_ocr * 0.5:
                 continue
             if not _chars_have_structured_phrase(combo_chars, lexicon, word_freq):
                 continue
-            order, phrase, rank_idx, combo_structured, combo_quality = _best_phrase_order(
+            order, phrase, combo_kind, combo_quality, combo_model_prob = _best_phrase_order(
                 ps, combo_chars, lexicon, word_freq
             )
-            if not combo_structured:
+            if combo_kind == "plain":
                 continue
             score = combo_quality + ocr_score
             if best_score is None or score > best_score:
@@ -596,33 +646,33 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
                     combo_chars,
                     order,
                     phrase,
-                    rank_idx,
-                    combo_structured,
+                    combo_kind,
                     combo_quality,
+                    combo_model_prob,
                 )
         if best_combo is not None:
             (
                 selected_chars,
                 best_order,
                 best_phrase,
-                selected_rank_idx,
-                structured,
+                best_kind,
                 quality,
+                best_model_prob,
             ) = best_combo
             selected_confs = [
                 candidate_scores[i].get(selected_chars[i], 0.001) for i in range(4)
             ]
-            selected_source = "lexicon_alt" if best_phrase in lexicon else "segmentation_alt"
+            selected_source = "lexicon_alt" if best_kind == "lexicon" else "segmentation_alt"
 
-    # 最终语序：优先尊重上游已验证的 dict 答案；若上游只是模型猜错，
-    # 则用词表/二字词组评分选出的合法短语覆盖。
+    # 最终语序：上游已验证的词表答案优先；四字词表命中可强覆盖模型错序；
+    # 2+2 二字词组只在上游与最佳候选的归一化模型概率接近时用于破平。
     upstream_order = None
     try:
         candidate_order = tuple(int(i) for i in ps._order(selected_chars))
         if len(candidate_order) == 4 and sorted(candidate_order) == [0, 1, 2, 3]:
             upstream_order = candidate_order
     except Exception:
-        if not structured:
+        if best_kind == "plain":
             log.exception("v4 phrase ordering failed: chars=%s", selected_chars)
             _save_debug_sample(
                 "phrase", bg, info={"stage": "order", "chars": selected_chars, "candidates": candidate_chars}
@@ -631,9 +681,19 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
     upstream_phrase = (
         "".join(selected_chars[i] for i in upstream_order) if upstream_order is not None else None
     )
-    if upstream_order is not None and (not structured or upstream_phrase in lexicon):
+    if upstream_order is not None and upstream_phrase in lexicon:
         order = upstream_order
-    elif structured:
+    elif best_kind == "lexicon":
+        order = best_order
+    elif upstream_order is not None:
+        order = upstream_order
+        if best_kind == "word_pair" and best_order != upstream_order:
+            model_scores = dict(_model_order_scores(ps, selected_chars))
+            upstream_prob = model_scores.get(upstream_order, 0.0)
+            best_prob = model_scores.get(best_order, 0.0)
+            if upstream_prob - best_prob <= _PHRASE_WORD_PAIR_TIE_MARGIN:
+                order = best_order
+    elif best_kind == "word_pair":
         order = best_order
     else:
         log.info(
@@ -650,10 +710,12 @@ def solve_phrase_robust(bg: bytes) -> list[tuple[float, float]]:
     ranked = _ranked_orders(ps, selected_chars)
     top2 = ["".join(selected_chars[i] for i in perm) for perm in ranked[:2]]
     log.info(
-        "v4 phrase solved: chars=%s order=%s phrase=%s confs=%s source=%s lexicon_hit=%s top_candidates=%s candidates=%s",
+        "v4 phrase solved: chars=%s order=%s phrase=%s kind=%s model_prob=%.3f confs=%s source=%s lexicon_hit=%s top_candidates=%s candidates=%s",
         selected_chars,
         order,
         phrase,
+        best_kind,
+        best_model_prob,
         [round(c, 3) for c in selected_confs],
         selected_source,
         phrase in lexicon,
