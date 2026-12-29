@@ -261,6 +261,77 @@ def template_experiment(solver: GridSolver, samples: list[dict], encoded_list: l
         print(f"  best rel exact={rel['exact']}/{len(samples)}@{rel['threshold']} F1={rel['f1']:.3f}")
 
 
+def _cells_text(cells) -> str:
+    return "[" + ", ".join(str(x) for x in sorted(cells)) + "]"
+
+
+def _threshold_label(mode: str, threshold) -> str:
+    if mode in ("abs", "absolute"):
+        return f"`absolute` {threshold}"
+    if mode in ("rel", "relative_max"):
+        return f"`relative_max` {threshold}"
+    return "`gap` 断层选格"
+
+
+def build_summary_markdown(
+    model: str,
+    samples: list[dict],
+    solver: GridSolver,
+    production: dict,
+    results: list[tuple],
+) -> str:
+    n_samples = len(samples)
+    total_cells = sum(len(s["matches"]) for s in samples)
+    lines = [
+        "## 九宫格离线评测摘要",
+        "",
+        f"- **模型**：`{model}`",
+        f"- **样本**：{n_samples} 张 / {total_cells} 个正确格子",
+        f"- **评测配置**：`{solver.method}` T={solver.temperature:g}，最多 {solver.max_matches} 格",
+        "",
+        "| 方案 | 选格规则 | 精确匹配 | P | R | F1 | 平均点击 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        (
+            f"| 当前默认规则 | {_threshold_label(solver.threshold_mode, solver.threshold)} | "
+            f"{production['exact']}/{n_samples} | {production['precision']:.3f} | "
+            f"{production['recall']:.3f} | {production['f1']:.3f} | {production['avg_clicks']:.2f} |"
+        ),
+    ]
+
+    best_predicted = None
+    if results:
+        exact, f1, method, temp, best, exact_k, hit, total, mode, _, _, _ = results[0]
+        lines.append(
+            f"| 全局最佳方案 | `{method}` T={temp:g}，{_threshold_label(mode, best['threshold'])} | "
+            f"{exact}/{n_samples} | {best['precision']:.3f} | {best['recall']:.3f} | "
+            f"{f1:.3f} | {best['avg_clicks']:.2f} |"
+        )
+        lines.extend([
+            "",
+            f"- **最佳方案 TopK**：TopK 至少含全部正确格 {exact_k}/{n_samples}，单元格命中 {hit}/{total}",
+        ])
+        best_predicted = best["predicted"]
+
+    def append_failures(title: str, predicted_sets: list[set[int]]) -> None:
+        rows = []
+        for sample, pred in zip(samples, predicted_sets):
+            if set(pred) != sample["matches"]:
+                rows.append(
+                    f"| `{sample['file']}` | {_cells_text(sample['matches'])} | {_cells_text(pred)} |"
+                )
+        lines.extend(["", f"### {title}（{len(rows)} 张）", ""])
+        if rows:
+            lines.extend(["| 样本 | 正确答案 | 预测 |", "| --- | --- | --- |", *rows])
+        else:
+            lines.append("全部匹配。")
+
+    append_failures("当前默认规则未完全匹配", production["predicted"])
+    if best_predicted is not None:
+        append_failures("全局最佳方案未完全匹配", best_predicted)
+    lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="clip-vit-base-patch32", choices=sorted(MODEL_SPECS))
@@ -268,6 +339,11 @@ def main() -> int:
     parser.add_argument("--data-dir", default=str(DATA_DIR))
     parser.add_argument("--single", default="", help="只评测指定分数方法，例如 hist:50")
     parser.add_argument("--template-exp", action="store_true", help="比较提示图标文本模板")
+    parser.add_argument(
+        "--summary-file",
+        default="",
+        help="将 Markdown 评测摘要写入指定文件（供 CI 写入 GITHUB_STEP_SUMMARY）",
+    )
     args = parser.parse_args()
 
     model_dir = args.model_dir or str(Path.home() / ".cache" / "grid-models" / args.model)
@@ -425,6 +501,12 @@ def main() -> int:
                     f"{i}:{scores[i]:.3f}{'*' if i in sample['matches'] else ''}" for i in range(9)
                 )
             )
+    if args.summary_file and results:
+        summary = build_summary_markdown(args.model, samples, solver, production, results)
+        summary_path = Path(args.summary_file)
+        summary_path.parent.mkdir(parents=True, exist_ok=True)
+        summary_path.write_text(summary, encoding="utf-8")
+        print(f"\n摘要已写入: {summary_path}")
     return 0
 
 

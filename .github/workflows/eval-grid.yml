@@ -32,4 +32,29 @@ jobs:
           path: ~/.cache/grid-models
           key: grid-model-${{ inputs.model }}
       - name: Evaluate on real nine-grid samples
-        run: python eval_grid.py --model "${{ inputs.model }}" ${{ inputs.extra_args }}
+        env:
+          EVAL_MODEL: ${{ inputs.model }}
+          EVAL_EXTRA_ARGS: ${{ inputs.extra_args }}
+        run: |
+          python eval_grid.py --model "$EVAL_MODEL" $EVAL_EXTRA_ARGS --summary-file eval-summary.md
+      - name: Publish eval summary
+        if: always()
+        env:
+          EVAL_MODEL: ${{ inputs.model }}
+          EVAL_EXTRA_ARGS: ${{ inputs.extra_args }}
+        run: |
+          {
+            if [ -f eval-summary.md ]; then
+              cat eval-summary.md
+            else
+              echo "## 九宫格离线评测摘要"
+              echo ""
+              echo "评测未生成摘要，请查看上方步骤日志。"
+            fi
+            echo ""
+            echo "---"
+            echo "提交：\`${GITHUB_SHA:0:7}\` · 运行：[#${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) · 模型：\`${EVAL_MODEL}\`"
+            if [ -n "${EVAL_EXTRA_ARGS}" ]; then
+              echo "额外参数：\`${EVAL_EXTRA_ARGS}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
