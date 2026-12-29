@@ -84,6 +84,77 @@ jobs:
           docker logs captcha-ci || true
           echo "container startup check: FAILED"
           exit 1
+      - name: Runtime settings save and restart check
+        run: |
+          set -e
+          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            docker pull "$IMAGE"
+          fi
+          docker rm -f captcha-runtime-ci || true
+          trap 'docker rm -f captcha-runtime-ci >/dev/null 2>&1 || true' EXIT
+          docker run -d --name captcha-runtime-ci -p 8002:8000 \
+            -e MOCK_MODE=1 -e ADMIN_PASSWORD=ci-admin-pass \
+            -e V3_WORKERS=1 -e QUEUE_TIMEOUT=10 "$IMAGE"
+          for i in $(seq 1 90); do
+            curl -sf http://127.0.0.1:8002/health >/dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8002/health > /tmp/runtime-health-before.json
+          BOOT_BEFORE=$(python3 -c 'import json; print(json.load(open("/tmp/runtime-health-before.json"))["boot_id"])')
+          curl -sf -c /tmp/runtime-cookie.txt -H 'Content-Type: application/json' \
+            -d '{"password":"ci-admin-pass"}' \
+            http://127.0.0.1:8002/api/admin/login >/dev/null
+          curl -sf -b /tmp/runtime-cookie.txt -X PUT -H 'Content-Type: application/json' \
+            -d '{"V3_WORKERS":2,"QUEUE_TIMEOUT":3.5,"SELF_SERVICE_ENABLED":true}' \
+            http://127.0.0.1:8002/api/admin/runtime-settings > /tmp/runtime-put.json
+          python3 - <<'PY'
+          import json
+          data = json.load(open("/tmp/runtime-put.json"))
+          assert data.get("ok") is True, data
+          assert "V3_WORKERS" in data.get("restart_required", []), data
+          print("runtime settings saved: OK")
+          PY
+          curl -sf -b /tmp/runtime-cookie.txt -X POST \
+            http://127.0.0.1:8002/api/admin/restart | grep -q '"restarting":true'
+          BOOT_AFTER="$BOOT_BEFORE"
+          for i in $(seq 1 60); do
+            if HEALTH=$(curl -sf http://127.0.0.1:8002/health); then
+              BOOT_AFTER=$(echo "$HEALTH" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("boot_id", ""))')
+              if [ -n "$BOOT_AFTER" ] && [ "$BOOT_AFTER" != "$BOOT_BEFORE" ]; then
+                break
+              fi
+            fi
+            sleep 1
+          done
+          if [ -z "$BOOT_AFTER" ] || [ "$BOOT_AFTER" = "$BOOT_BEFORE" ]; then
+            echo "service did not restart in place"
+            docker logs captcha-runtime-ci || true
+            exit 1
+          fi
+          OLD_SESSION_CODE=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/runtime-cookie.txt \
+            http://127.0.0.1:8002/api/admin/runtime-settings)
+          if [ "$OLD_SESSION_CODE" != "401" ]; then
+            echo "expected old admin session to be invalid after restart, got $OLD_SESSION_CODE"
+            exit 1
+          fi
+          curl -sf -c /tmp/runtime-cookie2.txt -H 'Content-Type: application/json' \
+            -d '{"password":"ci-admin-pass"}' \
+            http://127.0.0.1:8002/api/admin/login >/dev/null
+          curl -sf -b /tmp/runtime-cookie2.txt \
+            http://127.0.0.1:8002/api/admin/runtime-settings > /tmp/runtime-after.json
+          python3 - <<'PY'
+          import json
+          data = json.load(open("/tmp/runtime-after.json"))
+          items = {item["key"]: item for item in data.get("items", [])}
+          assert items["V3_WORKERS"]["value"] == 2, items["V3_WORKERS"]
+          assert items["V3_WORKERS"]["source"] == "webui", items["V3_WORKERS"]
+          assert items["QUEUE_TIMEOUT"]["value"] == 3.5, items["QUEUE_TIMEOUT"]
+          assert items["SELF_SERVICE_ENABLED"]["value"] is True, items["SELF_SERVICE_ENABLED"]
+          print("runtime settings persisted after restart: OK")
+          PY
+          docker logs captcha-runtime-ci 2>&1 | grep -q "服务即将重启"
+          echo "runtime settings save and restart check: OK"
       - name: Grid model local persistence check
         run: |
           set -e
