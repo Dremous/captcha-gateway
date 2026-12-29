@@ -53,3 +53,5 @@ jobs:
         run: python test_v4_compat.py
       - name: Run v4 phrase/icon fallback solver test
         run: python test_v4_solvers.py
+      - name: Run v4 capture sample test
+        run: python test_v4_capture.py

@@ -63,6 +63,7 @@ INVALID_PARAM_WINDOW = config.INVALID_PARAM_WINDOW
 MOCK_MODE = os.getenv("MOCK_MODE", "0") == "1"
 MOCK_DELAY = config.MOCK_DELAY
 CAPTURE_DIR = os.getenv("CAPTURE_DIR", "").strip()        # 临时调试：保存 v3 验证码样本；留空关闭
+V4_CAPTURE_DIR = os.getenv("V4_CAPTURE_DIR", "").strip()  # 临时调试：保存 v4 验证码样本；留空关闭
 
 # 九宫格图片点选求解器（v3 新题型）；未启用或模型缺失时回退 gtlv 经典点选
 GRID_SOLVER_ENABLED = os.getenv("GRID_SOLVER_ENABLED", "1") != "0"
@@ -144,7 +145,7 @@ def _apply_runtime_settings(changed_keys: set[str] | None = None) -> None:
     """把 WebUI 运行配置同步到热更新模块全局变量；重启项由启动阶段处理。"""
     global QUEUE_TIMEOUT, SOLVE_TIMEOUT, RETRY_AFTER, RATE_LIMIT_RPM
     global AUTH_FAIL_MAX, AUTH_FAIL_WINDOW, INVALID_PARAM_MAX, INVALID_PARAM_WINDOW
-    global CAPTURE_DIR, GRID_SOLVER_ENABLED, _GRID_SOLVER
+    global CAPTURE_DIR, V4_CAPTURE_DIR, GRID_SOLVER_ENABLED, _GRID_SOLVER
 
     QUEUE_TIMEOUT = runtime_settings.get_float("QUEUE_TIMEOUT")
     SOLVE_TIMEOUT = runtime_settings.get_float("SOLVE_TIMEOUT")
@@ -155,6 +156,7 @@ def _apply_runtime_settings(changed_keys: set[str] | None = None) -> None:
     INVALID_PARAM_MAX = runtime_settings.get_int("INVALID_PARAM_MAX")
     INVALID_PARAM_WINDOW = runtime_settings.get_int("INVALID_PARAM_WINDOW")
     CAPTURE_DIR = runtime_settings.get_str("CAPTURE_DIR").strip()
+    V4_CAPTURE_DIR = runtime_settings.get_str("V4_CAPTURE_DIR").strip()
     GRID_SOLVER_ENABLED = runtime_settings.get_bool("GRID_SOLVER_ENABLED")
 
     config.QUEUE_TIMEOUT = QUEUE_TIMEOUT
@@ -258,6 +260,40 @@ def _make_capture_dir(rid: str, gt: str, challenge: str) -> Path | None:
         log.warning("创建样本目录失败 dir=%s err=%s", target, exc)
         return None
     log.info("[%s] 已开启 v3 样本保存 dir=%s", rid, target)
+    return target
+
+
+def _make_v4_capture_dir(
+    rid: str, captcha_id: str, risk_type: str | None
+) -> Path | None:
+    """为本次 v4 请求创建样本目录；与 v3 一样覆盖成功和失败请求。"""
+    if not V4_CAPTURE_DIR:
+        return None
+    rid = rid or uuid.uuid4().hex[:16]
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", captcha_id)[:32] or "captcha"
+    tag = rid[:8] or uuid.uuid4().hex[:8]
+    target = Path(V4_CAPTURE_DIR) / f"{time.strftime('%Y%m%d-%H%M%S')}_{tag}_{safe_id}"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "meta.json").write_text(
+            json.dumps(
+                {
+                    "request_id": rid,
+                    "version": 4,
+                    "captcha_id": captcha_id,
+                    "risk_type": risk_type,
+                    "risk_name": _v4_risk_name(risk_type),
+                    "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        log.warning("创建 v4 样本目录失败 dir=%s err=%s", target, exc)
+        return None
+    log.info("[%s] 已开启 v4 样本保存 dir=%s", rid, target)
     return target
 
 
@@ -519,6 +555,25 @@ def _geetest_v4_class():
                 query = {k: v for k, v in query.items() if v is not None}
                 return await super()._get_jsonp(path, query, what)
 
+            @classmethod
+            def auto_solve(cls, data):
+                try:
+                    from v4_solvers import (
+                        save_v4_answer,
+                        save_v4_answer_error,
+                        save_v4_attempt,
+                    )
+                except Exception:
+                    return super().auto_solve(data)
+                save_v4_attempt(data)
+                try:
+                    answer = super().auto_solve(data)
+                except Exception as exc:
+                    save_v4_answer_error(exc)
+                    raise
+                save_v4_answer(answer)
+                return answer
+
         try:
             from v4_solvers import register_v4_solvers
 
@@ -616,7 +671,12 @@ def _classify_v4_error(exc: Exception) -> tuple[str, bool]:
     return "unknown", False
 
 
-async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None) -> dict:
+async def solve_v4(
+    captcha_id: str,
+    risk_type: str | None,
+    user_info: str | None,
+    rid: str = "",
+) -> dict:
     if MOCK_MODE:
         await asyncio.sleep(MOCK_DELAY)
         if captcha_id == "fail":
@@ -643,61 +703,126 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
             challenge_expired=False,
             solver="none",
         )
-    # risk_type 可能是带签名串（icon|ts|nonce|hmac），原样透传，不截断不校验枚举
-    extra = {}
-    client_options = _v4_client_options()
-    if client_options:
-        extra["client_options"] = client_options
-    kernel = _geetest_v4_class()(
-        captcha_id=captcha_id, risk_type=risk_type, user_info=user_info, **extra
-    )
-    try:
-        sec = await kernel.resolve(retry=3)
-    except Exception as exc:
-        text = str(exc).lower()
-        if risk_name == "nine" and _is_v4_nine_model_unavailable(exc):
-            raise SolveFailure(
-                f"v4 nine model unavailable: {exc}; "
-                "provide WULU_NINE_MODEL_PATH or HF_TOKEN",
-                stage="load",
-                captcha_type="v4",
-                challenge_expired=False,
-                solver="wulu",
-            ) from exc
-        if risk_name == "icon" and "not a known direction asset" in text:
-            raise SolveFailure(
-                f"v4 icon unavailable: upstream direction asset missing ({exc})",
-                stage="recognize",
-                captcha_type="v4",
-                challenge_expired=False,
-                solver="wulu",
-            ) from exc
-        stage, expired = _classify_v4_error(exc)
-        raise SolveFailure(
-            str(exc),
-            stage=stage,
-            captcha_type="v4",
-            challenge_expired=expired,
-            solver="wulu",
-        ) from exc
-    data = {
-        "captcha_id": _kernel_field(sec, "captcha_id") or captcha_id,
-        "lot_number": _kernel_field(sec, "lot_number"),
-        "captcha_output": _kernel_field(sec, "captcha_output"),  # 原样返回，不做 URL 编码
-        "pass_token": _kernel_field(sec, "pass_token"),
-        "gen_time": _kernel_field(sec, "gen_time"),
-    }
-    for key in ("lot_number", "captcha_output", "pass_token", "gen_time"):
-        if data[key] in (None, ""):
-            raise SolveFailure(
-                f"kernel returned empty {key}",
-                stage="verify",
-                captcha_type="v4",
-                challenge_expired=False,
-                solver="wulu",
-            )
-    return data
+    rid = rid or uuid.uuid4().hex[:16]
+    capture_dir = _make_v4_capture_dir(rid, captcha_id, risk_type)
+    capture_token = None
+    if capture_dir is not None:
+        try:
+            import v4_solvers
 
+            capture_token = v4_solvers.set_capture_context(capture_dir)
+        except Exception:
+            log.exception("[%s] 初始化 v4 样本捕获失败", rid)
+    try:
+        # risk_type 可能是带签名串（icon|ts|nonce|hmac），原样透传，不截断不校验枚举
+        extra = {}
+        client_options = _v4_client_options()
+        if client_options:
+            extra["client_options"] = client_options
+        try:
+            kernel = _geetest_v4_class()(
+                captcha_id=captcha_id, risk_type=risk_type, user_info=user_info, **extra
+            )
+            sec = await kernel.resolve(retry=3)
+        except Exception as exc:
+            text = str(exc).lower()
+            if risk_name == "nine" and _is_v4_nine_model_unavailable(exc):
+                failure = SolveFailure(
+                    f"v4 nine model unavailable: {exc}; "
+                    "provide WULU_NINE_MODEL_PATH or HF_TOKEN",
+                    stage="load",
+                    captcha_type="v4",
+                    challenge_expired=False,
+                    solver="wulu",
+                )
+            elif risk_name == "icon" and "not a known direction asset" in text:
+                failure = SolveFailure(
+                    f"v4 icon unavailable: upstream direction asset missing ({exc})",
+                    stage="recognize",
+                    captcha_type="v4",
+                    challenge_expired=False,
+                    solver="wulu",
+                )
+            else:
+                stage, expired = _classify_v4_error(exc)
+                failure = SolveFailure(
+                    str(exc),
+                    stage=stage,
+                    captcha_type="v4",
+                    challenge_expired=expired,
+                    solver="wulu",
+                )
+            _write_outcome(
+                capture_dir,
+                {
+                    "ok": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "error_stage": failure.stage,
+                    "captcha_type": failure.captcha_type,
+                    "challenge_expired": failure.challenge_expired,
+                    "solver": failure.solver,
+                },
+            )
+            raise failure from exc
+        data = {
+            "captcha_id": _kernel_field(sec, "captcha_id") or captcha_id,
+            "lot_number": _kernel_field(sec, "lot_number"),
+            "captcha_output": _kernel_field(sec, "captcha_output"),  # 原样返回，不做 URL 编码
+            "pass_token": _kernel_field(sec, "pass_token"),
+            "gen_time": _kernel_field(sec, "gen_time"),
+        }
+        for key in ("lot_number", "captcha_output", "pass_token", "gen_time"):
+            if data[key] in (None, ""):
+                failure = SolveFailure(
+                    f"kernel returned empty {key}",
+                    stage="verify",
+                    captcha_type="v4",
+                    challenge_expired=False,
+                    solver="wulu",
+                )
+                _write_outcome(
+                    capture_dir,
+                    {
+                        "ok": False,
+                        "error": f"kernel returned empty {key}",
+                        "error_stage": failure.stage,
+                        "captcha_type": failure.captcha_type,
+                        "challenge_expired": failure.challenge_expired,
+                        "solver": failure.solver,
+                    },
+                )
+                raise failure
+        _write_outcome(
+            capture_dir,
+            {
+                "ok": True,
+                "captcha_type": risk_name or "v4",
+                "solver": "wulu",
+                "result": data,
+            },
+        )
+        return data
+    except asyncio.CancelledError:
+        _write_outcome(
+            capture_dir,
+            {
+                "ok": False,
+                "error": "cancelled",
+                "error_stage": "timeout",
+                "captcha_type": "v4",
+                "challenge_expired": False,
+                "solver": "wulu",
+            },
+        )
+        raise
+    finally:
+        if capture_token is not None:
+            try:
+                import v4_solvers
+
+                v4_solvers.reset_capture_context(capture_token)
+            except Exception:
+                pass
 
 # ---------------- 限流 ----------------
 
@@ -998,7 +1123,9 @@ async def solve(request: Request):
         if not captcha_id:
             return invalid_param(40001, "missing captcha_id", version=version)
         # 空字符串等同未发送；有值时原样透传，不做 any 处理（risk_type 可能是带签名的串）
-        task = lambda: solve_v4(captcha_id, q.get("risk_type") or None, q.get("user_info") or None)
+        task = lambda: solve_v4(
+            captcha_id, q.get("risk_type") or None, q.get("user_info") or None, rid
+        )
 
     # 参数校验通过后才计限流，避免无效请求拿到会被客户端重试的 42901
     retry = rate_limited(client_ip)

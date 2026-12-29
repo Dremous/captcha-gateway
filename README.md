@@ -459,11 +459,12 @@ X-API-Key: <你的Key>
 </details>
 
 <details open>
-<summary><b>样本捕获</b>（1 项）</summary>
+<summary><b>样本捕获</b>（2 项）</summary>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `CAPTURE_DIR` | 空 | v3 验证码样本保存目录；设置后所有进入识别流程的 v3 请求（成功与失败）都会保存样本、点选图和结果；留空关闭。目录需可写，Compose 已预留 `./captures:/app/captures` 挂载，设置 `CAPTURE_DIR=/app/captures` 即可启用 |
+| `V4_CAPTURE_DIR` | 空 | v4 验证码样本保存目录；设置后所有进入识别流程的 v4 请求（成功与失败）都会保存加载到的题图/背景图、每次尝试结果和最终结果；留空关闭。目录需可写，Compose 已预留 `./v4_captures:/app/v4_captures` 挂载，设置 `V4_CAPTURE_DIR=/app/v4_captures` 即可启用 |
 
 </details>
 
@@ -476,7 +477,6 @@ X-API-Key: <你的Key>
 | `SSL_CERT_FILE` | 空 | 标准 CA 证书环境变量，作为 `TLS_CA_CERT` 的回退 |
 | `MOCK_MODE` | `0` | `1` = 不加载内核、返回模拟结果，仅用于协议自测和联调 |
 | `MOCK_DELAY` | `0` | Mock 模式下每次识别延迟（秒） |
-| `V4_CAPTURE_DIR` | 空 | v4 `phrase`/`word` 调试样本保存目录；设置后失败样本（背景图、题图、尝试记录 JSON）会落盘，留空关闭 |
 
 </details>
 
@@ -577,7 +577,15 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 | `slide.json` | Playwright 滑块诊断信息：`distance`、`slider_moved`、`matchScore`、`mouse_backend`、`stage`、`error` 等，成功与失败均记录 |
 | `outcome.json` | 最终成功或失败原因 |
 
-调试完成后去掉 `CAPTURE_DIR` 即可关闭。项目中的 `docker-compose.yml` 与 `docker-compose.image.yml` 已预留 `CAPTURE_DIR` 和 `./captures:/app/captures` 挂载，设置 `CAPTURE_DIR=/app/captures` 后重新创建容器即可启用。
+v4 设置 `V4_CAPTURE_DIR` 后同样按请求生成独立子目录：
+
+| 文件 | 说明 |
+| --- | --- |
+| `meta.json` | 请求元信息（`captcha_id`、`risk_type`、题型、开始时间） |
+| `attempt_XX/` | 每次尝试加载到的题图/背景图及 `meta.json`，识别答案 `answer.json` 或求解错误 `error.json`，以及 `debug_*.json` 诊断信息 |
+| `outcome.json` | 最终成功结果或失败阶段/原因 |
+
+调试完成后去掉 `CAPTURE_DIR` / `V4_CAPTURE_DIR` 即可关闭。项目中的 `docker-compose.yml` 与 `docker-compose.image.yml` 已预留 `CAPTURE_DIR`、`V4_CAPTURE_DIR` 及对应 `./captures:/app/captures`、`./v4_captures:/app/v4_captures` 挂载，分别设置 `CAPTURE_DIR=/app/captures`、`V4_CAPTURE_DIR=/app/v4_captures` 后重新创建容器即可启用。
 
 <a id="playwright"></a>
 ## Playwright 浏览器求解

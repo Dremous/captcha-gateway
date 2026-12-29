@@ -18,6 +18,8 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
       # v3 验证码样本保存目录；留空关闭，启用时可设为 /app/captures 并挂载下方目录
       CAPTURE_DIR: "${CAPTURE_DIR:-}"
+      # v4 验证码样本保存目录；留空关闭，启用时可设为 /app/v4_captures 并挂载下方目录
+      V4_CAPTURE_DIR: "${V4_CAPTURE_DIR:-}"
 
       # Wulu 模型缓存目录（v3 图标方向、v4 phrase/icon）；挂载持久化卷避免容器重建后重下
       WULU_CACHE_DIR: "${WULU_CACHE_DIR:-/app/model-cache}"
@@ -70,6 +72,7 @@ services:
     volumes:
       - captcha-data:/app/data
       - ./captures:/app/captures
+      - ./v4_captures:/app/v4_captures
       - ./model-cache:${WULU_CACHE_DIR:-/app/model-cache}
 
 volumes:

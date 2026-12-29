@@ -15,6 +15,7 @@ import os
 import re
 import time
 import uuid
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
@@ -25,6 +26,118 @@ log = logging.getLogger("captcha_gateway.v4_solvers")
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _PHRASE_LEXICON_FILE = Path(__file__).with_name("v4_phrase_lexicon.txt")
+_V4_CAPTURE_CTX: ContextVar[dict | None] = ContextVar("v4_capture_ctx", default=None)
+
+
+def _image_ext_bytes(data: bytes) -> str:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return ".webp"
+    return ".bin"
+
+
+def set_capture_context(directory: Path | str | None):
+    """为当前异步请求设置 v4 样本目录上下文。"""
+    if not directory:
+        return _V4_CAPTURE_CTX.set(None)
+    return _V4_CAPTURE_CTX.set(
+        {
+            "dir": Path(directory),
+            "attempt": 0,
+            "debug_index": 0,
+            "last_attempt": None,
+        }
+    )
+
+
+def reset_capture_context(token) -> None:
+    _V4_CAPTURE_CTX.reset(token)
+
+
+def save_v4_attempt(data: dict) -> Path | None:
+    """保存本次 auto_solve 实际加载的题目图片与尝试元信息。"""
+    ctx = _V4_CAPTURE_CTX.get()
+    if ctx is None:
+        return None
+    try:
+        ctx["attempt"] = int(ctx.get("attempt", 0)) + 1
+        target = ctx["dir"] / f"attempt_{ctx['attempt']:02d}"
+        target.mkdir(parents=True, exist_ok=True)
+        ctx["last_attempt"] = target
+        images: dict[str, object] = {}
+        for key in ("imgs", "bg", "slice"):
+            value = data.get(key)
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                raw = bytes(value)
+                name = f"{key}{_image_ext_bytes(raw)}"
+                (target / name).write_bytes(raw)
+                images[key] = name
+        ques = data.get("ques")
+        if isinstance(ques, (list, tuple)):
+            q_names: list[str] = []
+            for idx, item in enumerate(ques):
+                if isinstance(item, (bytes, bytearray, memoryview)):
+                    raw = bytes(item)
+                    name = f"q{idx + 1:02d}{_image_ext_bytes(raw)}"
+                    (target / name).write_bytes(raw)
+                    q_names.append(name)
+            if q_names:
+                images["ques"] = q_names
+        meta = {
+            "attempt": ctx["attempt"],
+            "captcha_type": data.get("captcha_type"),
+            "images": images,
+        }
+        if data.get("nine_nums") is not None:
+            meta["nine_nums"] = data.get("nine_nums")
+        (target / "meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2, default=str),
+            encoding="utf-8",
+        )
+        return target
+    except Exception as exc:
+        log.warning("v4 attempt sample save failed: %s", exc)
+        return None
+
+
+def save_v4_answer(answer: object) -> None:
+    """保存本次 auto_solve 的识别答案（不保存体积较大的 track）。"""
+    ctx = _V4_CAPTURE_CTX.get()
+    target = ctx.get("last_attempt") if ctx else None
+    if target is None:
+        return
+    try:
+        if isinstance(answer, dict):
+            payload = {k: v for k, v in answer.items() if k != "track"}
+        else:
+            payload = {"answer": answer}
+        (target / "answer.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        log.warning("v4 answer sample save failed: %s", exc)
+
+
+def save_v4_answer_error(exc: BaseException) -> None:
+    ctx = _V4_CAPTURE_CTX.get()
+    target = ctx.get("last_attempt") if ctx else None
+    if target is None:
+        return
+    try:
+        (target / "error.json").write_text(
+            json.dumps(
+                {"error": f"{type(exc).__name__}: {exc}"},
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except Exception as exc_save:
+        log.warning("v4 answer error save failed: %s", exc_save)
 
 
 def _save_debug_sample(
@@ -33,7 +146,28 @@ def _save_debug_sample(
     ques: list[bytes] | None = None,
     info: dict | None = None,
 ) -> Path | None:
-    """可选调试：设置 V4_CAPTURE_DIR 时保存失败样本（背景/题图/元信息）。"""
+    """保存 v4 求解诊断；有请求级捕获时归入当前 attempt 目录。"""
+    ctx = _V4_CAPTURE_CTX.get()
+    if ctx is not None:
+        try:
+            base = ctx.get("last_attempt") or ctx["dir"]
+            base.mkdir(parents=True, exist_ok=True)
+            ctx["debug_index"] = int(ctx.get("debug_index", 0)) + 1
+            target = base / f"debug_{kind}_{ctx['debug_index']:02d}.json"
+            target.write_text(
+                json.dumps(
+                    {"kind": kind, "info": info or {}},
+                    ensure_ascii=False,
+                    indent=2,
+                    default=str,
+                ),
+                encoding="utf-8",
+            )
+            log.info("v4 debug sample saved: %s", target)
+            return target
+        except Exception as exc:
+            log.warning("v4 debug sample save failed: %s", exc)
+            return None
     root = os.getenv("V4_CAPTURE_DIR", "").strip()
     if not root:
         return None

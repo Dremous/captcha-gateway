@@ -245,8 +245,8 @@ FIELDS: list[dict[str, Any]] = [
         max_length=500, empty_override=True,
     ),
     _field(
-        "V4_CAPTURE_DIR", "logging", "v4 失败样本目录", "str", "",
-        "设置后 v4 phrase/word 失败样本落盘；留空关闭。目录需可写并已挂载到容器内。",
+        "V4_CAPTURE_DIR", "logging", "v4 样本保存目录", "str", "",
+        "设置后所有进入识别流程的 v4 请求（成功与失败）都会保存题图、每次尝试与结果；留空关闭。目录需可写并已挂载到容器内。",
         max_length=500, empty_override=True,
     ),
 ]

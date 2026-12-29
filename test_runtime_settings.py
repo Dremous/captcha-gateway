@@ -191,8 +191,10 @@ async def run():
         check(
             "v4 样本目录与日志清理配置立即生效",
             os.environ.get("V4_CAPTURE_DIR") == "/tmp/captcha-ui-v4"
+            and m.V4_CAPTURE_DIR == "/tmp/captcha-ui-v4"
             and storage.LOG_RETENTION_DAYS == 15
             and storage.LOG_MAX_ROWS == 500,
+            f"env={os.environ.get('V4_CAPTURE_DIR')} main={m.V4_CAPTURE_DIR}",
         )
         check(
             "九宫格参数修改后清理求解器单例",
