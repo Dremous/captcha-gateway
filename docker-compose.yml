@@ -45,7 +45,9 @@ services:
       # 打码记录和错误日志最多保留条数；0 = 不限制
       LOG_MAX_ROWS: "${LOG_MAX_ROWS:-20000}"
 
-      # v4 并发上限；v3 固定 1 并发（单浏览器页面/系统鼠标），旧 MAX_CONCURRENCY 仅作兼容回退
+      # v3 并发 worker 数（1–4）；每个 worker 独占 Xvfb 虚拟显示与 Chromium 进程，默认 1
+      V3_WORKERS: "${V3_WORKERS:-1}"
+      # v4 并发上限；旧 MAX_CONCURRENCY 仅作兼容回退
       V4_MAX_CONCURRENCY: "${V4_MAX_CONCURRENCY:-2}"
       # 并发已满时的排队等待秒数；0 = 不排队
       QUEUE_TIMEOUT: "${QUEUE_TIMEOUT:-10}"

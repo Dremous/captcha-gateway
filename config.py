@@ -15,6 +15,7 @@ def _env_int(
     default: int,
     *,
     min_value: int | None = None,
+    max_value: int | None = None,
     strict_min: bool = False,
 ) -> int:
     raw = os.getenv(name)
@@ -28,6 +29,8 @@ def _env_int(
     if min_value is not None and (value <= min_value if strict_min else value < min_value):
         op = ">" if strict_min else ">="
         raise ConfigError(f"{name} 必须 {op} {min_value}，当前值: {value}")
+    if max_value is not None and value > max_value:
+        raise ConfigError(f"{name} 必须 <= {max_value}，当前值: {value}")
     return value
 
 
@@ -54,8 +57,9 @@ def _env_float(
     return value
 
 
-# v3 使用单个浏览器页面和系统级鼠标，浏览器线程池固定单 worker，不能通过配置放大。
-V3_CONCURRENCY = 1
+# v3 每个 worker 独占一个线程、Xvfb 虚拟显示和 Chromium 进程，可配置多 worker 并发。
+V3_WORKERS = _env_int("V3_WORKERS", 1, min_value=1, max_value=4)
+V3_CONCURRENCY = V3_WORKERS
 
 if "V4_MAX_CONCURRENCY" in os.environ:
     V4_MAX_CONCURRENCY = _env_int("V4_MAX_CONCURRENCY", 2, min_value=1)

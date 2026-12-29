@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PASS, FAIL = 0, 0
 CONFIG_ENV_KEYS = (
+    "V3_WORKERS",
     "V4_MAX_CONCURRENCY",
     "MAX_CONCURRENCY",
     "QUEUE_TIMEOUT",
@@ -52,15 +53,36 @@ def run_python(code: str, overrides: dict[str, str] | None = None):
 
 def test_defaults_and_compat():
     code = (
-        "import json, config; print(json.dumps({"
-        "'v3': config.V3_CONCURRENCY, 'v4': config.V4_MAX_CONCURRENCY, "
-        "'source': config.V4_CONCURRENCY_SOURCE}))"
+        "import json, config, blocking; print(json.dumps({"
+        "'v3_workers': config.V3_WORKERS, 'v3': config.V3_CONCURRENCY, "
+        "'v4': config.V4_MAX_CONCURRENCY, "
+        "'source': config.V4_CONCURRENCY_SOURCE, "
+        "'blocking_workers': blocking._default_pool.max_workers}))"
     )
     p = run_python(code)
     data = json.loads(p.stdout.strip()) if p.returncode == 0 else {}
     check(
-        "默认 v3 固定 1、v4 默认 2",
-        p.returncode == 0 and data == {"v3": 1, "v4": 2, "source": "default"},
+        "默认 v3 worker=1、v4=2，阻塞池与 v3 worker 数一致",
+        p.returncode == 0
+        and data
+        == {
+            "v3_workers": 1,
+            "v3": 1,
+            "v4": 2,
+            "source": "default",
+            "blocking_workers": 1,
+        },
+        p.stderr or p.stdout,
+    )
+
+    p = run_python(code, {"V3_WORKERS": "2"})
+    data = json.loads(p.stdout.strip()) if p.returncode == 0 else {}
+    check(
+        "V3_WORKERS=2 同步放大 v3 并发与阻塞池",
+        p.returncode == 0
+        and data.get("v3_workers") == 2
+        and data.get("v3") == 2
+        and data.get("blocking_workers") == 2,
         p.stderr or p.stdout,
     )
 
@@ -85,6 +107,9 @@ def test_defaults_and_compat():
 
 def test_invalid_values_fail_fast():
     cases = [
+        ("V3_WORKERS", "0", "V3_WORKERS 必须 >= 1"),
+        ("V3_WORKERS", "5", "V3_WORKERS 必须 <= 4"),
+        ("V3_WORKERS", "abc", "V3_WORKERS 必须是整数"),
         ("V4_MAX_CONCURRENCY", "0", "V4_MAX_CONCURRENCY 必须 >= 1"),
         ("MAX_CONCURRENCY", "-1", "MAX_CONCURRENCY 必须 >= 1"),
         ("QUEUE_TIMEOUT", "-0.1", "QUEUE_TIMEOUT 必须 >= 0.0"),

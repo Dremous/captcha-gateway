@@ -146,7 +146,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 rm -rf webui_dist && cp -r webui/dist webui_dist
 
-# v3 固定依赖 Playwright + Chromium（Docker 镜像已内置）
+# v3 依赖 Playwright + Chromium（Docker 镜像已内置）
 pip install playwright
 playwright install --with-deps chromium
 # 如需镜像默认的 Xvfb + xdotool 系统级鼠标后端（缺失时自动回退 CDP）：
@@ -351,7 +351,7 @@ X-API-Key: <你的Key>
 以下变量均可在 Docker Compose 的 `environment` 或 `docker run -e` 中覆盖，点击分组展开查看完整说明。
 
 <details open>
-<summary><b>基础运行与并发</b>（9 项）</summary>
+<summary><b>基础运行与并发</b>（10 项）</summary>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
@@ -360,7 +360,8 @@ X-API-Key: <你的Key>
 | `DATA_DIR` | 项目目录下 `data`（镜像内 `/app/data`） | SQLite 数据目录 |
 | `DB_PATH` | `<DATA_DIR>/captcha-gateway.db` | 数据库文件路径，设置后覆盖默认值 |
 | `WEBUI_DIST` | 项目目录下 `webui_dist`（镜像内 `/app/webui_dist`） | 管理后台前端构建产物目录 |
-| `V4_MAX_CONCURRENCY` | `2` | v4 并发上限；未设置时兼容读取旧变量 `MAX_CONCURRENCY`。v3 固定 1 并发（单浏览器页面 + 系统级鼠标），总并发约为 `1 + V4_MAX_CONCURRENCY` |
+| `V3_WORKERS` | `1` | v3 浏览器 worker 数量（`1–4`）；每个 worker 独占线程、Xvfb 虚拟显示和 Chromium 进程，同时只处理 1 个 v3 请求。建议内存充足时先设为 `2` |
+| `V4_MAX_CONCURRENCY` | `2` | v4 并发上限；未设置时兼容读取旧变量 `MAX_CONCURRENCY`。总并发上限为 `V3_WORKERS + V4_MAX_CONCURRENCY` |
 | `QUEUE_TIMEOUT` | `10` | 对应版本配额满时排队秒数，超时返回 `50302`；`0` 表示不排队，直接返回 `50301` |
 | `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须大于 0 且小于客户端 120 秒超时 |
 | `RETRY_AFTER` | `5` | `42901` / `50301` / `50302` 响应的 `Retry-After`（秒） |
@@ -564,7 +565,7 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 <a id="playwright"></a>
 ## Playwright 浏览器求解
 
-v3 固定使用 Playwright 浏览器求解，镜像已内置 Playwright、Chromium、Xvfb 与 xdotool。默认启动即可使用：
+v3 使用 Playwright 浏览器求解，镜像已内置 Playwright、Chromium、Xvfb 与 xdotool。默认启动即可使用：
 
 ```bash
 docker run -d --name captcha-gateway -p 8000:8000 \
@@ -579,8 +580,11 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 - 默认在镜像内用 `Xvfb` 虚拟显示运行有头 Chromium，并通过 `xdotool` 发送系统级鼠标移动/按下/抬起事件（`PLAYWRIGHT_MOUSE_BACKEND=auto`）；主机缺少 `Xvfb`/`xdotool` 时自动回退新版无头 CDP 模式（`--headless=new`）
 - 无头 CDP 模式按实际 Chromium 主版本生成普通 UA，避免旧无头 UA、自动化启动标记和过度指纹伪装触发异常流程
 - 求解结果包含 `mouse_backend` 字段（`xdotool` 或 `cdp`），便于确认真实请求使用的鼠标后端
-- 首次触发时启动 Chromium 并常驻复用，每次只新建/关闭独立 context 与 page；浏览器断开或操作异常时自动重启
-- 同一时间仅运行 1 个 v3 浏览器求解任务；`PLAYWRIGHT_TIMEOUT` 为整体预算，`SOLVE_TIMEOUT` 超时后 v3 配额会保留到底层浏览器任务结束，避免后续请求继续堆积
+- 每个 v3 worker 首次触发时启动独立 Chromium 并常驻复用，每次只新建/关闭独立 context 与 page；浏览器断开或操作异常时只重启该 worker
+- `V3_WORKERS` 控制 v3 worker 数量（`1–4`）；每个 worker 独占一个线程、一个 Xvfb 虚拟显示（`xdotool` 模式）和一个 Chromium 进程，同一 worker 一次只运行一个任务。顺序请求优先复用同一个 worker，并发请求才启用其他 worker
+- 多 worker 模式下每个 worker 使用独立的 `DISPLAY` 和系统级鼠标，不复用宿主机已有 `DISPLAY`；单 worker 模式保持兼容，可复用已有可用显示
+- `PLAYWRIGHT_TIMEOUT` 为单次浏览器求解整体预算；`SOLVE_TIMEOUT` 超时后对应 v3 配额会保留到底层浏览器任务结束，避免后续请求继续堆积
+- 多个 v3 worker 同时运行时，极验对同一 IP/站点的并发风控压力也会增加，建议先用 `V3_WORKERS=2` 观察内存与通过率；每个 worker 会增加数百 MB Chromium 内存占用
 - 内置滑块缺口检测详情（`detect`）与拖动位移自检（`slider_moved`），点选返回 `pic_type`/`coords`，便于区分识别错误和行为校验失败；同一 challenge 失败后不重试，交由调用方重新获取 challenge
 - `PLAYWRIGHT_LOADER_JS`、`PLAYWRIGHT_CORE_JS`、`PLAYWRIGHT_API_SERVER` 可配置；极验 JS 地址和 `api_server` 与具体站点相关，接入前请用真实页面验证
 - Playwright 失败时 `/solve` 返回 `50001`，`error_stage`、`captcha_type`（`slide`/`click`/`nine`）、`challenge_expired`、`solver=playwright` 会标明失败阶段，不再回退旧 gtlv 协议流程
@@ -593,7 +597,7 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 - v4 的 `canvas` / `pencil` / `space` 当前不支持，请求会直接返回 `error_stage=unsupported`。
 - v4 `nine` 需要自行提供可用模型：配置 `WULU_NINE_MODEL_PATH`，或提供有权限的 `HF_TOKEN`，否则会在 `load` 阶段返回 `50001`。
 - v3 `nine` 九宫格真实触发依赖具体业务入口，且识别准确率仍受样本影响；失败时按 `50001` 处理并重新获取验证码。
-- 单机内存有限时请调低 `V4_MAX_CONCURRENCY`；v3 受单浏览器页面和系统级鼠标限制，并发固定为 1。
+- 单机内存有限时请调低 `V3_WORKERS` 和 `V4_MAX_CONCURRENCY`；每个 v3 worker 对应一个独立 Xvfb 与 Chromium 进程，并发越高内存占用越大。
 
 ---
 

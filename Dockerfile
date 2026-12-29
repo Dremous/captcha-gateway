@@ -14,7 +14,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# v3 固定由 Playwright 浏览器求解，安装 Chromium 与 Xvfb/xdotool
+# v3 使用 Playwright 浏览器求解，安装 Chromium 与 Xvfb/xdotool
 RUN apt-get update && \
     apt-get install -y --no-install-recommends libatomic1 xvfb xdotool && \
     rm -rf /var/lib/apt/lists/* && \
@@ -34,7 +34,8 @@ RUN python grid_solver.py --prepare \
 COPY docker-entrypoint.sh ./
 RUN chmod +x /app/docker-entrypoint.sh && mkdir -p /app/data /app/model-cache
 
-ENV V4_MAX_CONCURRENCY=2 \
+ENV V3_WORKERS=1 \
+    V4_MAX_CONCURRENCY=2 \
     QUEUE_TIMEOUT=10 \
     SOLVE_TIMEOUT=100 \
     PLAYWRIGHT_TIMEOUT=30 \

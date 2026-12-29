@@ -42,7 +42,8 @@ import storage
 
 # ---------------- 配置 ----------------
 API_KEY = os.getenv("API_KEY", "")                      # 为空则不校验 X-API-Key
-V3_CONCURRENCY = config.V3_CONCURRENCY
+V3_WORKERS = config.V3_WORKERS
+V3_CONCURRENCY = V3_WORKERS
 V4_MAX_CONCURRENCY = config.V4_MAX_CONCURRENCY
 MAX_CONCURRENCY = V4_MAX_CONCURRENCY  # 兼容旧代码/文档中的名称
 QUEUE_TIMEOUT = config.QUEUE_TIMEOUT                    # 排队等待秒数；0 = 不排队
@@ -107,7 +108,7 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="captcha-gateway", lifespan=_lifespan)
-# v3 固定 1 并发（单浏览器页面 + 系统级鼠标）；v4 使用独立配额，避免 v3 排队占满信号量饿死 v4。
+# v3 使用 V3_WORKERS 个独立浏览器 worker；v4 使用独立配额，避免 v3 排队占满信号量饿死 v4。
 _v3_semaphore = asyncio.Semaphore(V3_CONCURRENCY)
 _v4_semaphore = asyncio.Semaphore(V4_MAX_CONCURRENCY)
 _rate_limiter = SlidingWindowLimiter(60, max_keys=4096)

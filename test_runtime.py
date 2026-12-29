@@ -850,7 +850,7 @@ def test_playwright_browser_reuse():
             and browsers[2].close_count == 0,
             f"r4={r4.get('stage')} r5={r5.get('stage')} browsers={len(browsers)}",
         )
-        slide_browser._resolve_mouse_runtime = lambda: ("xdotool", ":99")
+        slide_browser._resolve_mouse_runtime = lambda *args, **kwargs: ("xdotool", ":99")
         r6 = slide_browser.solve_v3_with_playwright("gt-6", "ch-6")
         xdo_launch = launch_kwargs_list[-1]
         xdo_args = xdo_launch.get("args", [])
@@ -874,6 +874,327 @@ def test_playwright_browser_reuse():
             os.environ.pop("PLAYWRIGHT_MOUSE_BACKEND", None)
         else:
             os.environ["PLAYWRIGHT_MOUSE_BACKEND"] = old_backend
+
+def test_multi_display_allocation():
+    old_which = slide_browser.shutil.which
+    old_popen = slide_browser.subprocess.Popen
+    old_exists = slide_browser.os.path.exists
+    old_usable = slide_browser._display_usable
+    old_sleep = slide_browser.time.sleep
+    old_reserved = set(slide_browser._reserved_displays)
+
+    class FakeProc:
+        def __init__(self, cmd):
+            self.cmd = cmd
+            self.terminated = False
+            self.killed = False
+
+        def poll(self):
+            return 0 if self.terminated else None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            self.killed = True
+
+    procs = []
+
+    def fake_popen(cmd, **kwargs):
+        proc = FakeProc(cmd)
+        procs.append(proc)
+        return proc
+
+    slide_browser._reserved_displays.clear()
+    first = second = None
+    try:
+        slide_browser.shutil.which = lambda name: f"/usr/bin/{name}"
+        slide_browser.subprocess.Popen = fake_popen
+        slide_browser.os.path.exists = lambda path: False
+        slide_browser._display_usable = lambda display: True
+        slide_browser.time.sleep = lambda seconds: None
+        first = slide_browser._spawn_private_virtual_display()
+        second = slide_browser._spawn_private_virtual_display()
+        check(
+            "多 worker 分配互不重复的独立 Xvfb display",
+            bool(first)
+            and bool(second)
+            and first[0] == ":99"
+            and second[0] == ":100"
+            and first[1] is not second[1]
+            and procs[0].cmd[1] == ":99"
+            and procs[1].cmd[1] == ":100",
+            f"first={first[0] if first else None} second={second[0] if second else None}",
+        )
+    finally:
+        if first:
+            slide_browser._terminate_xvfb(first[1])
+            slide_browser._release_virtual_display(first[0])
+        if second:
+            slide_browser._terminate_xvfb(second[1])
+            slide_browser._release_virtual_display(second[0])
+        slide_browser._reserved_displays.clear()
+        slide_browser._reserved_displays.update(old_reserved)
+        slide_browser.shutil.which = old_which
+        slide_browser.subprocess.Popen = old_popen
+        slide_browser.os.path.exists = old_exists
+        slide_browser._display_usable = old_usable
+        slide_browser.time.sleep = old_sleep
+
+
+def test_browser_worker_pool():
+    old_available = slide_browser._playwright_available
+    old_sync = slide_browser._sync_playwright
+    old_ready = slide_browser._playwright_ready_cache
+    old_which = slide_browser.shutil.which
+    old_spawn = slide_browser._spawn_private_virtual_display
+    old_usable = slide_browser._display_usable
+    old_backend = os.environ.get("PLAYWRIGHT_MOUSE_BACKEND")
+    os.environ["PLAYWRIGHT_MOUSE_BACKEND"] = "xdotool"
+
+    main_thread = threading.get_ident()
+    launch_records = []
+    browsers = []
+    managers = []
+    procs = []
+    spawn_lock = threading.Lock()
+    pair_cond = threading.Condition()
+    arrived = [0]
+
+    class FakeProc:
+        def __init__(self, display):
+            self.display = display
+            self.terminated = False
+
+        def poll(self):
+            return 0 if self.terminated else None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            self.terminated = True
+
+    def fake_spawn():
+        with spawn_lock:
+            display = f":{99 + len(procs)}"
+            proc = FakeProc(display)
+            procs.append(proc)
+            return display, proc
+
+    def wait_for_pair():
+        with pair_cond:
+            arrived[0] += 1
+            if arrived[0] >= 2:
+                pair_cond.notify_all()
+            else:
+                pair_cond.wait_for(lambda: arrived[0] >= 2, timeout=5)
+
+    class FakeRoute:
+        def __init__(self):
+            self.fulfilled = None
+
+        def fulfill(self, **kwargs):
+            self.fulfilled = kwargs
+
+    class FakePage:
+        def __init__(self, browser):
+            self.browser = browser
+            self.routes = []
+
+        def route(self, pattern, handler):
+            self.routes.append((pattern, handler))
+
+        def goto(self, url, wait_until=None, timeout=None):
+            for pattern, handler in self.routes:
+                if pattern == f"{slide_browser.PAGE_ORIGIN}/**":
+                    route = FakeRoute()
+                    handler(route)
+            wait_for_pair()
+            return None
+
+        def wait_for_function(self, script, timeout=None):
+            return None
+
+        def evaluate(self, script):
+            return None if script == "window.__error" else False
+
+        def locator(self, selector):
+            raise AssertionError("not reached")
+
+    class FakeContext:
+        def __init__(self, browser, kwargs):
+            self.browser = browser
+            self.kwargs = kwargs
+            self.closed = False
+
+        def new_page(self):
+            if self.browser.fail_next_context:
+                self.browser.fail_next_context = False
+                raise RuntimeError("simulated browser crash")
+            return FakePage(self.browser)
+
+        def close(self):
+            self.closed = True
+
+    class FakeBrowser:
+        version = "131.0.0.0"
+
+        def __init__(self, display):
+            self.display = display
+            self.connected = True
+            self.close_count = 0
+            self.contexts = []
+            self.fail_next_context = False
+
+        def is_connected(self):
+            return self.connected
+
+        def new_context(self, **kwargs):
+            ctx = FakeContext(self, kwargs)
+            self.contexts.append(ctx)
+            return ctx
+
+        def close(self):
+            self.close_count += 1
+            self.connected = False
+
+    class FakeChromium:
+        def launch(self, **kwargs):
+            display = kwargs.get("env", {}).get("DISPLAY")
+            browser = FakeBrowser(display)
+            browsers.append(browser)
+            launch_records.append((threading.get_ident(), display, kwargs))
+            return browser
+
+    class FakePlaywright:
+        def __init__(self):
+            self.chromium = FakeChromium()
+
+    class FakeManager:
+        def __init__(self):
+            self.playwright = FakePlaywright()
+            self.exited = False
+            managers.append(self)
+
+        def __enter__(self):
+            return self.playwright
+
+        def __exit__(self, exc_type, exc, tb):
+            self.exited = True
+            return False
+
+    def fake_sync_playwright():
+        return FakeManager()
+
+    def solve_args(gt):
+        return (
+            slide_browser._empty_result(),
+            gt,
+            f"ch-{gt}",
+            slide_browser.script_config(),
+            False,
+            5000,
+            None,
+        )
+
+    pool = slide_browser._BrowserWorkerPool(2)
+    try:
+        slide_browser._playwright_available = True
+        slide_browser._sync_playwright = fake_sync_playwright
+        slide_browser.shutil.which = lambda name: f"/usr/bin/{name}"
+        slide_browser._spawn_private_virtual_display = fake_spawn
+        slide_browser._display_usable = lambda display: True
+
+        results = [None, None]
+        errors = []
+
+        def run_solve(idx):
+            try:
+                results[idx] = pool.solve(*solve_args(f"gt-{idx}"))
+            except Exception as exc:
+                errors.append(f"{type(exc).__name__}: {exc}")
+
+        threads = [
+            threading.Thread(target=run_solve, args=(idx,), name=f"test-v3-{idx}")
+            for idx in range(2)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        displays = {record[1] for record in launch_records}
+        launch_threads = {record[0] for record in launch_records}
+        check(
+            "两个 v3 worker 并行运行并各自使用独立 Xvfb display",
+            not errors
+            and all(r and r.get("stage") == "not_ready" for r in results)
+            and len(browsers) == 2
+            and len(managers) == 2
+            and len(launch_records) == 2
+            and len(launch_threads) == 2
+            and main_thread not in launch_threads
+            and displays == {":99", ":100"}
+            and all(record[2].get("headless") is False for record in launch_records)
+            and all("--kiosk" in record[2].get("args", []) for record in launch_records),
+            f"errors={errors} results={results} displays={displays} records={len(launch_records)}",
+        )
+
+        worker0 = pool._workers[0]
+        worker0_display = worker0._display._display
+        target_browser = next(
+            (b for b in browsers if b.display == worker0_display), None
+        )
+        other_browser = next(
+            (b for b in browsers if b.display != worker0_display), None
+        )
+        assert target_browser is not None and other_browser is not None
+        target_browser.fail_next_context = True
+        crashed = worker0.submit(*solve_args("gt-crash")).result(timeout=5)
+        recovered = worker0.submit(*solve_args("gt-recover")).result(timeout=5)
+        check(
+            "单个 worker 浏览器异常只重建自身，不影响其他 worker",
+            crashed.get("stage") == "exception"
+            and "simulated browser crash" in crashed.get("error", "")
+            and recovered.get("stage") == "not_ready"
+            and target_browser.close_count >= 1
+            and other_browser.close_count == 0
+            and len(browsers) == 3,
+            f"crashed={crashed.get('stage')} recovered={recovered.get('stage')} "
+            f"target_closed={target_browser.close_count} other_closed={other_browser.close_count}",
+        )
+    finally:
+        pool.shutdown(wait=True, timeout=5)
+        slide_browser.shutil.which = old_which
+        slide_browser._spawn_private_virtual_display = old_spawn
+        slide_browser._display_usable = old_usable
+        slide_browser._playwright_available = old_available
+        slide_browser._sync_playwright = old_sync
+        slide_browser._playwright_ready_cache = old_ready
+        if old_backend is None:
+            os.environ.pop("PLAYWRIGHT_MOUSE_BACKEND", None)
+        else:
+            os.environ["PLAYWRIGHT_MOUSE_BACKEND"] = old_backend
+
+    check(
+        "关闭 worker 池会清理全部浏览器、Playwright 与 Xvfb 进程",
+        bool(browsers)
+        and all(browser.close_count >= 1 for browser in browsers)
+        and bool(managers)
+        and all(manager.exited for manager in managers)
+        and len(procs) == 2
+        and all(proc.terminated for proc in procs),
+        f"browsers={[b.close_count for b in browsers]} managers={[m.exited for m in managers]} "
+        f"procs={[(p.display, p.terminated) for p in procs]}",
+    )
+
 
 async def test_blocking_pool():
     pool = BlockingPool(max_workers=1, thread_name_prefix="test-blocking")
@@ -1359,7 +1680,9 @@ async def run():
     test_access_200_log_filter()
     test_clip_lazy_text()
     test_slide_browser_helpers()
+    test_multi_display_allocation()
     test_playwright_browser_reuse()
+    test_browser_worker_pool()
     test_async_logging()
     test_log_queue_full_drops()
     await test_blocking_pool()

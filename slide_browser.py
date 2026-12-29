@@ -13,6 +13,7 @@ import html
 import io
 import json
 import os
+import queue
 import random
 import re
 import shutil
@@ -458,45 +459,39 @@ def _display_usable(display: str) -> bool:
 
 
 _xvfb_lock = threading.Lock()
-_xvfb_process = None
-_xvfb_display: str | None = None
+_reserved_displays: set[str] = set()
 
 
-def _stop_virtual_display() -> None:
-    global _xvfb_process, _xvfb_display
+def _terminate_xvfb(proc) -> None:
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
+    except Exception:
+        pass
+
+
+def _release_virtual_display(display: str | None) -> None:
+    if not display:
+        return
     with _xvfb_lock:
-        proc, _xvfb_process = _xvfb_process, None
-        _xvfb_display = None
-    if proc is not None:
-        try:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3)
-                except Exception:
-                    proc.kill()
-        except Exception:
-            pass
+        _reserved_displays.discard(display)
 
 
-def _ensure_virtual_display() -> str | None:
-    """启动或复用 Xvfb 虚拟显示；缺少 Xvfb/xdotool 时返回 None。"""
-    global _xvfb_process, _xvfb_display
+def _spawn_private_virtual_display() -> tuple[str, subprocess.Popen] | None:
+    """启动一个仅供当前 worker 使用的 Xvfb 显示，不复用已有 display。"""
     if not (shutil.which("Xvfb") and shutil.which("xdotool")):
         return None
-    existing = os.getenv("DISPLAY", "").strip()
-    if existing and _display_usable(existing):
-        return existing
     with _xvfb_lock:
-        if _xvfb_process is not None and _xvfb_process.poll() is None and _xvfb_display:
-            return _xvfb_display
-        for num in range(99, 110):
+        for num in range(99, 139):
             display = f":{num}"
             socket_path = f"/tmp/.X11-unix/X{num}"
-            if os.path.exists(socket_path):
-                if _display_usable(display):
-                    _xvfb_display = display
-                    return display
+            if display in _reserved_displays or os.path.exists(socket_path):
                 continue
             try:
                 proc = subprocess.Popen(
@@ -517,28 +512,80 @@ def _ensure_virtual_display() -> str | None:
             for _ in range(50):
                 if proc.poll() is not None:
                     break
-                if os.path.exists(socket_path) and _display_usable(display):
-                    _xvfb_process = proc
-                    _xvfb_display = display
-                    return display
+                if _display_usable(display):
+                    _reserved_displays.add(display)
+                    return display, proc
                 time.sleep(0.1)
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except Exception:
-                    proc.kill()
+            _terminate_xvfb(proc)
     return None
 
 
-def _resolve_mouse_runtime() -> tuple[str, str | None]:
+class _VirtualDisplay:
+    """单个 v3 worker 独占的 Xvfb 虚拟显示生命周期管理。"""
+
+    def __init__(self, *, allow_existing_env: bool = False):
+        self._allow_existing_env = bool(allow_existing_env)
+        self._lock = threading.Lock()
+        self._process = None
+        self._display: str | None = None
+
+    def _stop_locked(self) -> None:
+        proc, self._process = self._process, None
+        display, self._display = self._display, None
+        _terminate_xvfb(proc)
+        _release_virtual_display(display)
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop_locked()
+
+    def ensure(self) -> str | None:
+        if not (shutil.which("Xvfb") and shutil.which("xdotool")):
+            return None
+        with self._lock:
+            if self._display and _display_usable(self._display):
+                return self._display
+            self._stop_locked()
+            if self._allow_existing_env:
+                existing = os.getenv("DISPLAY", "").strip()
+                if existing and _display_usable(existing):
+                    self._display = existing
+                    return existing
+            started = _spawn_private_virtual_display()
+            if started is None:
+                return None
+            display, proc = started
+            self._display = display
+            self._process = proc
+            return display
+
+
+_legacy_virtual_display = _VirtualDisplay(allow_existing_env=True)
+
+
+def _stop_virtual_display() -> None:
+    _legacy_virtual_display.stop()
+
+
+def _ensure_virtual_display() -> str | None:
+    """兼容入口：单 worker/直接调用时使用独立虚拟显示。"""
+    return _legacy_virtual_display.ensure()
+
+
+def _resolve_mouse_runtime(
+    display_manager: _VirtualDisplay | None = None,
+) -> tuple[str, str | None]:
     """选择鼠标输入后端：镜像内默认使用 Xvfb + xdotool 系统级事件。"""
     mode = os.getenv("PLAYWRIGHT_MOUSE_BACKEND", "auto").strip().lower()
     if mode in ("cdp", "playwright"):
         return "cdp", None
     if mode not in ("", "auto", "xdotool", "system"):
         return "cdp", None
-    display = _ensure_virtual_display()
+    display = (
+        display_manager.ensure()
+        if display_manager is not None
+        else _ensure_virtual_display()
+    )
     if display:
         return "xdotool", display
     return "cdp", None
@@ -729,10 +776,6 @@ def _success_from_capture(
     return result
 
 
-
-_browser_executor: concurrent.futures.ThreadPoolExecutor | None = None
-_browser_executor_lock = threading.Lock()
-_browser_session = None  # 仅在专用浏览器工作线程内访问
 
 _LAUNCH_ARGS = [
     "--no-sandbox",
@@ -1123,6 +1166,7 @@ class _BrowserSession:
         timeout_ms: int,
         executable_path: str | None,
         click_solver=None,
+        display_manager: _VirtualDisplay | None = None,
     ) -> dict:
         overall_deadline = time.time() + max(0.001, timeout_ms / 1000.0)
 
@@ -1148,7 +1192,7 @@ class _BrowserSession:
             )
             return result
 
-        mouse_backend, display = _resolve_mouse_runtime()
+        mouse_backend, display = _resolve_mouse_runtime(display_manager)
         if mouse_backend == "xdotool":
             # 系统级鼠标事件需要 Xvfb 中的有头 Chromium，忽略无头默认值。
             headless = False
@@ -1500,32 +1544,31 @@ class _BrowserSession:
                     pass
 
 
-def _get_browser_executor() -> concurrent.futures.ThreadPoolExecutor:
-    global _browser_executor
-    with _browser_executor_lock:
-        if _browser_executor is None:
-            _browser_executor = concurrent.futures.ThreadPoolExecutor(
-                max_workers=1,
-                thread_name_prefix="captcha-playwright",
-            )
-        return _browser_executor
+class _BrowserWorker:
+    """单个 v3 浏览器 worker：独占线程、Xvfb 虚拟显示和持久化 Chromium 会话。"""
 
+    def __init__(self, index: int, *, allow_existing_display: bool):
+        self.index = index
+        self._display = _VirtualDisplay(allow_existing_env=allow_existing_display)
+        self._executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix=f"captcha-v3-worker-{index}",
+        )
+        self._session: _BrowserSession | None = None
 
-def _solve_v3_on_worker(
-    result: dict,
-    gt: str,
-    challenge: str,
-    cfg: dict[str, str],
-    headless: bool,
-    timeout_ms: int,
-    executable_path: str | None,
-    click_solver=None,
-) -> dict:
-    global _browser_session
-    try:
-        if _browser_session is None:
-            _browser_session = _BrowserSession()
-        return _browser_session.solve(
+    def submit(
+        self,
+        result: dict,
+        gt: str,
+        challenge: str,
+        cfg: dict[str, str],
+        headless: bool,
+        timeout_ms: int,
+        executable_path: str | None,
+        click_solver=None,
+    ) -> concurrent.futures.Future:
+        return self._executor.submit(
+            self._solve,
             result,
             gt,
             challenge,
@@ -1533,38 +1576,134 @@ def _solve_v3_on_worker(
             headless,
             timeout_ms,
             executable_path,
-            click_solver=click_solver,
+            click_solver,
         )
-    except Exception as exc:
-        if _browser_session is not None:
-            _browser_session.close()
-            _browser_session = None
-        result.update({"stage": "exception", "error": f"{type(exc).__name__}: {exc}"})
-        return result
+
+    def _solve(
+        self,
+        result: dict,
+        gt: str,
+        challenge: str,
+        cfg: dict[str, str],
+        headless: bool,
+        timeout_ms: int,
+        executable_path: str | None,
+        click_solver=None,
+    ) -> dict:
+        try:
+            if self._session is None:
+                self._session = _BrowserSession()
+            return self._session.solve(
+                result,
+                gt,
+                challenge,
+                cfg,
+                headless,
+                timeout_ms,
+                executable_path,
+                click_solver=click_solver,
+                display_manager=self._display,
+            )
+        except Exception as exc:
+            if self._session is not None:
+                self._session.close()
+                self._session = None
+            result.update({"stage": "exception", "error": f"{type(exc).__name__}: {exc}"})
+            return result
+
+    def _close_in_worker(self) -> None:
+        if self._session is not None:
+            self._session.close()
+            self._session = None
+        self._display.stop()
+
+    def close(self, *, wait: bool = True, timeout: float = 5.0) -> None:
+        try:
+            future = self._executor.submit(self._close_in_worker)
+            future.result(timeout=max(0.1, timeout))
+        except Exception:
+            self._display.stop()
+        try:
+            self._executor.shutdown(wait=wait, cancel_futures=True)
+        except Exception:
+            pass
 
 
-def _close_browser_in_worker() -> None:
-    global _browser_session
-    if _browser_session is not None:
-        _browser_session.close()
-        _browser_session = None
+class _BrowserWorkerPool:
+    """固定数量的 v3 浏览器 worker；每个 worker 同时只处理一个任务。"""
+
+    def __init__(self, worker_count: int):
+        self.worker_count = max(1, int(worker_count))
+        self._closed = False
+        self._workers = [
+            _BrowserWorker(
+                index,
+                allow_existing_display=(self.worker_count == 1),
+            )
+            for index in range(self.worker_count)
+        ]
+        # LifoQueue 让顺序请求优先复用最近空闲的 worker，
+        # 只有并发请求时才启用其他 worker，避免无谓启动多个 Chromium。
+        self._idle: queue.LifoQueue[_BrowserWorker] = queue.LifoQueue()
+        for worker in reversed(self._workers):
+            self._idle.put(worker)
+
+    def solve(
+        self,
+        result: dict,
+        gt: str,
+        challenge: str,
+        cfg: dict[str, str],
+        headless: bool,
+        timeout_ms: int,
+        executable_path: str | None,
+        click_solver=None,
+    ) -> dict:
+        if self._closed:
+            raise RuntimeError("browser worker pool is shut down")
+        worker = self._idle.get()
+        try:
+            future = worker.submit(
+                result,
+                gt,
+                challenge,
+                cfg,
+                headless,
+                timeout_ms,
+                executable_path,
+                click_solver,
+            )
+            return future.result()
+        finally:
+            self._idle.put(worker)
+
+    def shutdown(self, *, wait: bool = True, timeout: float = 5.0) -> None:
+        self._closed = True
+        per_worker_timeout = max(0.2, timeout / max(1, len(self._workers)))
+        for worker in self._workers:
+            worker.close(wait=wait, timeout=per_worker_timeout)
+
+
+_browser_pool: _BrowserWorkerPool | None = None
+_browser_pool_lock = threading.Lock()
+
+
+def _get_browser_pool() -> _BrowserWorkerPool:
+    global _browser_pool
+    with _browser_pool_lock:
+        if _browser_pool is None:
+            _browser_pool = _BrowserWorkerPool(app_config.V3_WORKERS)
+        return _browser_pool
 
 
 def shutdown_browser_worker(*, wait: bool = True, timeout: float = 5.0) -> None:
-    """关闭常驻浏览器工作线程；主要供进程退出和测试清理使用。"""
-    global _browser_executor
-    with _browser_executor_lock:
-        executor = _browser_executor
-        _browser_executor = None
-    if executor is not None:
-        try:
-            executor.submit(_close_browser_in_worker).result(timeout=timeout)
-        except Exception:
-            pass
-        try:
-            executor.shutdown(wait=wait, cancel_futures=True)
-        except Exception:
-            pass
+    """关闭所有常驻浏览器 worker 及其独立虚拟显示。"""
+    global _browser_pool
+    with _browser_pool_lock:
+        pool = _browser_pool
+        _browser_pool = None
+    if pool is not None:
+        pool.shutdown(wait=wait, timeout=timeout)
     _stop_virtual_display()
 
 
@@ -1594,9 +1733,8 @@ def solve_v3_with_playwright(
         executable_path = _find_chrome()
 
     try:
-        executor = _get_browser_executor()
-        future = executor.submit(
-            _solve_v3_on_worker,
+        pool = _get_browser_pool()
+        return pool.solve(
             result,
             gt,
             challenge,
@@ -1606,7 +1744,6 @@ def solve_v3_with_playwright(
             executable_path,
             click_solver,
         )
-        return future.result()
     except Exception as exc:
         result.update({"stage": "exception", "error": f"{type(exc).__name__}: {exc}"})
         return result
