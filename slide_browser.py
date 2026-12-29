@@ -20,6 +20,8 @@ import subprocess
 import threading
 import time
 
+import config as app_config
+
 DEFAULT_LOADER_JS = "https://static.geetest.com/static/js/gt.0.4.9.js"
 DEFAULT_CORE_JS = "https://static.geetest.com/static/js/geetest.6.0.9.js"
 DEFAULT_API_SERVER = "apiv6.geetest.com"
@@ -663,6 +665,8 @@ def map_result_stage(stage: str, *, success: bool = False) -> tuple[str, bool]:
     """把浏览器阶段映射为统一的 error_stage 和 challenge_expired。"""
     if success:
         return "verify", False
+    if stage == "timeout":
+        return "timeout", False
     if stage == "verify_failed":
         return "verify", True
     if stage in ("detect_failed", "no_slider", "no_widget", "drag", "recognize", "click", "wait_click", "submit"):
@@ -838,19 +842,43 @@ class _BrowserSession:
         captured: dict,
         challenge: str,
         timeout_ms: int,
+        deadline: float | None = None,
     ) -> dict:
         result["stage"] = "wait_click"
         result["captcha_type"] = "click"
+        if deadline is None:
+            deadline = time.time() + max(0.001, timeout_ms / 1000.0)
+
+        def _remaining_ms(max_ms: int | None = None) -> int:
+            remaining = int(max(0.0, (deadline - time.time()) * 1000.0))
+            if max_ms is not None:
+                remaining = min(remaining, max_ms)
+            return remaining
+
+        def _timeout_result(stage: str | None = None) -> dict:
+            result.update(
+                {
+                    "stage": "timeout",
+                    "timeout_stage": stage or result.get("stage") or "unknown",
+                    "error": "Playwright 求解超时",
+                    "challenge_expired": False,
+                }
+            )
+            return result
+
         info: dict = {}
-        deadline = time.time() + min(timeout_ms / 1000.0, 8.0)
-        while time.time() < deadline:
+        wait_deadline = min(deadline, time.time() + min(timeout_ms / 1000.0, 8.0))
+        while time.time() < wait_deadline:
             try:
                 info = page.evaluate(_CLICK_IMAGE_JS) or {}
             except Exception:
                 info = {}
             if isinstance(info, dict) and info.get("url"):
                 break
-            time.sleep(0.2)
+            remaining = wait_deadline - time.time()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.2, remaining))
 
         cfg = captured.get("click_config") or {}
         pic_type = str(cfg.get("pic_type") or "")
@@ -870,6 +898,8 @@ class _BrowserSession:
         if not isinstance(info, dict) or not info.get("url"):
             result.update({"stage": "load", "error": "未获取到点选图片"})
             return result
+        if _remaining_ms() <= 0:
+            return _timeout_result("wait_click")
         if click_solver is None:
             result.update(
                 {"stage": "unknown", "error": "click captcha requires a Solver"}
@@ -881,8 +911,9 @@ class _BrowserSession:
             url = "https:" + url
         elif url.startswith("/"):
             url = "https://static.geetest.com" + url
+        request_timeout = max(1, _remaining_ms(min(timeout_ms, 15000)))
         try:
-            response = ctx.request.get(url, timeout=min(timeout_ms, 15000))
+            response = ctx.request.get(url, timeout=request_timeout)
             if response.status != 200:
                 raise RuntimeError(f"HTTP {response.status}")
             image_bytes = response.body()
@@ -909,6 +940,8 @@ class _BrowserSession:
             return result
 
         result["stage"] = "recognize"
+        if _remaining_ms() <= 0:
+            return _timeout_result("recognize")
         try:
             if getattr(click_solver, "supports_pic_type", False):
                 solve_result = click_solver.solve(image_bytes, pic_type=pic_type)
@@ -923,6 +956,8 @@ class _BrowserSession:
                 }
             )
             return result
+        if _remaining_ms() <= 0:
+            return _timeout_result("recognize")
         coords = [
             (float(c[0]), float(c[1]))
             for c in (getattr(solve_result, "coords", None) or [])
@@ -975,8 +1010,13 @@ class _BrowserSession:
                         }
                     )
                     return result
+                if _remaining_ms() <= 0:
+                    return _timeout_result("click")
                 _click_grid_cell_human(mouse, cell_box)
-                time.sleep(random.uniform(0.07, 0.15))
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    return _timeout_result("click")
+                time.sleep(min(random.uniform(0.07, 0.15), remaining))
         else:
             box = page.locator(".geetest_item_wrap").first.bounding_box()
             if not box:
@@ -986,30 +1026,39 @@ class _BrowserSession:
                 return result
             scale = float(box["width"]) / max(1.0, float(image_w))
             for cx, cy in coords:
+                if _remaining_ms() <= 0:
+                    return _timeout_result("click")
                 px = float(box["x"]) + cx * scale
                 py = float(box["y"]) + cy * scale
                 _click_human(
                     mouse,
                     {"x": px - 1.0, "y": py - 1.0, "width": 2.0, "height": 2.0},
                 )
-                time.sleep(random.uniform(0.18, 0.32))
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    return _timeout_result("click")
+                time.sleep(min(random.uniform(0.18, 0.32), remaining))
 
         result["stage"] = "submit"
+        if _remaining_ms() <= 0:
+            return _timeout_result("submit")
         try:
             page.wait_for_function(
                 "() => { const c = document.querySelector('.geetest_commit');"
                 " return !!c && !/(^|\\s)geetest_disable(\\s|$)/.test(c.className); }",
-                timeout=min(3000, timeout_ms),
+                timeout=max(1, _remaining_ms(min(3000, timeout_ms))),
             )
         except Exception:
             pass
+        if _remaining_ms() <= 0:
+            return _timeout_result("submit")
         try:
             commit = page.locator(".geetest_commit").first
             cbox = commit.bounding_box()
             if cbox:
                 _click_human(mouse, cbox)
             else:
-                commit.click(timeout=3000)
+                commit.click(timeout=max(1, _remaining_ms(3000)))
         except Exception as exc:
             result.update(
                 {"stage": "submit", "error": f"点击确认失败: {type(exc).__name__}: {exc}"}
@@ -1017,9 +1066,9 @@ class _BrowserSession:
             return result
 
         result["stage"] = "wait_result"
-        deadline = time.time() + min(8.0, timeout_ms / 1000.0)
+        wait_deadline = min(deadline, time.time() + min(8.0, timeout_ms / 1000.0))
         tip = ""
-        while time.time() < deadline:
+        while time.time() < wait_deadline:
             cap = page.evaluate("window.__result")
             if cap and isinstance(cap, dict) and cap.get("geetest_validate"):
                 return _success_from_capture(result, cap, captcha_type, challenge)
@@ -1049,7 +1098,12 @@ class _BrowserSession:
                     tip = "验证失败"
             if tip and any(word in tip for word in ("失败", "错误", "重试")):
                 break
-            time.sleep(0.2)
+            remaining = wait_deadline - time.time()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.2, remaining))
+        if _remaining_ms() <= 0:
+            return _timeout_result("wait_result")
         result.update(
             {
                 "stage": "verify_failed",
@@ -1070,6 +1124,30 @@ class _BrowserSession:
         executable_path: str | None,
         click_solver=None,
     ) -> dict:
+        overall_deadline = time.time() + max(0.001, timeout_ms / 1000.0)
+
+        def _remaining_ms(max_ms: int | None = None) -> int:
+            remaining = int(max(0.0, (overall_deadline - time.time()) * 1000.0))
+            if max_ms is not None:
+                remaining = min(remaining, max_ms)
+            return remaining
+
+        def _bounded_sleep(seconds: float) -> None:
+            remaining = overall_deadline - time.time()
+            if remaining > 0:
+                time.sleep(min(seconds, remaining))
+
+        def _timeout_result(stage: str | None = None) -> dict:
+            result.update(
+                {
+                    "stage": "timeout",
+                    "timeout_stage": stage or result.get("stage") or "unknown",
+                    "error": "Playwright 求解超时",
+                    "challenge_expired": False,
+                }
+            )
+            return result
+
         mouse_backend, display = _resolve_mouse_runtime()
         if mouse_backend == "xdotool":
             # 系统级鼠标事件需要 Xvfb 中的有头 Chromium，忽略无头默认值。
@@ -1078,6 +1156,8 @@ class _BrowserSession:
         browser = self._ensure_browser(headless, executable_path, display)
         ctx = None
         try:
+            if _remaining_ms() <= 0:
+                return _timeout_result("load_page")
             ctx_kwargs: dict = {
                 "viewport": {"width": 1280, "height": 900},
                 "locale": "zh-CN",
@@ -1128,15 +1208,27 @@ class _BrowserSession:
             # 用真实 HTTP 源承载页面，避免 about:blank/set_content 的不透明源导致
             # document.cookie、localStorage 异常，极验提交时读不到探测阶段存的 key。
             page.route(f"{PAGE_ORIGIN}/**", _fulfill_page)
-            page.goto(
-                f"{PAGE_ORIGIN}/",
-                wait_until="domcontentloaded",
-                timeout=timeout_ms,
-            )
+            goto_timeout = _remaining_ms(timeout_ms)
+            if goto_timeout <= 0:
+                return _timeout_result("load_page")
+            try:
+                page.goto(
+                    f"{PAGE_ORIGIN}/",
+                    wait_until="domcontentloaded",
+                    timeout=max(1, goto_timeout),
+                )
+            except Exception as exc:
+                if _remaining_ms() <= 0 or "timeout" in type(exc).__name__.lower():
+                    result["load_error"] = f"{type(exc).__name__}: {exc}"
+                    return _timeout_result("load_page")
+                raise
+            wait_ready_timeout = _remaining_ms(min(timeout_ms, 15000))
+            if wait_ready_timeout <= 0:
+                return _timeout_result("load_page")
             try:
                 page.wait_for_function(
                     "window.__ready === true || window.__error !== null",
-                    timeout=min(timeout_ms, 15000),
+                    timeout=max(1, wait_ready_timeout),
                 )
             except Exception:
                 pass
@@ -1146,9 +1238,13 @@ class _BrowserSession:
                 )
                 return result
             if not page.evaluate("window.__ready"):
+                if _remaining_ms() <= 0:
+                    return _timeout_result("load_page")
                 result.update({"stage": "not_ready", "error": "验证码组件未就绪"})
                 return result
 
+            if _remaining_ms() <= 0:
+                return _timeout_result("click_radar")
             mouse = _create_mouse(page, mouse_backend, display)
             result["stage"] = "click_radar"
             btn = page.locator(".geetest_radar_btn")
@@ -1165,8 +1261,10 @@ class _BrowserSession:
 
             result["stage"] = "wait_captcha"
             mode = ""
-            deadline = time.time() + min(timeout_ms / 1000.0, 15.0)
-            while time.time() < deadline:
+            wait_deadline = min(
+                overall_deadline, time.time() + min(timeout_ms / 1000.0, 15.0)
+            )
+            while time.time() < wait_deadline:
                 cap = page.evaluate("window.__result")
                 if cap:
                     return _success_from_capture(result, cap, "success", challenge)
@@ -1183,11 +1281,16 @@ class _BrowserSession:
                         break
                 except Exception:
                     pass
-                time.sleep(0.25)
+                remaining = wait_deadline - time.time()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.25, remaining))
             if not mode:
                 cap = page.evaluate("window.__result")
                 if cap:
                     return _success_from_capture(result, cap, "success", challenge)
+                if _remaining_ms() <= 0:
+                    return _timeout_result("wait_captcha")
                 result.update(
                     {"stage": "no_widget", "error": "未出现滑块或点选组件"}
                 )
@@ -1202,28 +1305,38 @@ class _BrowserSession:
                     captured,
                     challenge,
                     timeout_ms,
+                    deadline=overall_deadline,
                 )
 
             result["captcha_type"] = "slide"
             result["stage"] = "wait_slider"
+            slider_timeout = _remaining_ms(min(timeout_ms, 15000))
+            if slider_timeout <= 0:
+                return _timeout_result("wait_slider")
             try:
                 page.wait_for_selector(
                     ".geetest_slider_button",
                     state="visible",
-                    timeout=min(timeout_ms, 15000),
+                    timeout=max(1, slider_timeout),
                 )
             except Exception:
+                if _remaining_ms() <= 0:
+                    return _timeout_result("wait_slider")
                 result.update({"stage": "no_slider", "error": "未出现滑块"})
                 return result
 
             # 等拼图块画布完成首轮渲染，避免把动画/逐块绘制中的临时轮廓当成稳定结果。
-            time.sleep(0.3)
+            _bounded_sleep(0.3)
+            if _remaining_ms() <= 0:
+                return _timeout_result("detect_failed")
             detect_started = time.time()
-            deadline = detect_started + timeout_ms / 1000.0
+            detect_deadline = min(
+                overall_deadline, detect_started + timeout_ms / 1000.0
+            )
             info = None
             prev_key = None
             stable = 0
-            while time.time() < deadline:
+            while time.time() < detect_deadline:
                 info = page.evaluate(_DETECT_JS)
                 if info and not info.get("error"):
                     w, h = info.get("w", 0), info.get("h", 0)
@@ -1258,7 +1371,12 @@ class _BrowserSession:
                         else:
                             prev_key = key
                             stable = 0
-                time.sleep(0.3)
+                remaining = detect_deadline - time.time()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.3, remaining))
+            if _remaining_ms() <= 0:
+                return _timeout_result("detect_failed")
             if not info or info.get("error") or info.get("left", -1) < 0:
                 result.update(
                     {
@@ -1296,27 +1414,41 @@ class _BrowserSession:
                 return result
             sx = box["x"] + box["width"] / 2
             sy = box["y"] + box["height"] / 2
+            if _remaining_ms() <= 0:
+                return _timeout_result("drag")
             _approach(mouse, sx, sy)
             for _ in range(random.randint(3, 5)):
+                if _remaining_ms() <= 0:
+                    return _timeout_result("drag")
                 mouse.move(
                     sx + random.uniform(-1.5, 1.5),
                     sy + random.uniform(-1.5, 1.5),
                     steps=1,
                 )
-                time.sleep(random.uniform(0.12, 0.3))
+                _bounded_sleep(random.uniform(0.12, 0.3))
             mouse.move(sx, sy, steps=1)
-            time.sleep(random.uniform(0.1, 0.2))
+            _bounded_sleep(random.uniform(0.1, 0.2))
+            if _remaining_ms() <= 0:
+                return _timeout_result("drag")
             mouse.down()
-            time.sleep(random.uniform(0.08, 0.16))
+            _bounded_sleep(random.uniform(0.08, 0.16))
             last_t = 0.0
             for x, dy, t in _human_track(distance):
+                if _remaining_ms() <= 0:
+                    mouse.up()
+                    return _timeout_result("drag")
                 mouse.move(sx + x, sy + dy, steps=1)
                 dt = t - last_t
                 last_t = t
                 if dt > 0:
-                    time.sleep(dt)
-            time.sleep(random.uniform(0.08, 0.18))
+                    _bounded_sleep(dt)
+            if _remaining_ms() <= 0:
+                mouse.up()
+                return _timeout_result("drag")
+            _bounded_sleep(random.uniform(0.08, 0.18))
             mouse.up()
+            if _remaining_ms() <= 0:
+                return _timeout_result("drag")
 
             try:
                 box2 = page.locator(".geetest_slider_button").first.bounding_box()
@@ -1326,9 +1458,13 @@ class _BrowserSession:
                 pass
 
             result["stage"] = "wait_result"
+            result_timeout = _remaining_ms(8000)
+            if result_timeout <= 0:
+                return _timeout_result("wait_result")
             try:
                 page.wait_for_function(
-                    "window.__result !== null || window.__error !== null", timeout=8000
+                    "window.__result !== null || window.__error !== null",
+                    timeout=max(1, result_timeout),
                 )
             except Exception:
                 pass
@@ -1336,11 +1472,18 @@ class _BrowserSession:
             err = page.evaluate("window.__error")
             if cap and cap.get("geetest_validate"):
                 return _success_from_capture(result, cap, "slide", challenge)
+            if not err and _remaining_ms() <= 0:
+                return _timeout_result("wait_result")
             tip = ""
-            try:
-                tip = page.locator(".geetest_result_title").first.inner_text(timeout=1000)
-            except Exception:
-                pass
+            if not err:
+                try:
+                    tip = page.locator(".geetest_result_title").first.inner_text(
+                        timeout=max(1, _remaining_ms(1000))
+                    )
+                except Exception:
+                    pass
+                if not tip and _remaining_ms() <= 0:
+                    return _timeout_result("wait_result")
             result.update(
                 {
                     "stage": "verify_failed",
@@ -1446,10 +1589,7 @@ def solve_v3_with_playwright(
     if headless is None:
         headless = _env_flag("PLAYWRIGHT_HEADLESS", "1")
     if timeout_ms is None:
-        try:
-            timeout_ms = int(float(os.getenv("PLAYWRIGHT_TIMEOUT", "30")) * 1000)
-        except ValueError:
-            timeout_ms = 30000
+        timeout_ms = int(app_config.PLAYWRIGHT_TIMEOUT * 1000)
     if executable_path is None:
         executable_path = _find_chrome()
 

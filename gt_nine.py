@@ -38,7 +38,7 @@ def nine_answer(cells: Sequence[int]) -> str:
 class NineAwareClient:
     """调用 Playwright 统一求解，并记录 v3 题型/答案与失败阶段。"""
 
-    def __init__(self, *, click_solver=None, **_: object):
+    def __init__(self, *, click_solver=None):
         self._click_solver = click_solver
         self.pic_path = ""
         self.pic_type = ""

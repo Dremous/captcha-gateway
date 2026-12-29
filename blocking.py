@@ -1,8 +1,9 @@
 """有界阻塞任务池。
 
 求解器推理、求解器构建和 Playwright 兜底都是同步阻塞任务；如果直接使用
-asyncio 的默认线程池，请求超时后后台线程仍会继续运行并绕过 MAX_CONCURRENCY
-的资源上限。本模块提供固定大小线程池 + 每事件循环信号量：
+asyncio 的默认线程池，请求超时后后台线程仍会继续运行并绕过并发配额。
+本模块提供固定大小线程池 + 每事件循环信号量；当前仅 v3 使用，
+而 v3 受单个浏览器页面和系统级鼠标限制固定为 1 并发，因此默认池固定 1 worker：
 
 - 同时运行的阻塞任务不超过 max_workers，排队数量也受信号量限制；
 - 信号量挂在 concurrent.futures.Future 的完成回调上释放：
@@ -14,10 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import os
 import threading
 import weakref
 from typing import Any, Callable, TypeVar
+
+from config import V3_CONCURRENCY
 
 T = TypeVar("T")
 
@@ -77,14 +79,7 @@ class BlockingPool:
         self._executor.shutdown(wait=wait, cancel_futures=True)
 
 
-def _configured_workers() -> int:
-    try:
-        return max(1, int(os.getenv("MAX_CONCURRENCY", "2")))
-    except ValueError:
-        return 2
-
-
-_default_pool = BlockingPool(_configured_workers())
+_default_pool = BlockingPool(V3_CONCURRENCY, thread_name_prefix="captcha-v3-blocking")
 
 
 async def run_blocking(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:

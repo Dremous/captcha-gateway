@@ -47,8 +47,8 @@ services:
       # 打码记录和错误日志最多保留条数；0 = 不限制
       LOG_MAX_ROWS: "${LOG_MAX_ROWS:-20000}"
 
-      # 同时识别的最大并发数
-      MAX_CONCURRENCY: "${MAX_CONCURRENCY:-2}"
+      # v4 并发上限；v3 固定 1 并发（单浏览器页面/系统鼠标），旧 MAX_CONCURRENCY 仅作兼容回退
+      V4_MAX_CONCURRENCY: "${V4_MAX_CONCURRENCY:-2}"
       # 并发已满时的排队等待秒数；0 = 不排队
       QUEUE_TIMEOUT: "${QUEUE_TIMEOUT:-10}"
       # 单次识别超时（秒），需小于客户端超时
@@ -61,6 +61,10 @@ services:
       AUTH_FAIL_MAX: "${AUTH_FAIL_MAX:-60}"
       # 无效 API Key 限流统计窗口（秒）
       AUTH_FAIL_WINDOW: "${AUTH_FAIL_WINDOW:-60}"
+      # 已鉴权非法参数限流次数；0 = 关闭
+      INVALID_PARAM_MAX: "${INVALID_PARAM_MAX:-60}"
+      # 已鉴权非法参数限流统计窗口（秒）
+      INVALID_PARAM_WINDOW: "${INVALID_PARAM_WINDOW:-60}"
     volumes:
       - captcha-data:/app/data
       - ./captures:/app/captures

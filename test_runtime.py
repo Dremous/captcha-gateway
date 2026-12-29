@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import queue
 import sys
 import tempfile
 import threading
@@ -507,6 +508,10 @@ def test_async_logging():
 
 
 def test_slide_browser_helpers():
+    check(
+        "浏览器超时阶段映射为 timeout",
+        slide_browser.map_result_stage("timeout") == ("timeout", False),
+    )
     check(
         "缺口检测在全画布范围做轮廓掩码匹配",
         "geetest_canvas_slice" in slide_browser._DETECT_JS
@@ -1163,6 +1168,188 @@ async def test_non_ascii_admin_password():
         admin._login_limiter.clear(ip)
 
 
+async def test_invalid_param_rate_limit():
+    ip = "198.51.100.77"
+    headers = {"X-API-Key": "runtime-test-key"}
+    old_max = m.INVALID_PARAM_MAX
+    m.INVALID_PARAM_MAX = 2
+    m._invalid_param_limiter.clear(ip)
+    try:
+        async with client_for(ip) as caller:
+            codes = []
+            rids = []
+            retry_after = None
+            for idx in range(3):
+                r = await caller.get(
+                    "/solve",
+                    params={"version": "3", "gt": "g"},
+                    headers=headers,
+                )
+                j = r.json()
+                codes.append(j.get("code"))
+                rids.append(j.get("request_id"))
+                if idx == 2:
+                    retry_after = r.headers.get("retry-after")
+        storage.flush_pending()
+        items = storage.list_requests(limit=200)["items"]
+        logged_ids = {x.get("request_id") for x in items}
+        check(
+            "已鉴权非法参数超限返回 42901 且不写日志",
+            codes == [40001, 40001, 42901]
+            and bool(retry_after)
+            and rids[0] in logged_ids
+            and rids[1] in logged_ids
+            and rids[2] not in logged_ids,
+            f"codes={codes} rids={rids} retry={retry_after}",
+        )
+    finally:
+        m.INVALID_PARAM_MAX = old_max
+        m._invalid_param_limiter.clear(ip)
+
+
+async def test_v3_v4_independent_concurrency():
+    headers = {"X-API-Key": "runtime-test-key"}
+    orig_v3, orig_v4, orig_mock = m.solve_v3, m.solve_v4, m.MOCK_MODE
+    v3_started = asyncio.Event()
+    release_v3 = asyncio.Event()
+
+    async def fake_v3(gt, challenge, rid=""):
+        v3_started.set()
+        await release_v3.wait()
+        return {"challenge": challenge, "validate": "v3-independent-ok"}
+
+    async def fake_v4(captcha_id, risk_type, user_info):
+        return {
+            "captcha_id": captcha_id,
+            "lot_number": "ln",
+            "captcha_output": "co",
+            "pass_token": "pt",
+            "gen_time": "1",
+        }
+
+    m.solve_v3 = fake_v3
+    m.solve_v4 = fake_v4
+    m.MOCK_MODE = 1
+    try:
+        async with client_for("198.51.100.78") as caller:
+            v3_task = asyncio.create_task(
+                caller.get(
+                    "/solve",
+                    params={"gt": "g", "challenge": "v3-ch"},
+                    headers=headers,
+                )
+            )
+            await asyncio.wait_for(v3_started.wait(), timeout=1.0)
+            r4 = await asyncio.wait_for(
+                caller.get(
+                    "/solve",
+                    params={"version": "4", "captcha_id": "v4-cid"},
+                    headers=headers,
+                ),
+                timeout=1.0,
+            )
+            v4_ok = r4.json().get("code") == 0 and not v3_task.done()
+            release_v3.set()
+            r3 = await asyncio.wait_for(v3_task, timeout=1.0)
+            check(
+                "v3 占用配额时 v4 可独立完成，不被 v3 饿死",
+                v4_ok and r3.json().get("code") == 0,
+                f"v4={r4.text} v3={r3.text}",
+            )
+    finally:
+        release_v3.set()
+        m.solve_v3, m.solve_v4, m.MOCK_MODE = orig_v3, orig_v4, orig_mock
+
+
+async def test_v3_timeout_holds_slot():
+    headers = {"X-API-Key": "runtime-test-key"}
+    orig_v3, orig_mock = m.solve_v3, m.MOCK_MODE
+    orig_solve_timeout, orig_queue_timeout = m.SOLVE_TIMEOUT, m.QUEUE_TIMEOUT
+
+    async def slow_v3(gt, challenge, rid=""):
+        await asyncio.sleep(0.7)
+        return {"challenge": challenge, "validate": "late-ok"}
+
+    async def fast_v3(gt, challenge, rid=""):
+        return {"challenge": challenge, "validate": "fast-ok"}
+
+    m.solve_v3 = slow_v3
+    m.MOCK_MODE = False
+    m.SOLVE_TIMEOUT = 0.15
+    m.QUEUE_TIMEOUT = 0.15
+    try:
+        async with client_for("198.51.100.79") as caller:
+            r1 = await caller.get(
+                "/solve",
+                params={"gt": "g", "challenge": "slow-ch"},
+                headers=headers,
+            )
+            r2 = await caller.get(
+                "/solve",
+                params={"gt": "g", "challenge": "queued-ch"},
+                headers=headers,
+            )
+            first_timeout = (
+                r1.status_code == 504 and r1.json().get("code") == 50001
+            )
+            second_busy = (
+                r2.status_code == 503 and r2.json().get("code") == 50302
+            )
+            await asyncio.sleep(0.8)
+            m.solve_v3 = fast_v3
+            r3 = await caller.get(
+                "/solve",
+                params={"gt": "g", "challenge": "after-release"},
+                headers=headers,
+            )
+            check(
+                "v3 超时后配额保留到后台任务结束，后续请求不会堆积",
+                first_timeout
+                and second_busy
+                and r3.status_code == 200
+                and r3.json().get("code") == 0,
+                f"r1={r1.text} r2={r2.text} r3={r3.text}",
+            )
+    finally:
+        m.solve_v3, m.MOCK_MODE = orig_v3, orig_mock
+        m.SOLVE_TIMEOUT, m.QUEUE_TIMEOUT = orig_solve_timeout, orig_queue_timeout
+
+
+def test_log_queue_full_drops():
+    orig_queue = storage._log_queue
+    orig_thread = storage._log_writer_thread
+    orig_write = storage._write_records_sync
+    full_queue: queue.Queue = queue.Queue(maxsize=1)
+    full_queue.put_nowait({"sentinel": True})
+    sync_calls = []
+    before = storage.log_queue_dropped_count()
+    storage._log_queue = full_queue
+    storage._log_writer_thread = threading.current_thread()
+    storage._write_records_sync = lambda records: sync_calls.append(records)
+    try:
+        storage.record_request(
+            request_id="drop-queue-test",
+            key_id=None,
+            key_name="test",
+            version="3",
+            code=0,
+            http_status=200,
+            success=True,
+            latency_ms=1.0,
+            ip="198.51.100.80",
+            attempted=True,
+        )
+    finally:
+        storage._log_queue = orig_queue
+        storage._log_writer_thread = orig_thread
+        storage._write_records_sync = orig_write
+    check(
+        "日志队列满时丢弃并计数，不在事件循环同步写 SQLite",
+        storage.log_queue_dropped_count() == before + 1 and not sync_calls,
+        f"before={before} after={storage.log_queue_dropped_count()} sync={sync_calls}",
+    )
+
+
 async def run():
     test_rate_limiter()
     test_settings_cache()
@@ -1173,9 +1360,13 @@ async def run():
     test_slide_browser_helpers()
     test_playwright_browser_reuse()
     test_async_logging()
+    test_log_queue_full_drops()
     await test_blocking_pool()
     await test_admin_db_offload()
     await test_api_integration()
+    await test_invalid_param_rate_limit()
+    await test_v3_v4_independent_concurrency()
+    await test_v3_timeout_holds_slot()
     await test_error_sanitization()
     await test_non_ascii_admin_password()
     storage.flush_pending()

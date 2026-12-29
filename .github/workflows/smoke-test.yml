@@ -25,6 +25,8 @@ jobs:
         run: pip install fastapi uvicorn httpx numpy pillow opencv-python-headless gtlv
       - name: Run protocol smoke test (mock mode)
         run: python smoke_test.py
+      - name: Run config validation test
+        run: python test_config.py
       - name: Run WebUI admin API test
         run: python test_admin.py
       - name: Run auth bypass test

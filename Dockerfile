@@ -21,7 +21,7 @@ RUN apt-get update && \
     pip install --no-cache-dir playwright && \
     playwright install --with-deps chromium
 
-COPY main.py blocking.py grid_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py storage.py rate_limit.py labels.txt v4_phrase_lexicon.txt ./
+COPY main.py blocking.py config.py grid_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py storage.py rate_limit.py labels.txt v4_phrase_lexicon.txt ./
 COPY --from=webui-build /webui/dist ./webui_dist
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），
@@ -34,9 +34,10 @@ RUN python grid_solver.py --prepare \
 COPY docker-entrypoint.sh ./
 RUN chmod +x /app/docker-entrypoint.sh && mkdir -p /app/data /app/model-cache
 
-ENV MAX_CONCURRENCY=2 \
+ENV V4_MAX_CONCURRENCY=2 \
     QUEUE_TIMEOUT=10 \
     SOLVE_TIMEOUT=100 \
+    PLAYWRIGHT_TIMEOUT=30 \
     RETRY_AFTER=5 \
     RATE_LIMIT_RPM=0 \
     GRID_SOLVER_ENABLED=1 \
@@ -55,4 +56,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD python -c "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
+# 当前仅支持单进程单副本，必须保持单 worker（不要添加 --workers）
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

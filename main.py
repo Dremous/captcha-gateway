@@ -36,20 +36,25 @@ from landing import render_landing
 from errors import SolveFailure
 from rate_limit import SlidingWindowLimiter
 import access
+import config
 import public
 import storage
 
 # ---------------- 配置 ----------------
 API_KEY = os.getenv("API_KEY", "")                      # 为空则不校验 X-API-Key
-MAX_CONCURRENCY = int(os.getenv("MAX_CONCURRENCY", "2"))
-QUEUE_TIMEOUT = float(os.getenv("QUEUE_TIMEOUT", "10"))  # 排队等待秒数；0 = 不排队
-SOLVE_TIMEOUT = float(os.getenv("SOLVE_TIMEOUT", "100")) # 单次识别预算，需 < 客户端 120s
-RETRY_AFTER = int(os.getenv("RETRY_AFTER", "5"))
-RATE_LIMIT_RPM = int(os.getenv("RATE_LIMIT_RPM", "0"))   # 每来源每分钟请求上限；0 = 关闭
-AUTH_FAIL_MAX = max(0, int(os.getenv("AUTH_FAIL_MAX", "60")))       # 每来源时间窗内最多无效 Key 次数；0 = 关闭
-AUTH_FAIL_WINDOW = max(1, int(os.getenv("AUTH_FAIL_WINDOW", "60")))  # 无效 Key 统计窗口（秒）
+V3_CONCURRENCY = config.V3_CONCURRENCY
+V4_MAX_CONCURRENCY = config.V4_MAX_CONCURRENCY
+MAX_CONCURRENCY = V4_MAX_CONCURRENCY  # 兼容旧代码/文档中的名称
+QUEUE_TIMEOUT = config.QUEUE_TIMEOUT                    # 排队等待秒数；0 = 不排队
+SOLVE_TIMEOUT = config.SOLVE_TIMEOUT                    # 单次识别预算，需 < 客户端 120s
+RETRY_AFTER = config.RETRY_AFTER
+RATE_LIMIT_RPM = config.RATE_LIMIT_RPM                  # 每来源每分钟请求上限；0 = 关闭
+AUTH_FAIL_MAX = config.AUTH_FAIL_MAX                    # 每来源时间窗内最多无效 Key 次数；0 = 关闭
+AUTH_FAIL_WINDOW = config.AUTH_FAIL_WINDOW              # 无效 Key 统计窗口（秒）
+INVALID_PARAM_MAX = config.INVALID_PARAM_MAX            # 已鉴权非法参数次数；0 = 关闭
+INVALID_PARAM_WINDOW = config.INVALID_PARAM_WINDOW
 MOCK_MODE = os.getenv("MOCK_MODE", "0") == "1"
-MOCK_DELAY = float(os.getenv("MOCK_DELAY", "0"))
+MOCK_DELAY = config.MOCK_DELAY
 CAPTURE_DIR = os.getenv("CAPTURE_DIR", "").strip()        # 临时调试：保存 v3 验证码样本；留空关闭
 
 # 九宫格图片点选求解器（v3 新题型）；未启用或模型缺失时回退 gtlv 经典点选
@@ -102,9 +107,13 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="captcha-gateway", lifespan=_lifespan)
-_semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
+# v3 固定 1 并发（单浏览器页面 + 系统级鼠标）；v4 使用独立配额，避免 v3 排队占满信号量饿死 v4。
+_v3_semaphore = asyncio.Semaphore(V3_CONCURRENCY)
+_v4_semaphore = asyncio.Semaphore(V4_MAX_CONCURRENCY)
 _rate_limiter = SlidingWindowLimiter(60, max_keys=4096)
 _auth_fail_limiter = SlidingWindowLimiter(AUTH_FAIL_WINDOW, max_keys=2048)
+_invalid_param_limiter = SlidingWindowLimiter(INVALID_PARAM_WINDOW, max_keys=2048)
+_background_v3_tasks: set[asyncio.Task] = set()
 _GEETEST_V4_CLASS = None
 _GRID_SOLVER = None
 _GRID_SOLVER_LOCK = threading.Lock()
@@ -351,9 +360,7 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
     click_solver = await run_blocking(_build_click_solver, capture_dir)
     client = None
     try:
-        async with NineAwareClient(
-            max_attempts=3, click_solver=click_solver
-        ) as client:
+        async with NineAwareClient(click_solver=click_solver) as client:
             result = await client.solve(gt, challenge)
     except Exception as exc:
         if isinstance(exc, SolveFailure):
@@ -517,6 +524,36 @@ def _is_v4_nine_model_unavailable(exc: BaseException) -> bool:
     )
 
 
+_V4_VERIFY_RE = re.compile(
+    r"(?:\bverify\b|\bverification\b|\bverify[_ ]?fail\b|验证失败|校验失败)",
+    re.IGNORECASE,
+)
+_V4_LOAD_RE = re.compile(
+    r"(?:\bload(?:ing)?\b|\bconnect(?:ion)?\b|\btimeout\b|\btimed out\b|"
+    r"\bdownload\b|\bnetwork\b|\bfetch\b|加载失败|连接失败|超时|下载失败)",
+    re.IGNORECASE,
+)
+
+
+def _classify_v4_error(exc: Exception) -> tuple[str, bool]:
+    """把 v4 异常归类为 error_stage，供诊断字段使用。"""
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return "timeout", False
+    name = type(exc).__name__.lower()
+    text = str(exc)
+    if "timeout" in name or "timedout" in name:
+        return "timeout", False
+    if "verify" in name or "validation" in name:
+        return "verify", "verify" in name
+    if _V4_VERIFY_RE.search(text):
+        return "verify", "verify" in text.lower()
+    if "load" in name or "connect" in name or _V4_LOAD_RE.search(text):
+        return "load", False
+    if "fail" in name or "fail" in text.lower():
+        return "verify", "verify" in text.lower()
+    return "unknown", False
+
+
 async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None) -> dict:
     if MOCK_MODE:
         await asyncio.sleep(MOCK_DELAY)
@@ -555,7 +592,6 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
     try:
         sec = await kernel.resolve(retry=3)
     except Exception as exc:
-        name = type(exc).__name__.lower()
         text = str(exc).lower()
         if risk_name == "nine" and _is_v4_nine_model_unavailable(exc):
             raise SolveFailure(
@@ -574,14 +610,7 @@ async def solve_v4(captcha_id: str, risk_type: str | None, user_info: str | None
                 challenge_expired=False,
                 solver="wulu",
             ) from exc
-        if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
-            stage, expired = "timeout", False
-        elif "verify" in name or "verify" in text or "fail" in text:
-            stage, expired = "verify", "verify" in name
-        elif "load" in name or "load" in text or "connect" in text or "timeout" in text:
-            stage, expired = "load", False
-        else:
-            stage, expired = "unknown", False
+        stage, expired = _classify_v4_error(exc)
         raise SolveFailure(
             str(exc),
             stage=stage,
@@ -629,6 +658,25 @@ def record_auth_failure(source: str) -> None:
     if AUTH_FAIL_MAX <= 0:
         return
     _auth_fail_limiter.record(source)
+
+
+def invalid_param_limited(source: str) -> int | None:
+    """已鉴权但参数非法的请求限流；超限时不记录并返回 Retry-After 秒数。"""
+    if INVALID_PARAM_MAX <= 0:
+        return None
+    return _invalid_param_limiter.consume(source, INVALID_PARAM_MAX)
+
+
+def _track_background_v3_task(task: asyncio.Task) -> None:
+    """保存超时后仍在后台收尾的 v3 任务引用，并吞掉晚到异常避免告警。"""
+    _background_v3_tasks.add(task)
+
+    def _done(done: asyncio.Task) -> None:
+        _background_v3_tasks.discard(done)
+        if not done.cancelled():
+            done.exception()
+
+    task.add_done_callback(_done)
 
 
 # ---------------- 管理后台路由与前端静态资源 ----------------
@@ -846,12 +894,31 @@ async def solve(request: Request):
         log.warning("[%s] 鉴权失败 ip=%s", rid, client_ip)
         return finish(40101, "invalid api key", http_status=401, error="invalid api key")
 
+    def invalid_param(
+        code: int,
+        message: str,
+        *,
+        version: str,
+        error: str | None = None,
+    ) -> JSONResponse:
+        retry_invalid = invalid_param_limited(client_ip)
+        if retry_invalid is not None:
+            log.warning("[%s] 非法参数请求过多，已临时限流 ip=%s", rid, client_ip)
+            # 超限后直接返回，不写数据库，避免已鉴权请求用非法参数刷日志
+            return envelope(
+                42901,
+                "too many invalid requests",
+                rid,
+                http_status=429,
+                retry_after=retry_invalid,
+            )
+        return finish(code, message, http_status=400, version=version, error=error or message)
+
     version = q.get("version", "3")  # 旧版客户端不发送 version，缺省按 3 处理
     if version not in ("3", "4"):
-        return finish(
+        return invalid_param(
             40002,
             f"unsupported version {version}",
-            http_status=400,
             version=version,
             error=f"unsupported version {version}",
         )
@@ -859,12 +926,14 @@ async def solve(request: Request):
     if version == "3":
         gt, challenge = q.get("gt"), q.get("challenge")
         if not gt or not challenge:
-            return finish(40001, "missing gt or challenge", http_status=400, version=version)
+            return invalid_param(
+                40001, "missing gt or challenge", version=version
+            )
         task = lambda: solve_v3(gt, challenge, rid)
     else:
         captcha_id = q.get("captcha_id")
         if not captcha_id:
-            return finish(40001, "missing captcha_id", http_status=400, version=version)
+            return invalid_param(40001, "missing captcha_id", version=version)
         # 空字符串等同未发送；有值时原样透传，不做 any 处理（risk_type 可能是带签名的串）
         task = lambda: solve_v4(captcha_id, q.get("risk_type") or None, q.get("user_info") or None)
 
@@ -874,21 +943,38 @@ async def solve(request: Request):
         log.warning("[%s] 触发限流 ip=%s", rid, client_ip)
         return finish(42901, "rate limited", http_status=429, retry_after=retry, version=version)
 
-    # 排队 / 并发控制：还没开始识别就拒绝时，才返回 42901/50301/50302 让客户端等待重试
+    # 排队 / 并发控制：v3 与 v4 使用独立配额，避免 v3 排队占满后饿死 v4
+    semaphore = _v3_semaphore if version == "3" else _v4_semaphore
     if QUEUE_TIMEOUT <= 0:
-        if _semaphore.locked():
+        if semaphore.locked():
             return finish(50301, "service busy", http_status=503, version=version)
-        await _semaphore.acquire()
+        await semaphore.acquire()
     else:
         try:
-            await asyncio.wait_for(_semaphore.acquire(), timeout=QUEUE_TIMEOUT)
+            await asyncio.wait_for(semaphore.acquire(), timeout=QUEUE_TIMEOUT)
         except asyncio.TimeoutError:
             return finish(50302, "queue timeout", http_status=503, version=version)
 
     log.info("[%s] 开始识别 version=%s ip=%s", rid, version, client_ip)
     attempted = True
+    release_here = True
     try:
-        data = await asyncio.wait_for(task(), timeout=SOLVE_TIMEOUT)
+        if version == "3" and not MOCK_MODE:
+            async def _run_v3_holding_slot():
+                try:
+                    return await solve_v3(gt, challenge, rid)
+                finally:
+                    # 名额必须等底层浏览器 future 真正结束后才释放
+                    semaphore.release()
+
+            worker_task = asyncio.create_task(_run_v3_holding_slot())
+            release_here = False
+            _track_background_v3_task(worker_task)
+            data = await asyncio.wait_for(
+                asyncio.shield(worker_task), timeout=SOLVE_TIMEOUT
+            )
+        else:
+            data = await asyncio.wait_for(task(), timeout=SOLVE_TIMEOUT)
     except asyncio.TimeoutError:
         log.error("[%s] 识别超时", rid)
         meta = {
@@ -925,7 +1011,8 @@ async def solve(request: Request):
             meta=meta,
         )
     finally:
-        _semaphore.release()
+        if release_here:
+            semaphore.release()
 
     log.info("[%s] 识别成功 version=%s", rid, version)
     return finish(0, "ok", data, version=version)

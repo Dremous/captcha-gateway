@@ -58,7 +58,7 @@ async def case_direct_pass():
     slide_browser.solve_v3_with_playwright = fake_direct
     try:
         solver = RecordingSolver()
-        async with NineAwareClient(click_solver=solver, max_attempts=1, verify_delay=0) as client:
+        async with NineAwareClient(click_solver=solver) as client:
             result = await client.solve("gt-b", "ch-b")
         check(
             "浏览器直通返回 validate 且不调用点选求解器",
@@ -92,7 +92,7 @@ async def case_slide_playwright():
             }
 
         slide_browser.solve_v3_with_playwright = fake_pw_ok
-        async with NineAwareClient(click_solver=object(), max_attempts=1, verify_delay=0) as client:
+        async with NineAwareClient(click_solver=object()) as client:
             result = await client.solve("gt-abc", "challenge-4b")
             solver_label = client.last_solver
             slide_summary = client.last_slide_result
@@ -126,7 +126,7 @@ async def case_slide_playwright():
             "mouse_backend": "xdotool",
             "detect": {"matchScore": 0.998},
         }
-        async with NineAwareClient(click_solver=object(), max_attempts=1, verify_delay=0) as client:
+        async with NineAwareClient(click_solver=object()) as client:
             raised = None
             try:
                 await client.solve("gt-abc", "challenge-4c")
@@ -165,7 +165,7 @@ async def case_browser_nine_and_space():
             "coords": [[34.0, 123.0], [204.0, 123.0]],
             "grid_indices": [0, 4],
         }
-        async with NineAwareClient(click_solver=RecordingSolver(), max_attempts=1, verify_delay=0) as client:
+        async with NineAwareClient(click_solver=RecordingSolver()) as client:
             result = await client.solve("gt-n", "ch-n")
             pic_type = client.pic_type
             pic_path = client.pic_path
@@ -185,7 +185,7 @@ async def case_browser_nine_and_space():
             "captcha_type": "space",
             "error": "unsupported space",
         }
-        async with NineAwareClient(click_solver=RecordingSolver(), max_attempts=1, verify_delay=0) as client:
+        async with NineAwareClient(click_solver=RecordingSolver()) as client:
             raised = None
             try:
                 await client.solve("gt-s", "ch-s")
@@ -417,7 +417,7 @@ async def case_browser_nine_click():
             fail_out
         )
         async with NineAwareClient(
-            click_solver=RecordingSolver(), max_attempts=1, verify_delay=0
+            click_solver=RecordingSolver()
         ) as client:
             raised = None
             try:

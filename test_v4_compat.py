@@ -242,6 +242,15 @@ async def run():
             )
             detail = f"{exc!r} stage={exc.stage} solver={exc.solver}"
         check("icon 未知方向资源 MD5 分类为上游资源缺失", ok, detail)
+
+        for label, exc_obj, want_stage in (
+            ("failed to load 归为 load", RuntimeError("failed to load model"), "load"),
+            ("verify failed 归为 verify", RuntimeError("verify failed"), "verify"),
+            ("超时异常归为 timeout", TimeoutError("slow"), "timeout"),
+            ("未知异常归为 unknown", RuntimeError("something odd"), "unknown"),
+        ):
+            got_stage, _expired = m._classify_v4_error(exc_obj)
+            check(f"v4 错误分类：{label}", got_stage == want_stage, f"{got_stage} != {want_stage}")
     finally:
         m._geetest_v4_class, m.MOCK_MODE = orig_cls, orig_mock
 

@@ -129,6 +129,10 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 - 管理后台：`http://<服务器IP>:8000/admin`
 - 打码接口：`http://<服务器IP>:8000/solve`
 
+### 部署约束
+
+当前版本仅支持**单进程单副本**运行：不要为 uvicorn 添加 `--workers`，也不要直接部署多个容器副本。管理后台会话、限流器、Key/设置缓存、九宫格/v4 单例和 Playwright 浏览器会话都保存在进程内，SQLite 也不适合多进程并发写入；多进程会导致登录随机失效、限流不共享、后台配置在其他进程不生效。
+
 ### 手动运行与开发
 
 前端为 React 18 + Vite，构建产物由 FastAPI 直接托管：
@@ -356,9 +360,9 @@ X-API-Key: <你的Key>
 | `DATA_DIR` | 项目目录下 `data`（镜像内 `/app/data`） | SQLite 数据目录 |
 | `DB_PATH` | `<DATA_DIR>/captcha-gateway.db` | 数据库文件路径，设置后覆盖默认值 |
 | `WEBUI_DIST` | 项目目录下 `webui_dist`（镜像内 `/app/webui_dist`） | 管理后台前端构建产物目录 |
-| `MAX_CONCURRENCY` | `2` | 同时识别的最大请求数 |
-| `QUEUE_TIMEOUT` | `10` | 并发满时排队秒数，超时返回 `50302`；`0` 表示不排队，直接返回 `50301` |
-| `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须小于客户端 120 秒超时 |
+| `V4_MAX_CONCURRENCY` | `2` | v4 并发上限；未设置时兼容读取旧变量 `MAX_CONCURRENCY`。v3 固定 1 并发（单浏览器页面 + 系统级鼠标），总并发约为 `1 + V4_MAX_CONCURRENCY` |
+| `QUEUE_TIMEOUT` | `10` | 对应版本配额满时排队秒数，超时返回 `50302`；`0` 表示不排队，直接返回 `50301` |
+| `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须大于 0 且小于客户端 120 秒超时 |
 | `RETRY_AFTER` | `5` | `42901` / `50301` / `50302` 响应的 `Retry-After`（秒） |
 
 </details>
@@ -380,13 +384,15 @@ X-API-Key: <你的Key>
 </details>
 
 <details>
-<summary><b>限流与日志</b>（5 项）</summary>
+<summary><b>限流与日志</b>（7 项）</summary>
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `RATE_LIMIT_RPM` | `0` | 每来源 IP 每分钟请求上限，超出返回 `42901`；`0` 关闭 |
 | `AUTH_FAIL_MAX` | `60` | 同一来源 IP 在时间窗内允许的无效 API Key 次数，超出返回 `42901` 且不写日志；`0` 关闭 |
 | `AUTH_FAIL_WINDOW` | `60` | 无效 API Key 限流统计窗口（秒） |
+| `INVALID_PARAM_MAX` | `60` | 同一来源 IP 在时间窗内允许的已鉴权非法参数请求次数，超出返回 `42901` 且不写日志；`0` 关闭 |
+| `INVALID_PARAM_WINDOW` | `60` | 已鉴权非法参数请求限流统计窗口（秒） |
 | `LOG_RETENTION_DAYS` | `30` | 打码记录保留天数，`0` 表示不按时间清理 |
 | `LOG_MAX_ROWS` | `20000` | 打码记录最大保留条数，`0` 表示不限制 |
 
@@ -415,7 +421,7 @@ X-API-Key: <你的Key>
 | --- | --- | --- |
 | `PLAYWRIGHT_MOUSE_BACKEND` | `auto` | 鼠标输入后端：`auto` 在镜像内自动启用 `Xvfb + xdotool` 系统级鼠标；`xdotool` 强制启用；`cdp` 使用 Playwright/CDP 合成鼠标（无 Xvfb 环境会自动回退 `cdp`） |
 | `PLAYWRIGHT_HEADLESS` | `1` | `cdp` 模式下是否无头运行；系统级 `xdotool` 模式会忽略该值并在 Xvfb 中有头运行，需无头时请同时设置 `PLAYWRIGHT_MOUSE_BACKEND=cdp` |
-| `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 单次求解超时（秒） |
+| `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 单次浏览器求解总预算（秒），各步骤共享该预算，不是单步超时 |
 | `PLAYWRIGHT_CHROMIUM_PATH` | 空 | 自定义 Chromium/Chrome 可执行文件路径；留空自动探测 |
 | `PLAYWRIGHT_LOADER_JS` | `https://static.geetest.com/static/js/gt.0.4.9.js` | 浏览器求解加载的极验加载器 JS 地址 |
 | `PLAYWRIGHT_CORE_JS` | `https://static.geetest.com/static/js/geetest.6.0.9.js` | 浏览器求解加载的极验核心 JS 地址 |
@@ -474,7 +480,7 @@ python test_icon_click.py
 python test_health_stage.py
 python test_runtime.py
 
-# v4 内核参数兼容与 phrase/icon 兜底回归
+# v4 内核参数兼容与 phrase/icon 兜底回归（升级 wulu-geetest-bypass 前必须运行）
 pip install wulu-geetest-bypass wulu-geetest-bypass-phrase wulu-geetest-bypass-word wulu-geetest-bypass-icon
 python test_v4_compat.py
 python test_v4_solvers.py
@@ -574,6 +580,7 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 - 无头 CDP 模式按实际 Chromium 主版本生成普通 UA，避免旧无头 UA、自动化启动标记和过度指纹伪装触发异常流程
 - 求解结果包含 `mouse_backend` 字段（`xdotool` 或 `cdp`），便于确认真实请求使用的鼠标后端
 - 首次触发时启动 Chromium 并常驻复用，每次只新建/关闭独立 context 与 page；浏览器断开或操作异常时自动重启
+- 同一时间仅运行 1 个 v3 浏览器求解任务；`PLAYWRIGHT_TIMEOUT` 为整体预算，`SOLVE_TIMEOUT` 超时后 v3 配额会保留到底层浏览器任务结束，避免后续请求继续堆积
 - 内置滑块缺口检测详情（`detect`）与拖动位移自检（`slider_moved`），点选返回 `pic_type`/`coords`，便于区分识别错误和行为校验失败；同一 challenge 失败后不重试，交由调用方重新获取 challenge
 - `PLAYWRIGHT_LOADER_JS`、`PLAYWRIGHT_CORE_JS`、`PLAYWRIGHT_API_SERVER` 可配置；极验 JS 地址和 `api_server` 与具体站点相关，接入前请用真实页面验证
 - Playwright 失败时 `/solve` 返回 `50001`，`error_stage`、`captcha_type`（`slide`/`click`/`nine`）、`challenge_expired`、`solver=playwright` 会标明失败阶段，不再回退旧 gtlv 协议流程
@@ -586,7 +593,7 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 - v4 的 `canvas` / `pencil` / `space` 当前不支持，请求会直接返回 `error_stage=unsupported`。
 - v4 `nine` 需要自行提供可用模型：配置 `WULU_NINE_MODEL_PATH`，或提供有权限的 `HF_TOKEN`，否则会在 `load` 阶段返回 `50001`。
 - v3 `nine` 九宫格真实触发依赖具体业务入口，且识别准确率仍受样本影响；失败时按 `50001` 处理并重新获取验证码。
-- 单机内存有限时请调低 `MAX_CONCURRENCY`。
+- 单机内存有限时请调低 `V4_MAX_CONCURRENCY`；v3 受单浏览器页面和系统级鼠标限制，并发固定为 1。
 
 ---
 

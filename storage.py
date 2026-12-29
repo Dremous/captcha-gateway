@@ -40,6 +40,31 @@ _LOG_STOP = object()
 _log_queue: queue.Queue | None = None
 _log_writer_thread: threading.Thread | None = None
 _log_writer_lock = threading.Lock()
+_LOG_DROPPED_COUNT = 0
+_LOG_DROPPED_LOCK = threading.Lock()
+_LOG_LAST_DROP_WARN = 0.0
+
+
+def log_queue_dropped_count() -> int:
+    """返回因队列满而丢弃的请求日志条数。"""
+    with _LOG_DROPPED_LOCK:
+        return _LOG_DROPPED_COUNT
+
+
+def _record_log_dropped() -> None:
+    global _LOG_DROPPED_COUNT, _LOG_LAST_DROP_WARN
+    now = time.monotonic()
+    with _LOG_DROPPED_LOCK:
+        _LOG_DROPPED_COUNT += 1
+        dropped = _LOG_DROPPED_COUNT
+        should_warn = now - _LOG_LAST_DROP_WARN >= 10.0
+        if should_warn:
+            _LOG_LAST_DROP_WARN = now
+    if should_warn:
+        log.warning(
+            "请求日志队列已满，丢弃记录 dropped_total=%d（不阻塞事件循环）",
+            dropped,
+        )
 
 
 def _connect() -> sqlite3.Connection:
@@ -556,8 +581,8 @@ def record_request(
     try:
         q.put_nowait(record)
     except queue.Full:
-        log.warning("请求日志队列已满，改为同步写入")
-        _write_records_sync([record])
+        # 过载时绝不回退到事件循环同步写 SQLite，直接丢弃并计数
+        _record_log_dropped()
 
 
 def _today_start() -> float:
