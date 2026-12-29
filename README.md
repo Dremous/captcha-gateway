@@ -400,7 +400,7 @@ X-API-Key: <你的Key>
 | `GRID_SOLVER_ENABLED` | `1` | `0` 关闭九宫格求解器，v3 点选不使用本地九宫格识别，直接由经典点选求解器处理 |
 | `GRID_MODEL_DIR` | `/app/models/clip-vit-base-patch32` | 九宫格 ONNX 模型与文本向量缓存目录；默认使用镜像内置模型，无需挂载或设置。仅手动覆盖该变量时才需确保目录可用，入口脚本会从镜像内置目录复制初始模型 |
 | `GRID_SCORE_METHOD` | `dot` | 打分方式：`dot`（标签分布点积，推荐）、`hist`（直方图交集）、`direct`（图像向量直接相似度） |
-| `GRID_SCORE_TEMPERATURE` | `150` | softmax 温度；默认按 22 张评测样本校准为 150 |
+| `GRID_SCORE_TEMPERATURE` | `150` | softmax 温度；默认 150，基于内置九宫格评测样本校准 |
 | `GRID_SCORE_THRESHOLD_MODE` | `absolute` | 选格阈值模式：`absolute`（绝对分数，默认校准值）或 `relative_max`（最高分相对比例） |
 | `GRID_SCORE_THRESHOLD` | `0.003` | 阈值；`absolute` 下为绝对分数，`relative_max` 下为最高分比例 |
 | `GRID_MAX_MATCHES` | `5` | 单张九宫格最多点击格数（兼容最多 5 个正确答案）；阈值筛不出时至少点最高分 1 格 |
@@ -510,7 +510,7 @@ curl -H "X-API-Key: test" \
 
 ### 4. 九宫格求解器离线评测
 
-`tests/grid_samples/` 内置 22 张真实 3×3 九宫格验证码样本（56 个正确格子），可在 Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
+`tests/grid_samples/` 内置 38 张真实 3×3 九宫格验证码样本（100 个正确格子），可在 Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
 
 ```bash
 pip install -r requirements.txt
@@ -518,7 +518,7 @@ python eval_grid.py \
   --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
 ```
 
-当前默认组合（`dot` + 温度 150 + `absolute` 0.003 + 最多 5 格）在这批 22 张样本上精确匹配 18/22、F1 0.926、平均点击 2.36（标注平均 2.55）；旧默认（温度 100 + `relative_max` 0.25）为 15/22、F1 0.879、平均点击 2.73。脚本还会输出绝对/相对/gap 选格规则校准、逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。样本量较小且包含失败捕获样本，建议有新样本后重新运行校准阈值。
+当前默认组合（`dot` + 温度 150 + `absolute` 0.003 + 最多 5 格）在这批 38 张样本上精确匹配 29/38、P 0.937、R 0.890、F1 0.913、平均点击 2.50（标注平均 2.63）；最佳替代组合（`dot` + 温度 200 + `absolute` 0.004）为 31/38、F1 0.933。脚本还会输出绝对/相对/gap 选格规则校准、逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。样本量较小且包含失败捕获样本，建议有新样本后重新运行校准阈值。
 
 ### 5. GitHub Actions
 
