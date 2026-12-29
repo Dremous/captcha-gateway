@@ -5,68 +5,14 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 40s
     environment:
-      # 容器时区，默认 Asia/Shanghai
       TZ: "${TZ:-Asia/Shanghai}"
-      # v3 验证码样本保存目录；留空关闭，启用时可设为 /app/captures 并挂载下方目录
-      CAPTURE_DIR: "${CAPTURE_DIR:-}"
-      # v4 验证码样本保存目录；留空关闭，启用时可设为 /app/v4_captures 并挂载下方目录
-      V4_CAPTURE_DIR: "${V4_CAPTURE_DIR:-}"
-
-      # Wulu 模型缓存目录（v3 图标方向、v4 phrase/icon）；挂载持久化卷避免容器重建后重下
-      WULU_CACHE_DIR: "${WULU_CACHE_DIR:-/app/model-cache}"
-
-      # 固定调用 Key；留空则使用后台下发的 Key 或进入开放模式
       API_KEY: "${API_KEY:-}"
-      # 管理后台登录用户名
-      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
-      # 管理后台登录密码；留空则管理后台禁用
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
-      # 管理后台登录会话有效期（小时）
-      ADMIN_SESSION_HOURS: "${ADMIN_SESSION_HOURS:-24}"
-      # 同一 IP 在窗口内允许的管理登录失败次数；0 = 关闭限流
-      ADMIN_LOGIN_MAX_FAILURES: "${ADMIN_LOGIN_MAX_FAILURES:-10}"
-      # 管理登录失败次数统计窗口（秒）
-      ADMIN_LOGIN_WINDOW: "${ADMIN_LOGIN_WINDOW:-300}"
-      # 1 = 会话 Cookie 仅通过 HTTPS 发送；纯 HTTP 部署保持 0
-      COOKIE_SECURE: "${COOKIE_SECURE:-0}"
-
-      # 1 = 开放 /apply 自助申请 API Key；0 = 关闭
       SELF_SERVICE_ENABLED: "${SELF_SERVICE_ENABLED:-0}"
-      # 同一 IP 每 24 小时最多自助申请的 Key 数量
-      SELF_SERVICE_IP_DAILY_LIMIT: "${SELF_SERVICE_IP_DAILY_LIMIT:-1}"
-
-      # 记录保留天数；0 = 不按时间清理
-      LOG_RETENTION_DAYS: "${LOG_RETENTION_DAYS:-30}"
-      # 打码记录和错误日志最多保留条数；0 = 不限制
-      LOG_MAX_ROWS: "${LOG_MAX_ROWS:-20000}"
-
-      # v3 并发 worker 数（1–4）；每个 worker 独占 Xvfb 虚拟显示与 Chromium 进程，默认 1
-      V3_WORKERS: "${V3_WORKERS:-1}"
-      # v4 并发上限；旧 MAX_CONCURRENCY 仅作兼容回退
-      V4_MAX_CONCURRENCY: "${V4_MAX_CONCURRENCY:-2}"
-      # 并发已满时的排队等待秒数；0 = 不排队
-      QUEUE_TIMEOUT: "${QUEUE_TIMEOUT:-10}"
-      # 单次识别超时（秒），需小于客户端超时
-      SOLVE_TIMEOUT: "${SOLVE_TIMEOUT:-100}"
-      # 42901/50301/50302 响应的 Retry-After（秒）
-      RETRY_AFTER: "${RETRY_AFTER:-5}"
-      # 每 IP 每分钟请求上限；0 = 关闭
-      RATE_LIMIT_RPM: "${RATE_LIMIT_RPM:-0}"
-      # 同一 IP 在窗口内允许的无效 API Key 次数；0 = 关闭
-      AUTH_FAIL_MAX: "${AUTH_FAIL_MAX:-60}"
-      # 无效 API Key 限流统计窗口（秒）
-      AUTH_FAIL_WINDOW: "${AUTH_FAIL_WINDOW:-60}"
-      # 已鉴权非法参数限流次数；0 = 关闭
-      INVALID_PARAM_MAX: "${INVALID_PARAM_MAX:-60}"
-      # 已鉴权非法参数限流统计窗口（秒）
-      INVALID_PARAM_WINDOW: "${INVALID_PARAM_WINDOW:-60}"
+      CAPTURE_DIR: "${CAPTURE_DIR:-}"
+      V4_CAPTURE_DIR: "${V4_CAPTURE_DIR:-}"
+      WULU_CACHE_DIR: "${WULU_CACHE_DIR:-/app/model-cache}"
     volumes:
       - captcha-data:/app/data
       - ./captures:/app/captures
