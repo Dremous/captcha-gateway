@@ -1539,7 +1539,7 @@ async def test_v3_v4_independent_concurrency():
         await release_v3.wait()
         return {"challenge": challenge, "validate": "v3-independent-ok"}
 
-    async def fake_v4(captcha_id, risk_type, user_info):
+    async def fake_v4(captcha_id, risk_type, user_info, rid=""):
         return {
             "captcha_id": captcha_id,
             "lot_number": "ln",
