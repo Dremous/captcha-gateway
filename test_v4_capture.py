@@ -223,7 +223,7 @@ async def run():
                 os.environ["V4_CAPTURE_DIR"] = old_env
         check(
             "无捕获上下文时保留旧调试样本回退",
-            saved is not None and saved.parent.parent == legacy_root and (saved / "phrase_bg.jpg").exists(),
+            saved is not None and saved.parent == legacy_root and (saved / "phrase_bg.jpg").exists(),
             str(saved),
         )
 
