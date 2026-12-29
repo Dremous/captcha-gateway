@@ -1,5 +1,41 @@
 [
   {
+    "file": "082516_click_01.jpg",
+    "prompt": "ambulance",
+    "matches": [
+      2,
+      3,
+      7
+    ]
+  },
+  {
+    "file": "082531_click_01.jpg",
+    "prompt": "necktie",
+    "matches": [
+      0,
+      1,
+      4
+    ]
+  },
+  {
+    "file": "082539_click_01.jpg",
+    "prompt": "telescope",
+    "matches": [
+      1,
+      2,
+      6,
+      7
+    ]
+  },
+  {
+    "file": "082548_click_01.jpg",
+    "prompt": "motorcycle",
+    "matches": [
+      4,
+      5
+    ]
+  },
+  {
     "file": "083217_click_01.jpg",
     "prompt": "drill",
     "matches": [
@@ -115,6 +151,14 @@
     "matches": [
       2,
       7
+    ]
+  },
+  {
+    "file": "091909_click_01.jpg",
+    "prompt": "wallet",
+    "matches": [
+      3,
+      4
     ]
   },
   {
