@@ -11,6 +11,7 @@ tests/
     ├── grid/                  # 38 张 3×3 九宫格样本 + labels.json
     ├── icon/                  # v3 图标点选样本
     ├── word/                  # 3 张 v3 文字点选样本
+    ├── v4/                    # v4 真实捕获样本（12 个目录、32 张图片）+ manifest.json
     └── v3_manifest.json       # v3 点选样本清单（16 条）
 ```
 
@@ -34,6 +35,14 @@ tests/
 
 - 3 张 2026-12-29 测试服务器捕获的真实 v3 文字点选成功样本。
 - 元信息见 `samples/v3_manifest.json`。
+
+### `samples/v4/`
+
+- 2026-12-29 测试服务器捕获的 12 个 v4 样本目录，共 32 张唯一图片。
+- 按识别题型分为 `slide/`（4 个）、`word/`（2 个）、`phrase/`（2 个）、`icon/`（2 个）、`nine/`（2 个）。
+- 每个样本保留原始 `attempt_01/`（或多次尝试的 `attempt_02/`、`attempt_03/`）子目录及图片文件名。
+- `manifest.json` 记录题型、请求标识、是否成功、失败原因与阶段、每次尝试的图片列表、SHA256、坐标答案及 phrase 调试信息。
+- 未上传 `outcome.json` 中的临时校验凭据字段（如 `captcha_output`、`pass_token`）。
 
 ### `samples/v3_manifest.json`
 

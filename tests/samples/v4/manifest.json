@@ -1,0 +1,519 @@
+{
+  "description": "2026-12-29 测试服务器真实 v4 样本",
+  "source": "captcha-gateway test server v4_captures",
+  "count": 12,
+  "image_count": 32,
+  "samples": [
+    {
+      "dir": "slide/20261229-190629_0bc4361b",
+      "type": "slide",
+      "requested_risk_type": "slide",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "0bc4361b45684030",
+      "capture_time": "2026-12-29T19:06:29+0800",
+      "ok": true,
+      "error": null,
+      "error_stage": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/bg.png",
+            "attempt_01/slice.png"
+          ],
+          "sha256": {
+            "attempt_01/bg.png": "ac08a97d7a0be8fdbd1d35564f1965491f4dee39e9c145613a98fa446a2def04",
+            "attempt_01/slice.png": "9a8b8416db9b50794444f6bc928e789e4c28bfce36e5da519cc0f610c73353a0"
+          },
+          "answer": {
+            "setLeft": 195,
+            "userresponse": 195.84725499032422,
+            "passtime": 844
+          }
+        }
+      ]
+    },
+    {
+      "dir": "slide/20261229-190631_d04053f6",
+      "type": "slide",
+      "requested_risk_type": "slide",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "d04053f635d94889",
+      "capture_time": "2026-12-29T19:06:31+0800",
+      "ok": true,
+      "error": null,
+      "error_stage": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/bg.png",
+            "attempt_01/slice.png"
+          ],
+          "sha256": {
+            "attempt_01/bg.png": "8f9ff0b5d746484926f57356611202e5e80cf3bbc92e7b61b7cff14df9c222e0",
+            "attempt_01/slice.png": "e2f7e3fbc798dc4c4954c7b1a20e1d77a55d0e716046ae3385c14269e4e584fa"
+          },
+          "answer": {
+            "setLeft": 111,
+            "userresponse": 112.34382207141533,
+            "passtime": 1118
+          }
+        }
+      ]
+    },
+    {
+      "dir": "word/20261229-190634_df5293cc",
+      "type": "word",
+      "requested_risk_type": "word",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "df5293cc160e4d50",
+      "capture_time": "2026-12-29T19:06:34+0800",
+      "ok": true,
+      "error": null,
+      "error_stage": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/imgs.jpg",
+            "attempt_01/q01.png",
+            "attempt_01/q02.png",
+            "attempt_01/q03.png"
+          ],
+          "sha256": {
+            "attempt_01/imgs.jpg": "b2599dbd90e4f3ba3a1a56d5b73025f263604129c7b34a81ae1e8102aa8a1cae",
+            "attempt_01/q01.png": "7ad9d5e913e179ccfb4d6e9ce0766912428484e75112027e5624e3abdda57bd4",
+            "attempt_01/q02.png": "3ab9168eb6fea1aff0fdf38a36928ba7110da5132d61a1d0ddfd195b1ea4fa10",
+            "attempt_01/q03.png": "ec26e6ab28f99c16f9b159e76cd9ebf88d964db4f1b38d2af3fb435476a3c29a"
+          },
+          "answer": {
+            "userresponse": [
+              [
+                5683,
+                7600
+              ],
+              [
+                3267,
+                2225
+              ],
+              [
+                4817,
+                5075
+              ]
+            ],
+            "passtime": 3526
+          }
+        }
+      ]
+    },
+    {
+      "dir": "word/20261229-190635_a049364c",
+      "type": "word",
+      "requested_risk_type": "word",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "a049364c9c6c44e8",
+      "capture_time": "2026-12-29T19:06:35+0800",
+      "ok": true,
+      "error": null,
+      "error_stage": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/imgs.jpg",
+            "attempt_01/q01.png",
+            "attempt_01/q02.png",
+            "attempt_01/q03.png"
+          ],
+          "sha256": {
+            "attempt_01/imgs.jpg": "d8aa11400ef40b67523f42a2c3e7da45fc52b890220107c25332df66b4df1a55",
+            "attempt_01/q01.png": "c2ae465b7c6962fc7edd961f46290765166cdf8fcdbe22ebe8ef0ecfcb414d42",
+            "attempt_01/q02.png": "d3e59f7206181e2922d3ae733f978ba9aebf2392dba4aa98c2f7a687ff18bb11",
+            "attempt_01/q03.png": "891fa0991efdbee2662889be61873a5934273d5fe8f0d597e12a4d4d0e77ca73"
+          },
+          "answer": {
+            "userresponse": [
+              [
+                1750,
+                4100
+              ],
+              [
+                3500,
+                3825
+              ],
+              [
+                6967,
+                7350
+              ]
+            ],
+            "passtime": 3708
+          }
+        }
+      ]
+    },
+    {
+      "dir": "phrase/20261229-190636_213f859e",
+      "type": "phrase",
+      "requested_risk_type": "phrase",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "213f859e2b2a4011",
+      "capture_time": "2026-12-29T19:06:36+0800",
+      "ok": false,
+      "error": "VerifyError: verify fail (fail_count=1) after 3 attempt(s)",
+      "error_stage": "verify",
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/imgs.jpg"
+          ],
+          "sha256": {
+            "attempt_01/imgs.jpg": "f6717161fd4358227bf496f80ededb617110d72cf23fa25936196c3dedda17a4"
+          },
+          "answer": {
+            "userresponse": [],
+            "passtime": 1259
+          },
+          "debug": {
+            "kind": "phrase",
+            "info": {
+              "stage": "recognize",
+              "chars": [
+                "为",
+                "运",
+                "今",
+                ""
+              ],
+              "confs": [
+                0.99879,
+                0.97183,
+                0.99992,
+                0.6796
+              ],
+              "boxes": [
+                [
+                  207,
+                  78,
+                  50,
+                  52
+                ],
+                [
+                  116,
+                  94,
+                  52,
+                  55
+                ],
+                [
+                  80,
+                  38,
+                  51,
+                  54
+                ],
+                [
+                  0,
+                  23,
+                  40,
+                  34
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "files": [
+            "attempt_02/imgs.jpg"
+          ],
+          "sha256": {
+            "attempt_02/imgs.jpg": "90d37cd05b9afdfd1874b6d9c173434901ab3342d0bc58646d9dbf95a18ae5a8"
+          },
+          "answer": {
+            "userresponse": [],
+            "passtime": 1216
+          },
+          "debug": {
+            "kind": "phrase",
+            "info": {
+              "stage": "locate",
+              "boxes": 2
+            }
+          }
+        },
+        {
+          "attempt": 3,
+          "files": [
+            "attempt_03/imgs.jpg"
+          ],
+          "sha256": {
+            "attempt_03/imgs.jpg": "0288c3e084f3a643ccdd09684eb2df391561688d50127dfafb0ce97877f4f17a"
+          },
+          "answer": {
+            "userresponse": [
+              [
+                7683,
+                3075
+              ],
+              [
+                5117,
+                5625
+              ],
+              [
+                5883,
+                1650
+              ],
+              [
+                4150,
+                1975
+              ]
+            ],
+            "passtime": 2751
+          }
+        }
+      ]
+    },
+    {
+      "dir": "phrase/20261229-190639_1e9fd042",
+      "type": "phrase",
+      "requested_risk_type": "phrase",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "1e9fd04258c94e3c",
+      "capture_time": "2026-12-29T19:06:39+0800",
+      "ok": true,
+      "error": null,
+      "error_stage": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/imgs.jpg"
+          ],
+          "sha256": {
+            "attempt_01/imgs.jpg": "8da0b24a7484b7647ad559bacd80b4bec17e7db17b2ce81a0ab84b174850c405"
+          },
+          "answer": {
+            "userresponse": [
+              [
+                8267,
+                4250
+              ],
+              [
+                3783,
+                6750
+              ],
+              [
+                1717,
+                1950
+              ],
+              [
+                3983,
+                3975
+              ]
+            ],
+            "passtime": 3114
+          }
+        }
+      ]
+    },
+    {
+      "dir": "icon/20261229-190648_58abbc45",
+      "type": "icon",
+      "requested_risk_type": "icon",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "58abbc45510840af",
+      "capture_time": "2026-12-29T19:06:48+0800",
+      "ok": true,
+      "error": null,
+      "error_stage": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/imgs.jpg",
+            "attempt_01/q01.png",
+            "attempt_01/q02.png",
+            "attempt_01/q03.png"
+          ],
+          "sha256": {
+            "attempt_01/imgs.jpg": "afe2ad8917329d3594961b9c00fb9387ac47293ae822573f3830053ca68b07fc",
+            "attempt_01/q01.png": "1a28b7c0d9b638d402af29296a2e27b93892e7620ce502c85900cf984a606c00",
+            "attempt_01/q02.png": "dd34194b2cb1574099f85082aac8007ddda561449e2c7d68bdde2c12a596ef6b",
+            "attempt_01/q03.png": "68ef13babda33cd7bf5cf341bf910f327c82a27c0a3df908efc99b631b8070df"
+          },
+          "answer": {
+            "userresponse": [
+              [
+                6967,
+                2950
+              ],
+              [
+                4367,
+                6225
+              ],
+              [
+                6317,
+                6475
+              ]
+            ],
+            "passtime": 2602
+          }
+        }
+      ]
+    },
+    {
+      "dir": "icon/20261229-190650_c8225b93",
+      "type": "icon",
+      "requested_risk_type": "icon",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "c8225b939c7943a6",
+      "capture_time": "2026-12-29T19:06:50+0800",
+      "ok": true,
+      "error": null,
+      "error_stage": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/imgs.jpg",
+            "attempt_01/q01.png",
+            "attempt_01/q02.png",
+            "attempt_01/q03.png"
+          ],
+          "sha256": {
+            "attempt_01/imgs.jpg": "fd0945568ef3a6ed86b69f72d63d9d6196ffb1355f03329cf190794319b6ce8d",
+            "attempt_01/q01.png": "5bfb71aabb17c830edad276e0a6c42a6128e3787ef96da26a51086de7fc1b8ae",
+            "attempt_01/q02.png": "e5ceee1e2d34dc51521cd2a1c4012e1107357e3745434cb330fd90c07ea2a82c",
+            "attempt_01/q03.png": "f5b4203c6edb4a0f7b11f1439e9c4240bf0cacff75de62ee38017611dfc6afd4"
+          },
+          "answer": {
+            "userresponse": [
+              [
+                7567,
+                2225
+              ],
+              [
+                5667,
+                6750
+              ],
+              [
+                7717,
+                5800
+              ]
+            ],
+            "passtime": 3392
+          }
+        }
+      ]
+    },
+    {
+      "dir": "slide/20261229-190651_0e631cf7",
+      "type": "slide",
+      "requested_risk_type": null,
+      "captcha_id": "552d008a5b9816121503c69c9a133ce3",
+      "request_id": "0e631cf7ef704e10",
+      "capture_time": "2026-12-29T19:06:51+0800",
+      "ok": true,
+      "error": null,
+      "error_stage": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/bg.png",
+            "attempt_01/slice.png"
+          ],
+          "sha256": {
+            "attempt_01/bg.png": "4d33a0cad4807f99ab5e9e99ce3b0b337364a0b19d9d92989590eda8415826ea",
+            "attempt_01/slice.png": "a6dc293374ec0cd8bd5bbd5b6fa04e5c70f29e2a1bc3363d863b26e245852449"
+          },
+          "answer": {
+            "setLeft": 136,
+            "userresponse": 137.19603424966203,
+            "passtime": 724
+          }
+        }
+      ]
+    },
+    {
+      "dir": "slide/20261229-190652_965f52fa",
+      "type": "slide",
+      "requested_risk_type": null,
+      "captcha_id": "552d008a5b9816121503c69c9a133ce3",
+      "request_id": "965f52fa89424357",
+      "capture_time": "2026-12-29T19:06:52+0800",
+      "ok": true,
+      "error": null,
+      "error_stage": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/bg.png",
+            "attempt_01/slice.png"
+          ],
+          "sha256": {
+            "attempt_01/bg.png": "db807a9a31ec048cf1b9126e20d3d0e1e682151477d96c45e104b27d9f8ad1e2",
+            "attempt_01/slice.png": "53dfb22eda9fea734cb14b6fc21808a67bcdacba04445ab8b4aa65d962659b9e"
+          },
+          "answer": {
+            "setLeft": 211,
+            "userresponse": 211.7526707844021,
+            "passtime": 898
+          }
+        }
+      ]
+    },
+    {
+      "dir": "nine/20261229-190653_3acdb553",
+      "type": "nine",
+      "requested_risk_type": "nine",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "3acdb553d4c9437a",
+      "capture_time": "2026-12-29T19:06:53+0800",
+      "ok": false,
+      "error": "HTTPError: 401 Client Error: Unauthorized for url: https://huggingface.co/wulu007/gt2/resolve/main/261019/nine.onnx",
+      "error_stage": "load",
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/imgs.jpg",
+            "attempt_01/q01.png"
+          ],
+          "sha256": {
+            "attempt_01/imgs.jpg": "657d89baa6b838b464d2c9a045ee114616e41ef26f9784ca743967f5becf72b7",
+            "attempt_01/q01.png": "4ad2cbfec98d343f0e2b3cbfe7d92f10bc343e931abba63f6a818a96aa49a97c"
+          },
+          "nine_nums": 3,
+          "attempt_error": "HTTPError: 401 Client Error: Unauthorized for url: https://huggingface.co/wulu007/gt2/resolve/main/261019/nine.onnx"
+        }
+      ]
+    },
+    {
+      "dir": "nine/20261229-190655_93c569c3",
+      "type": "nine",
+      "requested_risk_type": "nine",
+      "captcha_id": "54088bb07d2df3c46b79f80300b0abbe",
+      "request_id": "93c569c3e836478a",
+      "capture_time": "2026-12-29T19:06:55+0800",
+      "ok": false,
+      "error": "HTTPError: 401 Client Error: Unauthorized for url: https://huggingface.co/wulu007/gt2/resolve/main/261019/nine.onnx",
+      "error_stage": "load",
+      "attempts": [
+        {
+          "attempt": 1,
+          "files": [
+            "attempt_01/imgs.jpg",
+            "attempt_01/q01.png"
+          ],
+          "sha256": {
+            "attempt_01/imgs.jpg": "10582c9d7e73ae0efaf2c9264af96dc8283c1ecb33842bce936cf77423f08379",
+            "attempt_01/q01.png": "cb223fa3a43b9fac39667d9bb9047d577b5278f70e2d46f8ad1ffb110a4d39a1"
+          },
+          "nine_nums": 3,
+          "attempt_error": "HTTPError: 401 Client Error: Unauthorized for url: https://huggingface.co/wulu007/gt2/resolve/main/261019/nine.onnx"
+        }
+      ]
+    }
+  ]
+}
