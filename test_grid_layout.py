@@ -16,7 +16,7 @@ import grid_solver as gs  # noqa: E402
 import main as m  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "tests" / "samples" / "grid"
+DATA = ROOT / "tests" / "samples" / "nine"
 
 PASS = FAIL = 0
 
