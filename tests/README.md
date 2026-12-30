@@ -11,8 +11,9 @@ tests/
     ├── grid/                  # 38 张 3×3 九宫格样本 + labels.json
     ├── icon/                  # v3 图标点选样本
     ├── word/                  # 3 张 v3 文字点选样本
-    ├── v4/                    # v4 真实捕获样本（12 个目录、32 张图片）+ manifest.json
-    └── v3_manifest.json       # v3 点选样本清单（16 条）
+    ├── nine/                  # 7 张 2026-12-30 v3 九宫格捕获样本
+    ├── v4/                    # v4 真实捕获样本（22 个目录、47 张图片）+ manifest.json
+    └── v3_manifest.json       # v3 样本清单（23 条）
 ```
 
 ## 各目录说明
@@ -36,22 +37,28 @@ tests/
 - 3 张 2026-12-29 测试服务器捕获的真实 v3 文字点选成功样本。
 - 元信息见 `samples/v3_manifest.json`。
 
+### `samples/nine/`
+
+- 7 张 2026-12-30 测试服务器捕获的真实 v3 九宫格样本（3 张成功、4 张失败）。
+- 元信息见 `samples/v3_manifest.json`。
+
 ### `samples/v4/`
 
-- 2026-12-29 测试服务器捕获的 12 个 v4 样本目录，共 32 张唯一图片。
-- 按识别题型分为 `slide/`（4 个）、`word/`（2 个）、`phrase/`（2 个）、`icon/`（2 个）、`nine/`（2 个）。
+- 2026-12-29 测试服务器捕获的 22 个 v4 样本目录，共 47 张唯一图片。
+- 按识别题型分为 `slide/`（4 个）、`word/`（2 个）、`phrase/`（12 个）、`icon/`（2 个）、`nine/`（2 个）。
+- 其中 `phrase/` 包含 2026-12-29 22:23 真实测试新增的 10 个多尝试样本（15 张图片）。
 - 每个样本保留原始 `attempt_01/`（或多次尝试的 `attempt_02/`、`attempt_03/`）子目录及图片文件名。
 - `manifest.json` 记录题型、请求标识、是否成功、失败原因与阶段、每次尝试的图片列表、SHA256、坐标答案及 phrase 调试信息。
 - 未上传 `outcome.json` 中的临时校验凭据字段（如 `captcha_output`、`pass_token`）。
 
 ### `samples/v3_manifest.json`
 
-共 16 条记录，`file` 为相对 `tests/samples/` 的路径，主要字段：
+共 23 条记录，`file` 为相对 `tests/samples/` 的路径，主要字段：
 
 | 字段 | 说明 |
 | --- | --- |
 | `file` | 样本图片相对路径 |
-| `pic_type` | 题型：`icon` / `word` |
+| `pic_type` | 题型：`icon` / `word` / `nine` |
 | `ok` | 捕获时识别是否成功 |
 | `answer` | 成功时提交的坐标答案字符串 |
 | `error` / `error_stage` | 失败原因与失败阶段 |

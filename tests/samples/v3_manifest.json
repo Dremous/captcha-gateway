@@ -1,7 +1,7 @@
 {
-  "description": "2026-12-29 测试服务器真实 v3 点选样本（图标点选与文字点选）",
+  "description": "2026-12-29 至 2026-12-30 测试服务器真实 v3 样本（图标点选、文字点选与九宫格）",
   "source": "captcha-gateway test server captures",
-  "count": 16,
+  "count": 23,
   "samples": [
     {
       "file": "icon/20261229-185305_click_01.jpg",
@@ -497,6 +497,205 @@
       "margin": 0.015834295105677132,
       "capture_time": "20261229-185814",
       "sha256": "2616444f9a0cfe565dab4328b27c6b7135d0788fcef97dda70fbb6e48d9e3809"
+    },
+    {
+      "file": "nine/20261230-083507_click_01.jpg",
+      "pic_type": "nine",
+      "ok": true,
+      "answer": "3_2",
+      "error": null,
+      "error_stage": null,
+      "k": 1,
+      "m": 9,
+      "coords": [
+        [
+          288.0,
+          172.0
+        ]
+      ],
+      "confidences": [
+        0.006295275408774614
+      ],
+      "margin": 0.005991315585561097,
+      "capture_time": "20261230-083507",
+      "sha256": "d6d222eba57a94d83b3ae597160eaa34500f56f519adf6147f339c8087f851c7"
+    },
+    {
+      "file": "nine/20261230-083521_click_01.jpg",
+      "pic_type": "nine",
+      "ok": false,
+      "answer": null,
+      "error": "SolveFailure: playwright nine failed: 验证失败 请按提示重新操作",
+      "error_stage": "verify",
+      "k": 2,
+      "m": 9,
+      "coords": [
+        [
+          56.0,
+          56.0
+        ],
+        [
+          56.0,
+          172.0
+        ]
+      ],
+      "confidences": [
+        0.026782095432281494,
+        0.006267577409744263
+      ],
+      "margin": 0.00455532968044281,
+      "capture_time": "20261230-083521",
+      "sha256": "0742d9581c788d7d183826119db9f60156fcf5ddb491599c1d4fd326f84a97e4"
+    },
+    {
+      "file": "nine/20261230-083529_click_01.jpg",
+      "pic_type": "nine",
+      "ok": false,
+      "answer": null,
+      "error": "SolveFailure: playwright nine failed: 验证失败 请按提示重新操作",
+      "error_stage": "verify",
+      "k": 5,
+      "m": 9,
+      "coords": [
+        [
+          56.0,
+          56.0
+        ],
+        [
+          172.0,
+          56.0
+        ],
+        [
+          288.0,
+          56.0
+        ],
+        [
+          56.0,
+          172.0
+        ],
+        [
+          172.0,
+          172.0
+        ]
+      ],
+      "confidences": [
+        0.006005590315908194,
+        0.01742894947528839,
+        0.004916021134704351,
+        0.03206348791718483,
+        0.011829820461571217
+      ],
+      "margin": 0.004821961352718063,
+      "capture_time": "20261230-083529",
+      "sha256": "f9928028851b8b1f0f0112412fca50adb5feae87999a77899a63f678dedf6f9c"
+    },
+    {
+      "file": "nine/20261230-083541_click_01.jpg",
+      "pic_type": "nine",
+      "ok": true,
+      "answer": "2_2,1_3",
+      "error": null,
+      "error_stage": null,
+      "k": 2,
+      "m": 9,
+      "coords": [
+        [
+          172.0,
+          172.0
+        ],
+        [
+          56.0,
+          288.0
+        ]
+      ],
+      "confidences": [
+        0.04214341193437576,
+        0.04322751611471176
+      ],
+      "margin": 0.04151426337193698,
+      "capture_time": "20261230-083541",
+      "sha256": "7499b35e3b6ff4a4e20f0672ec14964df55b27efad1db65386182c8cb1fe9095"
+    },
+    {
+      "file": "nine/20261230-093201_click_01.jpg",
+      "pic_type": "nine",
+      "ok": false,
+      "answer": null,
+      "error": "SolveFailure: playwright nine failed: 验证失败 请按提示重新操作",
+      "error_stage": "verify",
+      "k": 1,
+      "m": 9,
+      "coords": [
+        [
+          172.0,
+          56.0
+        ]
+      ],
+      "confidences": [
+        0.00046544946962967515
+      ],
+      "margin": 0.00030573537515010685,
+      "capture_time": "20261230-093201",
+      "sha256": "42211020ce9c1f0196603667eaec6ed78c2922ce8a8335d936ef56743c693cba"
+    },
+    {
+      "file": "nine/20261230-093206_click_01.jpg",
+      "pic_type": "nine",
+      "ok": false,
+      "answer": null,
+      "error": "SolveFailure: playwright nine failed: 验证失败 请按提示重新操作",
+      "error_stage": "verify",
+      "k": 1,
+      "m": 9,
+      "coords": [
+        [
+          56.0,
+          56.0
+        ]
+      ],
+      "confidences": [
+        0.0007238233811222017
+      ],
+      "margin": 2.1612562704831362e-05,
+      "capture_time": "20261230-093206",
+      "sha256": "0c54817d0288246f12195c517d21eddca9562586bde8328ebf9fb84d07570f88"
+    },
+    {
+      "file": "nine/20261230-093211_click_01.jpg",
+      "pic_type": "nine",
+      "ok": true,
+      "answer": "1_1,1_2,1_3,3_3",
+      "error": null,
+      "error_stage": null,
+      "k": 4,
+      "m": 9,
+      "coords": [
+        [
+          56.0,
+          56.0
+        ],
+        [
+          56.0,
+          172.0
+        ],
+        [
+          56.0,
+          288.0
+        ],
+        [
+          288.0,
+          288.0
+        ]
+      ],
+      "confidences": [
+        0.004360069986432791,
+        0.004138584714382887,
+        0.0036197209265083075,
+        0.003993830177932978
+      ],
+      "margin": 0.001343446085229516,
+      "capture_time": "20261230-093211",
+      "sha256": "8cda4eda44dcadbd85885088446330dc1744a7fb06f03ec601cb4a7d2d479093"
     }
   ]
 }
