@@ -95,7 +95,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      <div className="stat-grid">
+      <div className="stat-nine">
         <StatCard
           label="今日打码"
           value={today.total ?? 0}
@@ -174,7 +174,7 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <div className="grid-2">
+      <div className="nine-2">
         <section className="panel">
           <div className="panel-head">
             <div>

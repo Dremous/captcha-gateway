@@ -42,7 +42,7 @@ export default function TrendChart({ buckets, range }) {
               x2={width - pad.right}
               y1={y(tick)}
               y2={y(tick)}
-              className="chart-grid"
+              className="chart-nine"
             />
             <text x={pad.left - 10} y={y(tick) + 4} textAnchor="end" className="chart-axis">
               {tick}

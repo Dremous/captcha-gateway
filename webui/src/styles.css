@@ -572,7 +572,7 @@ code,
 
 /* ---------- 统计卡片 ---------- */
 
-.stat-grid {
+.stat-nine {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
@@ -730,7 +730,7 @@ code,
   box-shadow: 0 2px 6px rgba(23, 32, 51, 0.08);
 }
 
-.grid-2 {
+.nine-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
@@ -751,7 +751,7 @@ code,
   max-height: 280px;
 }
 
-.chart-grid {
+.chart-nine {
   stroke: #edf1f8;
   stroke-width: 1;
   stroke-dasharray: 4 5;
@@ -1208,7 +1208,7 @@ code,
 /* ---------- 响应式 ---------- */
 
 @media (max-width: 1120px) {
-  .stat-grid {
+  .stat-nine {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -1257,13 +1257,13 @@ code,
     padding: 10px 18px 28px;
   }
 
-  .grid-2 {
+  .nine-2 {
     grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 640px) {
-  .stat-grid {
+  .stat-nine {
     grid-template-columns: 1fr;
   }
 

@@ -62,7 +62,7 @@ def render_landing(self_service_enabled: bool, public_base_url: str = "") -> str
     .hero {{ margin-bottom: 26px; }}
     .hero h1 {{ margin: 0 0 10px; font-size: clamp(30px, 5vw, 46px); letter-spacing: -.035em; line-height: 1.1; }}
     .hero p {{ margin: 0; max-width: 680px; color: var(--muted); font-size: 15px; line-height: 1.7; }}
-    .grid {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; }}
+    .nine {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; }}
     .card {{
       position: relative; display: block; text-decoration: none; color: inherit;
       background: var(--card); border: 1px solid var(--border); border-radius: 18px;
@@ -113,7 +113,7 @@ def render_landing(self_service_enabled: bool, public_base_url: str = "") -> str
     .meta-value {{ font-size: 13px; font-weight: 600; }}
     footer {{ margin-top: 30px; text-align: center; color: var(--muted); font-size: 12px; }}
     @media (max-width: 820px) {{
-      .grid {{ grid-template-columns: 1fr; }}
+      .nine {{ grid-template-columns: 1fr; }}
       .meta {{ grid-template-columns: 1fr; }}
       .wrap {{ width: min(100% - 28px, 1060px); padding-top: 28px; }}
     }}
@@ -142,7 +142,7 @@ def render_landing(self_service_enabled: bool, public_base_url: str = "") -> str
       <p>按「自定义打码接口规范」提供极验 v3 / v4 验证码适配服务。选择下方入口进入管理后台、申请 API Key，或直接调用打码接口。</p>
     </section>
 
-    <div class="grid">
+    <div class="nine">
       <a class="card" href="/admin">
         <span class="card-icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
