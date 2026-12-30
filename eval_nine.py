@@ -2,7 +2,7 @@
 """离线评测九宫格点选求解器（在 GitHub Actions 中运行）。
 
 用法：
-    python eval_grid.py --model clip-vit-base-patch32
+    python eval_nine.py --model clip-vit-base-patch32
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import numpy as np
 from grid_solver import GridSolver, MODEL_SPECS, _softmax, select_matches
 
 ROOT = Path(__file__).resolve().parent
-DATA_DIR = ROOT / "tests" / "samples" / "grid"
+DATA_DIR = ROOT / "tests" / "samples" / "nine"
 
 
 def load_samples(data_dir: Path) -> list[dict]:

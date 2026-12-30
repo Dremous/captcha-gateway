@@ -27,11 +27,11 @@ python test_v4_solvers.py
 
 ## 九宫格求解器离线评测
 
-`tests/samples/grid/` 内置 45 张真实 3×3 九宫格验证码样本（113 个正确格子），可在 Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
+`tests/samples/nine/` 内置 45 张真实 3×3 九宫格验证码样本（113 个正确格子），可在 Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
 
 ```bash
 pip install -r requirements.txt
-python eval_grid.py \
+python eval_nine.py \
   --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
 ```
 
