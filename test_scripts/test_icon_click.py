@@ -1,7 +1,14 @@
 """v3 图标方向点选单元测试（不下载模型、不发网络请求）。
 
-用法：python test_icon_click.py
+用法：python test_scripts/test_icon_click.py
 """
+
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import os
 import sys
@@ -13,7 +20,7 @@ import cv2  # noqa: E402
 
 import icon_click_solver as ics  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent
+ROOT = _REPO_ROOT
 DATA = ROOT / "tests" / "samples" / "icon"
 
 PASS = FAIL = 0

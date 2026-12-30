@@ -1,5 +1,12 @@
 """健康检查、失败阶段字段与 Playwright 滑块求解逻辑回归测试（Mock 模式，不联网）。"""
 
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import asyncio
 import os
 import sqlite3

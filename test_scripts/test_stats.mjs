@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { versionCount } from './src/stats.js'
+import { versionCount } from '../webui/src/stats.js'
 
 assert.equal(versionCount({ '3': 5 }, 'v3'), 5)
 assert.equal(versionCount({ '4': 2 }, 'v4'), 2)

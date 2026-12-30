@@ -1,5 +1,12 @@
 """运行时优化回归测试：限流缓存、设置/Key 缓存、异步日志、脱敏与非 ASCII 密码。"""
 
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import asyncio
 import json
 import logging

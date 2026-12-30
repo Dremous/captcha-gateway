@@ -1,7 +1,14 @@
 """WebUI 管理后台 API 回归测试（MOCK_MODE，不发起外部请求）。
 
-用法：python test_admin.py
+用法：python test_scripts/test_admin.py
 """
+
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import asyncio
 import os

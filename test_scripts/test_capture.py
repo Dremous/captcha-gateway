@@ -3,6 +3,13 @@
 覆盖：样本目录/meta、点选图片保存、求解成功/失败记录。
 """
 
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import json
 import os
 import sys

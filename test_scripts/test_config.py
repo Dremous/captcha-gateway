@@ -1,12 +1,19 @@
 """启动配置解析与校验回归测试。"""
 
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = _REPO_ROOT
 PASS, FAIL = 0, 0
 CONFIG_ENV_KEYS = (
     "V3_WORKERS",

@@ -8,6 +8,13 @@
 不发起网络请求：替换基类 _get_jsonp 与 client 以模拟内核响应。需要安装 wulu-geetest-bypass。
 """
 
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import asyncio
 import os
 import sys

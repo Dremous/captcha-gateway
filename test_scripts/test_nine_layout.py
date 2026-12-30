@@ -1,7 +1,14 @@
 """九宫格几何解析与选择逻辑单元测试（不加载模型、不发网络请求）。
 
-用法：python test_nine_layout.py
+用法：python test_scripts/test_nine_layout.py
 """
+
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import json
 import os
@@ -15,7 +22,7 @@ from PIL import Image  # noqa: E402
 import nine_solver as gs  # noqa: E402
 import main as m  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent
+ROOT = _REPO_ROOT
 DATA = ROOT / "tests" / "samples" / "nine"
 
 PASS = FAIL = 0

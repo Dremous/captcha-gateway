@@ -1,5 +1,12 @@
 """WebUI 运行配置回归测试：校验、热更新、回退、重启配置同步与重启接口。"""
 
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import asyncio
 import json
 import os
@@ -282,7 +289,7 @@ async def run():
     env["DATA_DIR"] = _TMP.name
     p = subprocess.run(
         [sys.executable, "-c", code],
-        cwd=str(Path(__file__).resolve().parent),
+        cwd=str(_REPO_ROOT),
         env=env,
         capture_output=True,
         text=True,

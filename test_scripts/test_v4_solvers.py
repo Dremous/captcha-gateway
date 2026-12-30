@@ -1,7 +1,14 @@
 """v4 phrase/icon 兜底求解器回归测试（不下载模型、不发网络请求）。
 
-用法：python test_v4_solvers.py
+用法：python test_scripts/test_v4_solvers.py
 """
+
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import os
 import sys

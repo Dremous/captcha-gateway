@@ -19,39 +19,38 @@ jobs:
         working-directory: webui
         run: npm install --no-audit --no-fund && npm run build
       - name: Test WebUI stats helpers
-        working-directory: webui
-        run: node test_stats.mjs
+        run: node test_scripts/test_stats.mjs
       - name: Install test deps
         run: pip install fastapi uvicorn httpx numpy pillow opencv-python-headless gtlv
       - name: Run protocol smoke test (mock mode)
-        run: python smoke_test.py
+        run: python test_scripts/smoke_test.py
       - name: Run config validation test
-        run: python test_config.py
+        run: python test_scripts/test_config.py
       - name: Run WebUI admin API test
-        run: python test_admin.py
+        run: python test_scripts/test_admin.py
       - name: Run runtime settings test
-        run: python test_runtime_settings.py
+        run: python test_scripts/test_runtime_settings.py
       - name: Run auth bypass test
-        run: python test_auth_bypass.py
+        run: python test_scripts/test_auth_bypass.py
       - name: Run self-service key test
-        run: python test_self_service.py
+        run: python test_scripts/test_self_service.py
       - name: Run v3 capture debug test
-        run: python test_capture.py
+        run: python test_scripts/test_capture.py
       - name: Run v3 direct-pass test
-        run: python test_v3_direct_pass.py
+        run: python test_scripts/test_v3_direct_pass.py
       - name: Run nine captcha geometry test
-        run: python test_nine_layout.py
+        run: python test_scripts/test_nine_layout.py
       - name: Run v3 icon direction click test
-        run: python test_icon_click.py
+        run: python test_scripts/test_icon_click.py
       - name: Run health check, failure stage and Playwright browser logic test
-        run: python test_health_stage.py
+        run: python test_scripts/test_health_stage.py
       - name: Run runtime optimization regression test
-        run: python test_runtime.py
+        run: python test_scripts/test_runtime.py
       - name: Install v4 kernel
         run: pip install "wulu-geetest-bypass>=0.6.0,<0.7.0" "wulu-geetest-bypass-phrase>=0.1.1,<0.2.0" "wulu-geetest-bypass-word>=0.1.1,<0.2.0" "wulu-geetest-bypass-icon>=0.2.1,<0.3.0"
       - name: Run v4 kernel params compat test
-        run: python test_v4_compat.py
+        run: python test_scripts/test_v4_compat.py
       - name: Run v4 phrase/icon fallback solver test
-        run: python test_v4_solvers.py
+        run: python test_scripts/test_v4_solvers.py
       - name: Run v4 capture sample test
-        run: python test_v4_capture.py
+        run: python test_scripts/test_v4_capture.py

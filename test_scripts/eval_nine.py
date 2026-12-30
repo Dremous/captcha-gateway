@@ -2,10 +2,17 @@
 """离线评测九宫格点选求解器（在 GitHub Actions 中运行）。
 
 用法：
-    python eval_nine.py --model clip-vit-base-patch32
+    python test_scripts/eval_nine.py --model clip-vit-base-patch32
 """
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import argparse
 import json
@@ -16,7 +23,7 @@ import numpy as np
 
 from nine_solver import NineSolver, MODEL_SPECS, _softmax, select_matches
 
-ROOT = Path(__file__).resolve().parent
+ROOT = _REPO_ROOT
 DATA_DIR = ROOT / "tests" / "samples" / "nine"
 
 

@@ -6,21 +6,21 @@
 
 ```bash
 pip install fastapi uvicorn httpx numpy pillow opencv-python-headless gtlv
-python smoke_test.py
-python test_admin.py
-python test_auth_bypass.py
-python test_self_service.py
-python test_capture.py
-python test_v3_direct_pass.py
-python test_nine_layout.py
-python test_icon_click.py
-python test_health_stage.py
-python test_runtime.py
+python test_scripts/smoke_test.py
+python test_scripts/test_admin.py
+python test_scripts/test_auth_bypass.py
+python test_scripts/test_self_service.py
+python test_scripts/test_capture.py
+python test_scripts/test_v3_direct_pass.py
+python test_scripts/test_nine_layout.py
+python test_scripts/test_icon_click.py
+python test_scripts/test_health_stage.py
+python test_scripts/test_runtime.py
 
 # v4 内核参数兼容与 phrase/icon 兜底回归（升级 wulu-geetest-bypass 前必须运行）
 pip install "wulu-geetest-bypass>=0.6.0,<0.7.0" "wulu-geetest-bypass-phrase>=0.1.1,<0.2.0" "wulu-geetest-bypass-word>=0.1.1,<0.2.0" "wulu-geetest-bypass-icon>=0.2.1,<0.3.0"
-python test_v4_compat.py
-python test_v4_solvers.py
+python test_scripts/test_v4_compat.py
+python test_scripts/test_v4_solvers.py
 ```
 
 也可以直接在 GitHub Actions 查看 `smoke-test` 工作流结果；提交代码前建议在 Actions 或本地跑一遍上述脚本。
@@ -31,7 +31,7 @@ python test_v4_solvers.py
 
 ```bash
 pip install -r requirements.txt
-python eval_nine.py \
+python test_scripts/eval_nine.py \
   --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
 ```
 

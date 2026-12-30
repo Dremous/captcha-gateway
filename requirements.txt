@@ -1,7 +1,7 @@
 fastapi>=0.110
 uvicorn>=0.29
 gtlv
-# 与 _geetest_v4_class 的规范差异处理耦合；升级前必须跑 test_v4_compat.py 和 test_v4_solvers.py
+# 与 _geetest_v4_class 的规范差异处理耦合；升级前必须跑 test_scripts/test_v4_compat.py 和 test_scripts/test_v4_solvers.py
 wulu-geetest-bypass[all]>=0.6.0,<0.7.0
 numpy>=1.26,<3
 pillow>=10

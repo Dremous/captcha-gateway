@@ -1,6 +1,6 @@
 # 测试样本目录
 
-本目录只存放离线测试与评测使用的验证码样本及标注；测试脚本仍保留在仓库根目录（如 `test_*.py`、`smoke_test.py`、`eval_nine.py`），以保持现有 CI 调用方式不变。
+本目录只存放离线测试与评测使用的验证码样本及标注；测试与评测脚本统一放在仓库根目录的 `test_scripts/`。
 
 ## 目录结构
 
@@ -21,13 +21,13 @@ tests/
 
 - 45 张真实 3×3 九宫格验证码图片（含 2026-12-30 测试服务器新增的 7 张）。
 - `labels.json` 记录每张样本的 `file`、`prompt` 与正确格子 `matches`。
-- 由根目录 `eval_nine.py` 读取，用于 GitHub Actions 的 `eval-nine` 手动评测。
+- 由 `test_scripts/eval_nine.py` 读取，用于 GitHub Actions 的 `eval-nine` 手动评测。
 
 ### `samples/icon/`
 
 共 16 张真实 v3 图标点选样本：
 
-- 3 张单元测试夹具（`0a04c264_click_01.jpg`、`3e08de02_click_01.jpg`、`7ea7e5a0_click_01.jpg`），由 `test_icon_click.py` 固定引用。
+- 3 张单元测试夹具（`0a04c264_click_01.jpg`、`3e08de02_click_01.jpg`、`7ea7e5a0_click_01.jpg`），由 `test_scripts/test_icon_click.py` 固定引用。
 - 13 张 2026-12-29 测试服务器捕获样本（10 张成功、3 张失败）。
 - 2026-12-29 捕获的样本元信息见 `samples/v3_manifest.json`。
 
@@ -65,8 +65,8 @@ tests/
 
 ```bash
 # 图标方向点选单元测试（使用 icon/ 中 3 张固定夹具）
-python test_icon_click.py
+python test_scripts/test_icon_click.py
 
 # 九宫格离线评测（使用 nine/ 中 45 张样本与 labels.json）
-python eval_nine.py --model clip-vit-base-patch32
+python test_scripts/eval_nine.py --model clip-vit-base-patch32
 ```

@@ -1,7 +1,14 @@
 """本机 / IP 子网白名单免鉴权回归测试（设置通过管理 API 读写，MOCK_MODE）。
 
-用法：python test_auth_bypass.py
+用法：python test_scripts/test_auth_bypass.py
 """
+
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import asyncio
 import os
