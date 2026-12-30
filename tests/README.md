@@ -8,10 +8,9 @@
 tests/
 ├── README.md
 └── samples/
-    ├── grid/                  # 38 张 3×3 九宫格样本 + labels.json
+    ├── grid/                  # 45 张 3×3 九宫格样本 + labels.json
     ├── icon/                  # v3 图标点选样本
     ├── word/                  # 3 张 v3 文字点选样本
-    ├── nine/                  # 7 张 2026-12-30 v3 九宫格捕获样本
     ├── v4/                    # v4 真实捕获样本（22 个目录、47 张图片）+ manifest.json
     └── v3_manifest.json       # v3 样本清单（23 条）
 ```
@@ -20,7 +19,7 @@ tests/
 
 ### `samples/grid/`
 
-- 38 张真实 3×3 九宫格验证码图片。
+- 45 张真实 3×3 九宫格验证码图片（含 2026-12-30 测试服务器新增的 7 张）。
 - `labels.json` 记录每张样本的 `file`、`prompt` 与正确格子 `matches`。
 - 由根目录 `eval_grid.py` 读取，用于 GitHub Actions 的 `eval-grid` 手动评测。
 
@@ -35,11 +34,6 @@ tests/
 ### `samples/word/`
 
 - 3 张 2026-12-29 测试服务器捕获的真实 v3 文字点选成功样本。
-- 元信息见 `samples/v3_manifest.json`。
-
-### `samples/nine/`
-
-- 7 张 2026-12-30 测试服务器捕获的真实 v3 九宫格样本（3 张成功、4 张失败）。
 - 元信息见 `samples/v3_manifest.json`。
 
 ### `samples/v4/`
@@ -73,6 +67,6 @@ tests/
 # 图标方向点选单元测试（使用 icon/ 中 3 张固定夹具）
 python test_icon_click.py
 
-# 九宫格离线评测（使用 grid/ 中 38 张样本与 labels.json）
+# 九宫格离线评测（使用 grid/ 中 45 张样本与 labels.json）
 python eval_grid.py --model clip-vit-base-patch32
 ```

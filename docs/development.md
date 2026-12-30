@@ -27,7 +27,7 @@ python test_v4_solvers.py
 
 ## 九宫格求解器离线评测
 
-`tests/samples/grid/` 内置 38 张真实 3×3 九宫格验证码样本（100 个正确格子），可在 Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
+`tests/samples/grid/` 内置 45 张真实 3×3 九宫格验证码样本（113 个正确格子），可在 Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
 
 ```bash
 pip install -r requirements.txt
@@ -35,7 +35,7 @@ python eval_grid.py \
   --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
 ```
 
-当前默认组合（`dot` + 温度 150 + `absolute` 0.003 + 最多 5 格）在这批 38 张样本上精确匹配 29/38、P 0.937、R 0.890、F1 0.913、平均点击 2.50（标注平均 2.63）；最佳替代组合（`dot` + 温度 200 + `absolute` 0.004）为 31/38、F1 0.933。脚本还会输出绝对/相对/gap 选格规则校准、逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。样本量较小且包含失败捕获样本，建议有新样本后重新运行校准阈值。
+当前默认组合（`dot` + 温度 150 + `absolute` 0.003 + 最多 5 格）在原有 38 张样本上精确匹配 29/38、P 0.937、R 0.890、F1 0.913、平均点击 2.50（标注平均 2.63）；最佳替代组合（`dot` + 温度 200 + `absolute` 0.004）为 31/38、F1 0.933；新增 7 张后可在 Actions 重新运行评测获取新指标。脚本还会输出绝对/相对/gap 选格规则校准、逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。样本量较小且包含失败捕获样本，建议有新样本后重新运行校准阈值。
 
 ## GitHub Actions
 

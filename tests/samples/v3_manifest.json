@@ -499,7 +499,7 @@
       "sha256": "2616444f9a0cfe565dab4328b27c6b7135d0788fcef97dda70fbb6e48d9e3809"
     },
     {
-      "file": "nine/20261230-083507_click_01.jpg",
+      "file": "grid/20261230-083507_click_01.jpg",
       "pic_type": "nine",
       "ok": true,
       "answer": "3_2",
@@ -521,7 +521,7 @@
       "sha256": "d6d222eba57a94d83b3ae597160eaa34500f56f519adf6147f339c8087f851c7"
     },
     {
-      "file": "nine/20261230-083521_click_01.jpg",
+      "file": "grid/20261230-083521_click_01.jpg",
       "pic_type": "nine",
       "ok": false,
       "answer": null,
@@ -548,7 +548,7 @@
       "sha256": "0742d9581c788d7d183826119db9f60156fcf5ddb491599c1d4fd326f84a97e4"
     },
     {
-      "file": "nine/20261230-083529_click_01.jpg",
+      "file": "grid/20261230-083529_click_01.jpg",
       "pic_type": "nine",
       "ok": false,
       "answer": null,
@@ -590,7 +590,7 @@
       "sha256": "f9928028851b8b1f0f0112412fca50adb5feae87999a77899a63f678dedf6f9c"
     },
     {
-      "file": "nine/20261230-083541_click_01.jpg",
+      "file": "grid/20261230-083541_click_01.jpg",
       "pic_type": "nine",
       "ok": true,
       "answer": "2_2,1_3",
@@ -617,7 +617,7 @@
       "sha256": "7499b35e3b6ff4a4e20f0672ec14964df55b27efad1db65386182c8cb1fe9095"
     },
     {
-      "file": "nine/20261230-093201_click_01.jpg",
+      "file": "grid/20261230-093201_click_01.jpg",
       "pic_type": "nine",
       "ok": false,
       "answer": null,
@@ -639,7 +639,7 @@
       "sha256": "42211020ce9c1f0196603667eaec6ed78c2922ce8a8335d936ef56743c693cba"
     },
     {
-      "file": "nine/20261230-093206_click_01.jpg",
+      "file": "grid/20261230-093206_click_01.jpg",
       "pic_type": "nine",
       "ok": false,
       "answer": null,
@@ -661,7 +661,7 @@
       "sha256": "0c54817d0288246f12195c517d21eddca9562586bde8328ebf9fb84d07570f88"
     },
     {
-      "file": "nine/20261230-093211_click_01.jpg",
+      "file": "grid/20261230-093211_click_01.jpg",
       "pic_type": "nine",
       "ok": true,
       "answer": "1_1,1_2,1_3,3_3",
