@@ -29,12 +29,12 @@ RUN apt-get update && \
     pip install --no-cache-dir playwright==1.66.1 && \
     playwright install --with-deps chromium
 
-COPY main.py blocking.py config.py grid_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py runtime_settings.py storage.py rate_limit.py labels.txt v4_phrase_lexicon.txt ./
+COPY main.py blocking.py config.py nine_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py runtime_settings.py storage.py rate_limit.py labels.txt v4_phrase_lexicon.txt ./
 COPY --from=webui-build /webui/dist ./webui_dist
 
 # 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），
 # 同时预计算标签文本向量，运行时无需访问外网。
-RUN python grid_solver.py --prepare \
+RUN python nine_solver.py --prepare \
       --model clip-vit-base-patch32 \
       --model-dir /app/models/clip-vit-base-patch32
 
@@ -49,8 +49,8 @@ ENV V3_WORKERS=1 \
     PLAYWRIGHT_TIMEOUT=30 \
     RETRY_AFTER=5 \
     RATE_LIMIT_RPM=0 \
-    GRID_SOLVER_ENABLED=1 \
-    GRID_MODEL_DIR=/app/models/clip-vit-base-patch32 \
+    NINE_SOLVER_ENABLED=1 \
+    NINE_MODEL_DIR=/app/models/clip-vit-base-patch32 \
     WEBUI_DIST=/app/webui_dist \
     DATA_DIR=/app/data \
     ADMIN_USERNAME=admin \

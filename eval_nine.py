@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from grid_solver import GridSolver, MODEL_SPECS, _softmax, select_matches
+from nine_solver import NineSolver, MODEL_SPECS, _softmax, select_matches
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "tests" / "samples" / "nine"
@@ -197,7 +197,7 @@ def gap_metrics(
 
 
 
-def template_experiment(solver: GridSolver, samples: list[dict], encoded_list: list[dict]) -> None:
+def template_experiment(solver: NineSolver, samples: list[dict], encoded_list: list[dict]) -> None:
     """比较不同提示图标文本模板对零样本分类/匹配效果的影响。"""
     templates = [
         ("line_icon", "a black and white line drawing icon of a {}."),
@@ -276,7 +276,7 @@ def _threshold_label(mode: str, threshold) -> str:
 def build_summary_markdown(
     model: str,
     samples: list[dict],
-    solver: GridSolver,
+    solver: NineSolver,
     production: dict,
     results: list[tuple],
 ) -> str:
@@ -346,10 +346,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    model_dir = args.model_dir or str(Path.home() / ".cache" / "grid-models" / args.model)
+    model_dir = args.model_dir or str(Path.home() / ".cache" / "nine-models" / args.model)
     samples = load_samples(Path(args.data_dir))
     print(f"模型: {args.model}  目录: {model_dir}  样本数: {len(samples)}")
-    solver = GridSolver(model_name=args.model, model_dir=model_dir, auto_download=True)
+    solver = NineSolver(model_name=args.model, model_dir=model_dir, auto_download=True)
     print(
         f"标签数: {len(solver.labels)}  文本模板: "
         f"{solver.backbone.spec['photo_template']!r} / {solver.backbone.spec['icon_template']!r}"
@@ -358,7 +358,7 @@ def main() -> int:
     encoded_list = []
     for sample in samples:
         try:
-            enc = solver.encode_grid(sample["path"].read_bytes())
+            enc = solver.encode_nine(sample["path"].read_bytes())
         except Exception as exc:
             print(f"!! 解析失败 {sample['file']}: {type(exc).__name__}: {exc}")
             raise

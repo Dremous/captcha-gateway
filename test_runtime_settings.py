@@ -33,8 +33,8 @@ for _key in (
     "PLAYWRIGHT_LOADER_JS",
     "CAPTURE_DIR",
     "V4_CAPTURE_DIR",
-    "GRID_SCORE_THRESHOLD",
-    "GRID_ORT_THREADS",
+    "NINE_SCORE_THRESHOLD",
+    "NINE_ORT_THREADS",
     "PLAYWRIGHT_CHROMIUM_PATH",
 ):
     os.environ.pop(_key, None)
@@ -96,7 +96,7 @@ async def run():
                     "QUEUE_TIMEOUT",
                     "SELF_SERVICE_ENABLED",
                     "PLAYWRIGHT_LOADER_JS",
-                    "GRID_SCORE_THRESHOLD",
+                    "NINE_SCORE_THRESHOLD",
                     "LOG_MAX_ROWS",
                 )
             ),
@@ -133,7 +133,7 @@ async def run():
             str(items_after_invalid["QUEUE_TIMEOUT"]),
         )
 
-        m._GRID_SOLVER = object()
+        m._NINE_SOLVER = object()
         payload = {
             "QUEUE_TIMEOUT": 3.5,
             "SOLVE_TIMEOUT": 88,
@@ -148,8 +148,8 @@ async def run():
             "PLAYWRIGHT_LOADER_JS": "https://example.test/loader.js",
             "CAPTURE_DIR": "/tmp/captcha-ui-captures",
             "V4_CAPTURE_DIR": "/tmp/captcha-ui-v4",
-            "GRID_SCORE_THRESHOLD": 0.012,
-            "GRID_ORT_THREADS": 4,
+            "NINE_SCORE_THRESHOLD": 0.012,
+            "NINE_ORT_THREADS": 4,
             "LOG_RETENTION_DAYS": 15,
             "LOG_MAX_ROWS": 500,
         }
@@ -170,7 +170,7 @@ async def run():
             and m.RATE_LIMIT_RPM == 7
             and m.AUTH_FAIL_MAX == 60
             and m.CAPTURE_DIR == "/tmp/captcha-ui-captures"
-            and m.GRID_SOLVER_ENABLED is True,
+            and m.NINE_SOLVER_ENABLED is True,
             f"{m.QUEUE_TIMEOUT} {m.SOLVE_TIMEOUT} {config.PLAYWRIGHT_TIMEOUT} {m.RATE_LIMIT_RPM}",
         )
         check(
@@ -198,8 +198,8 @@ async def run():
         )
         check(
             "九宫格参数修改后清理求解器单例",
-            m._GRID_SOLVER is None and os.environ.get("GRID_SCORE_THRESHOLD") == "0.012",
-            str(m._GRID_SOLVER),
+            m._NINE_SOLVER is None and os.environ.get("NINE_SCORE_THRESHOLD") == "0.012",
+            str(m._NINE_SOLVER),
         )
 
         r = await admin_client.get("/api/admin/runtime-settings")

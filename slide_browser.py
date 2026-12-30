@@ -410,7 +410,7 @@ def _click_human(mouse, box: dict) -> None:
     mouse.up()
 
 
-def _click_grid_cell_human(mouse, box: dict) -> None:
+def _click_nine_cell_human(mouse, box: dict) -> None:
     """九宫格连续勾选：缩短单格移动和停顿，保留轨迹、抖动与随机间隔。"""
     tx = box["x"] + box["width"] / 2
     ty = box["y"] + box["height"] / 2
@@ -740,7 +740,7 @@ def _empty_result() -> dict:
         "pic_type": "",
         "pic": "",
         "coords": [],
-        "grid_indices": [],
+        "nine_indices": [],
     }
 
 
@@ -1005,8 +1005,8 @@ class _BrowserSession:
             (float(c[0]), float(c[1]))
             for c in (getattr(solve_result, "coords", None) or [])
         ]
-        grid_indices = [
-            int(i) for i in (getattr(solve_result, "grid_indices", None) or [])
+        nine_indices = [
+            int(i) for i in (getattr(solve_result, "nine_indices", None) or [])
         ]
         if not coords:
             result.update(
@@ -1018,14 +1018,14 @@ class _BrowserSession:
             )
             return result
         result["coords"] = [[round(x, 2), round(y, 2)] for x, y in coords]
-        result["grid_indices"] = grid_indices
+        result["nine_indices"] = nine_indices
         result["stage"] = "click"
         if captcha_type == "nine":
-            if not grid_indices:
+            if not nine_indices:
                 result.update(
                     {
                         "stage": "recognize",
-                        "error": "nine captcha result is missing grid indices",
+                        "error": "nine captcha result is missing nine indices",
                         "challenge_expired": False,
                     }
                 )
@@ -1035,7 +1035,7 @@ class _BrowserSession:
                 cell_count = int(cells.count())
             except Exception:
                 cell_count = 0
-            for index in grid_indices:
+            for index in nine_indices:
                 if index < 0 or index >= cell_count:
                     result.update(
                         {
@@ -1055,7 +1055,7 @@ class _BrowserSession:
                     return result
                 if _remaining_ms() <= 0:
                     return _timeout_result("click")
-                _click_grid_cell_human(mouse, cell_box)
+                _click_nine_cell_human(mouse, cell_box)
                 remaining = deadline - time.time()
                 if remaining <= 0:
                     return _timeout_result("click")

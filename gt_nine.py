@@ -28,7 +28,7 @@ def nine_answer(cells: Sequence[int]) -> str:
     for index in cells:
         index = int(index)
         if not 0 <= index < 9:
-            raise ValueError(f"grid index out of range: {index}")
+            raise ValueError(f"nine index out of range: {index}")
         col = index % 3 + 1
         row = index // 3 + 1
         points.append(f"{col}_{row}")
@@ -101,9 +101,9 @@ class NineAwareClient:
             self.pic_path = pic
         coords = result.get("coords") or []
         if coords:
-            if captcha_type == "nine" and result.get("grid_indices"):
+            if captcha_type == "nine" and result.get("nine_indices"):
                 try:
-                    self.last_answer = nine_answer(result["grid_indices"])
+                    self.last_answer = nine_answer(result["nine_indices"])
                 except Exception:
                     self.last_answer = ""
             if not self.last_answer:

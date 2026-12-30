@@ -66,9 +66,9 @@ CAPTURE_DIR = os.getenv("CAPTURE_DIR", "").strip()        # 临时调试：保�
 V4_CAPTURE_DIR = os.getenv("V4_CAPTURE_DIR", "").strip()  # 临时调试：保存 v4 验证码样本；留空关闭
 
 # 九宫格图片点选求解器（v3 新题型）；未启用或模型缺失时回退 gtlv 经典点选
-GRID_SOLVER_ENABLED = os.getenv("GRID_SOLVER_ENABLED", "1") != "0"
-GRID_MODEL_NAME = "clip-vit-base-patch32"
-GRID_MODEL_DIR = os.getenv("GRID_MODEL_DIR", f"/app/models/{GRID_MODEL_NAME}")
+NINE_SOLVER_ENABLED = os.getenv("NINE_SOLVER_ENABLED", "1") != "0"
+NINE_MODEL_NAME = "clip-vit-base-patch32"
+NINE_MODEL_DIR = os.getenv("NINE_MODEL_DIR", f"/app/models/{NINE_MODEL_NAME}")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("captcha-server")
@@ -124,19 +124,19 @@ _invalid_param_limiter = SlidingWindowLimiter(INVALID_PARAM_WINDOW, max_keys=204
 _background_v3_tasks: set[asyncio.Task] = set()
 _BOOT_ID = uuid.uuid4().hex
 _GEETEST_V4_CLASS = None
-_GRID_SOLVER = None
-_GRID_SOLVER_LOCK = threading.Lock()
+_NINE_SOLVER = None
+_NINE_SOLVER_LOCK = threading.Lock()
 # 这些 v4 题型内核未实现或明确不支持，直接在入口拒绝，避免内部异常/资源下载。
 _V4_UNSUPPORTED_RISK_TYPES = frozenset({"canvas", "pencil", "space"})
-_GRID_CONFIG_KEYS = frozenset(
+_NINE_CONFIG_KEYS = frozenset(
     {
-        "GRID_SOLVER_ENABLED",
-        "GRID_SCORE_METHOD",
-        "GRID_SCORE_TEMPERATURE",
-        "GRID_SCORE_THRESHOLD_MODE",
-        "GRID_SCORE_THRESHOLD",
-        "GRID_MAX_MATCHES",
-        "GRID_ORT_THREADS",
+        "NINE_SOLVER_ENABLED",
+        "NINE_SCORE_METHOD",
+        "NINE_SCORE_TEMPERATURE",
+        "NINE_SCORE_THRESHOLD_MODE",
+        "NINE_SCORE_THRESHOLD",
+        "NINE_MAX_MATCHES",
+        "NINE_ORT_THREADS",
     }
 )
 
@@ -145,7 +145,7 @@ def _apply_runtime_settings(changed_keys: set[str] | None = None) -> None:
     """把 WebUI 运行配置同步到热更新模块全局变量；重启项由启动阶段处理。"""
     global QUEUE_TIMEOUT, SOLVE_TIMEOUT, RETRY_AFTER, RATE_LIMIT_RPM
     global AUTH_FAIL_MAX, AUTH_FAIL_WINDOW, INVALID_PARAM_MAX, INVALID_PARAM_WINDOW
-    global CAPTURE_DIR, V4_CAPTURE_DIR, GRID_SOLVER_ENABLED, _GRID_SOLVER
+    global CAPTURE_DIR, V4_CAPTURE_DIR, NINE_SOLVER_ENABLED, _NINE_SOLVER
 
     QUEUE_TIMEOUT = runtime_settings.get_float("QUEUE_TIMEOUT")
     SOLVE_TIMEOUT = runtime_settings.get_float("SOLVE_TIMEOUT")
@@ -157,7 +157,7 @@ def _apply_runtime_settings(changed_keys: set[str] | None = None) -> None:
     INVALID_PARAM_WINDOW = runtime_settings.get_int("INVALID_PARAM_WINDOW")
     CAPTURE_DIR = runtime_settings.get_str("CAPTURE_DIR").strip()
     V4_CAPTURE_DIR = runtime_settings.get_str("V4_CAPTURE_DIR").strip()
-    GRID_SOLVER_ENABLED = runtime_settings.get_bool("GRID_SOLVER_ENABLED")
+    NINE_SOLVER_ENABLED = runtime_settings.get_bool("NINE_SOLVER_ENABLED")
 
     config.QUEUE_TIMEOUT = QUEUE_TIMEOUT
     config.SOLVE_TIMEOUT = SOLVE_TIMEOUT
@@ -180,9 +180,9 @@ def _apply_runtime_settings(changed_keys: set[str] | None = None) -> None:
 
     _auth_fail_limiter.set_window(AUTH_FAIL_WINDOW)
     _invalid_param_limiter.set_window(INVALID_PARAM_WINDOW)
-    if changed_keys is None or (changed_keys & _GRID_CONFIG_KEYS):
-        with _GRID_SOLVER_LOCK:
-            _GRID_SOLVER = None
+    if changed_keys is None or (changed_keys & _NINE_CONFIG_KEYS):
+        with _NINE_SOLVER_LOCK:
+            _NINE_SOLVER = None
 
 
 runtime_settings.register_listener(_apply_runtime_settings)
@@ -392,43 +392,43 @@ class _CapturingClickSolver:
 
 
 
-def _get_grid_solver():
+def _get_nine_solver():
     """返回进程内复用的九宫格求解器；模型缺失或加载失败返回 None。"""
-    global _GRID_SOLVER
-    if _GRID_SOLVER is not None:
-        return _GRID_SOLVER
-    with _GRID_SOLVER_LOCK:
-        if _GRID_SOLVER is not None:
-            return _GRID_SOLVER
-        model_dir = Path(GRID_MODEL_DIR)
+    global _NINE_SOLVER
+    if _NINE_SOLVER is not None:
+        return _NINE_SOLVER
+    with _NINE_SOLVER_LOCK:
+        if _NINE_SOLVER is not None:
+            return _NINE_SOLVER
+        model_dir = Path(NINE_MODEL_DIR)
         if not (model_dir / "vision_model.onnx").exists():
             log.warning(
                 "未找到九宫格模型，v3 将回退 gtlv 经典点选: dir=%s", model_dir
             )
             return None
         try:
-            from grid_solver import GridSolver
+            from nine_solver import NineSolver
 
-            _GRID_SOLVER = GridSolver(model_name=GRID_MODEL_NAME, model_dir=model_dir)
+            _NINE_SOLVER = NineSolver(model_name=NINE_MODEL_NAME, model_dir=model_dir)
             log.info(
-                "九宫格求解器已加载 model=%s dir=%s", GRID_MODEL_NAME, model_dir
+                "九宫格求解器已加载 model=%s dir=%s", NINE_MODEL_NAME, model_dir
             )
         except Exception:
             log.exception("加载九宫格求解器失败，v3 将回退 gtlv 经典点选")
             return None
-    return _GRID_SOLVER
+    return _NINE_SOLVER
 
 
 def _build_click_solver(capture_dir: Path | None):
     """按配置构建 v3 点选求解器：九宫格优先，其余题型交给方向/经典兜底。"""
     from icon_click_solver import RoutingClickSolver
 
-    grid_solver = _get_grid_solver() if GRID_SOLVER_ENABLED else None
-    if grid_solver is not None:
-        from grid_solver import HybridClickSolver
+    nine_solver = _get_nine_solver() if NINE_SOLVER_ENABLED else None
+    if nine_solver is not None:
+        from nine_solver import HybridClickSolver
 
         base_solver = HybridClickSolver(
-            grid_solver=grid_solver, include_details=capture_dir is not None
+            nine_solver=nine_solver, include_details=capture_dir is not None
         )
     else:
         from gtlv import Solver
@@ -893,12 +893,12 @@ async def health():
 
     if MOCK_MODE:
         v3_client = True
-        v3_grid = True
+        v3_nine = True
         v4_available = True
     else:
         v3_client = _module_available("gtlv")
-        grid_model = Path(GRID_MODEL_DIR) / "vision_model.onnx"
-        v3_grid = bool(GRID_SOLVER_ENABLED and grid_model.is_file())
+        nine_model = Path(NINE_MODEL_DIR) / "vision_model.onnx"
+        v3_nine = bool(NINE_SOLVER_ENABLED and nine_model.is_file())
         v4_available = _module_available("wulu_geetest_bypass")
 
     playwright_package = False
@@ -917,10 +917,10 @@ async def health():
     v3_browser_ready = True if MOCK_MODE else playwright_ready
     v3_click = bool(v3_client and v3_browser_ready)
     v3_slide = bool(v3_browser_ready)
-    grid_degraded = bool(GRID_SOLVER_ENABLED and not v3_grid)
+    nine_degraded = bool(NINE_SOLVER_ENABLED and not v3_nine)
     if not database_ok:
         status = "unavailable"
-    elif MOCK_MODE or (v3_browser_ready and v3_client and v4_available and not grid_degraded):
+    elif MOCK_MODE or (v3_browser_ready and v3_client and v4_available and not nine_degraded):
         status = "ok"
     else:
         status = "degraded"
@@ -931,7 +931,7 @@ async def health():
         "mode": "mock" if MOCK_MODE else "live",
         "database": {"ok": database_ok, "error": database_error},
         "v3_click": v3_click,
-        "v3_grid": bool(v3_grid),
+        "v3_nine": bool(v3_nine),
         "v3_slide": v3_slide,
         "v4": bool(v4_available),
         "playwright": {

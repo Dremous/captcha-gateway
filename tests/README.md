@@ -21,7 +21,7 @@ tests/
 
 - 45 张真实 3×3 九宫格验证码图片（含 2026-12-30 测试服务器新增的 7 张）。
 - `labels.json` 记录每张样本的 `file`、`prompt` 与正确格子 `matches`。
-- 由根目录 `eval_nine.py` 读取，用于 GitHub Actions 的 `eval-grid` 手动评测。
+- 由根目录 `eval_nine.py` 读取，用于 GitHub Actions 的 `eval-nine` 手动评测。
 
 ### `samples/icon/`
 

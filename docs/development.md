@@ -12,7 +12,7 @@ python test_auth_bypass.py
 python test_self_service.py
 python test_capture.py
 python test_v3_direct_pass.py
-python test_grid_layout.py
+python test_nine_layout.py
 python test_icon_click.py
 python test_health_stage.py
 python test_runtime.py
@@ -27,7 +27,7 @@ python test_v4_solvers.py
 
 ## 九宫格求解器离线评测
 
-`tests/samples/nine/` 内置 45 张真实 3×3 九宫格验证码样本（113 个正确格子），可在 Actions 手动触发 `eval-grid` 工作流，或本地有模型缓存时运行：
+`tests/samples/nine/` 内置 45 张真实 3×3 九宫格验证码样本（113 个正确格子），可在 Actions 手动触发 `eval-nine` 工作流，或本地有模型缓存时运行：
 
 ```bash
 pip install -r requirements.txt
@@ -42,5 +42,5 @@ python eval_nine.py \
 | 工作流 | 触发 | 内容 |
 | --- | --- | --- |
 | `smoke-test` | push / PR | 构建 React WebUI，运行协议、管理后台、免鉴权、自助申请、v3 样本保存、v3 浏览器适配、九宫格几何、图标方向点选、v4 兼容与 phrase/word/icon 兜底及健康检查/失败阶段测试 |
-| `eval-grid` | 手动触发 | 九宫格离线评测 |
+| `eval-nine` | 手动触发 | 九宫格离线评测 |
 | `docker` | push main / 手动触发 | 构建并推送 GHCR 镜像，启动容器检查 `/health` 和 Mock 识别 |

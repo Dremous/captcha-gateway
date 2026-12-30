@@ -163,7 +163,7 @@ async def case_browser_nine_and_space():
             "pic_type": "nine",
             "pic": "pic/nine.jpg",
             "coords": [[34.0, 123.0], [204.0, 123.0]],
-            "grid_indices": [0, 4],
+            "nine_indices": [0, 4],
         }
         async with NineAwareClient(click_solver=RecordingSolver()) as client:
             result = await client.solve("gt-n", "ch-n")
@@ -325,7 +325,7 @@ class NineFakeSolver:
         self.calls.append((image, pic_type))
         return SimpleNamespace(
             coords=[(56.0, 56.0), (169.0, 169.0)],
-            grid_indices=[0, 4],
+            nine_indices=[0, 4],
         )
 
 
@@ -364,7 +364,7 @@ async def case_browser_nine_click():
         f"{out!r} calls={solver.calls!r} urls={ctx.request.urls!r}",
     )
     check(
-        "九宫格按 grid_indices 点击对应格中心后再点击确认",
+        "九宫格按 nine_indices 点击对应格中心后再点击确认",
         len(mouse.down_positions) == 3
         and abs(mouse.down_positions[0][0] - 150.0) <= 2.0
         and abs(mouse.down_positions[0][1] - 130.0) <= 2.0
@@ -376,7 +376,7 @@ async def case_browser_nine_click():
     )
 
     probe_mouse = FakeClickMouse()
-    slide_browser._click_grid_cell_human(
+    slide_browser._click_nine_cell_human(
         probe_mouse, {"x": 100.0, "y": 80.0, "width": 100.0, "height": 100.0}
     )
     check(

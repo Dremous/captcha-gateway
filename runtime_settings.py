@@ -40,7 +40,7 @@ GROUPS = [
         "description": "v3 浏览器鼠标后端、无头模式、脚本地址与浏览器路径。",
     },
     {
-        "id": "grid",
+        "id": "nine",
         "title": "九宫格求解器",
         "description": "本地 CLIP ONNX 九宫格求解的开关、打分参数与推理线程。",
     },
@@ -195,36 +195,36 @@ FIELDS: list[dict[str, Any]] = [
     ),
     # 九宫格
     _field(
-        "GRID_SOLVER_ENABLED", "grid", "启用九宫格求解器", "bool", True,
+        "NINE_SOLVER_ENABLED", "nine", "启用九宫格求解器", "bool", True,
         "关闭后 v3 点选不使用本地九宫格识别，直接交给经典点选求解器。",
     ),
     _field(
-        "GRID_SCORE_METHOD", "grid", "打分方式", "enum", "dot",
+        "NINE_SCORE_METHOD", "nine", "打分方式", "enum", "dot",
         "dot 为标签分布点积（推荐），hist 为直方图交集，direct 为图像向量直接相似度。",
         options=["dot", "hist", "direct"],
     ),
     _field(
-        "GRID_SCORE_TEMPERATURE", "grid", "softmax 温度", "float", 150.0,
+        "NINE_SCORE_TEMPERATURE", "nine", "softmax 温度", "float", 150.0,
         "标签分布 softmax 温度；默认 150。",
         min_value=0.0, strict_min=True, step="0.1",
     ),
     _field(
-        "GRID_SCORE_THRESHOLD_MODE", "grid", "阈值模式", "enum", "absolute",
+        "NINE_SCORE_THRESHOLD_MODE", "nine", "阈值模式", "enum", "absolute",
         "absolute 为绝对分数，relative_max 为最高分相对比例。",
         options=["absolute", "relative_max"],
     ),
     _field(
-        "GRID_SCORE_THRESHOLD", "grid", "选格阈值", "float", 0.003,
+        "NINE_SCORE_THRESHOLD", "nine", "选格阈值", "float", 0.003,
         "absolute 下为绝对分数，relative_max 下为最高分比例。",
         min_value=0.0, step="0.0001",
     ),
     _field(
-        "GRID_MAX_MATCHES", "grid", "最多点击格数", "int", 5,
+        "NINE_MAX_MATCHES", "nine", "最多点击格数", "int", 5,
         "单张九宫格最多点击格数，兼容最多 5 个正确答案。",
         min_value=1, max_value=9, unit="个",
     ),
     _field(
-        "GRID_ORT_THREADS", "grid", "ONNX 推理线程数", "int", 2,
+        "NINE_ORT_THREADS", "nine", "ONNX 推理线程数", "int", 2,
         "ONNX Runtime 推理线程数。",
         min_value=1, max_value=256, unit="线程",
     ),

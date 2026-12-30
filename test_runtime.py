@@ -33,7 +33,7 @@ os.environ.update(
 import httpx  # noqa: E402
 import access  # noqa: E402
 import admin  # noqa: E402
-import grid_solver as gs  # noqa: E402
+import nine_solver as gs  # noqa: E402
 import main as m  # noqa: E402
 import slide_browser  # noqa: E402
 import storage  # noqa: E402
@@ -148,8 +148,8 @@ def test_key_cache():
     )
 
 
-def test_grid_details_race():
-    class StubGrid(gs.GridSolver):
+def test_nine_details_race():
+    class StubNine(gs.NineSolver):
         def __init__(self):
             self.labels = ["item"] * 9
             self.model_name = "stub"
@@ -159,11 +159,11 @@ def test_grid_details_race():
             self.threshold_mode = "relative_max"
             self.max_matches = 5
 
-        def encode_grid(self, image):
-            layout = gs.GridLayout(
+        def encode_nine(self, image):
+            layout = gs.NineLayout(
                 cells=tuple((0, 0, 10, 10) for _ in range(9)),
                 prompt_box=(0, 0, 5, 5),
-                grid_bottom=30,
+                nine_bottom=30,
             )
             return {"layout": layout}
 
@@ -187,25 +187,25 @@ def test_grid_details_race():
             )
             return scores, prompt_probs, cell_probs, top_labels
 
-    stub = StubGrid()
+    stub = StubNine()
     res = stub.solve(b"stub-image")
     check(
-        "GridSolver 默认不生成详情且不写共享 last_details",
+        "NineSolver 默认不生成详情且不写共享 last_details",
         res.details is None and not hasattr(stub, "last_details"),
         str(getattr(res, "details", None)),
     )
     res_detail = stub.solve(b"stub-image", include_details=True)
     check(
-        "GridSolver 仅在 include_details=True 时生成完整详情",
+        "NineSolver 仅在 include_details=True 时生成完整详情",
         res_detail.details is not None
-        and res_detail.details.get("solver") == "grid"
+        and res_detail.details.get("solver") == "nine"
         and res_detail.details.get("matched") == [0]
         and len(res_detail.details.get("prompt_top", [])) > 0
         and len(res_detail.details.get("cells", [])) == 9
         and not hasattr(stub, "last_details"),
         str(getattr(res_detail, "details", None)),
     )
-    hybrid_default = gs.HybridClickSolver(grid_solver=stub, classic_solver=object())
+    hybrid_default = gs.HybridClickSolver(nine_solver=stub, classic_solver=object())
     hybrid_default_result = hybrid_default.solve(b"stub-image")
     check(
         "HybridClickSolver 默认不开启详情",
@@ -213,7 +213,7 @@ def test_grid_details_race():
         str(getattr(hybrid_default_result, "details", None)),
     )
     hybrid_detail = gs.HybridClickSolver(
-        grid_solver=stub, classic_solver=object(), include_details=True
+        nine_solver=stub, classic_solver=object(), include_details=True
     )
     hybrid_detail_result = hybrid_detail.solve(b"stub-image")
     check(
@@ -224,20 +224,20 @@ def test_grid_details_race():
         str(hybrid_detail.last_details),
     )
 
-    class LegacyGrid:
-        last_details = {"solver": "grid"}
+    class LegacyNine:
+        last_details = {"solver": "nine"}
 
         def solve(self, image):
-            return {"grid": True}
+            return {"nine": True}
 
-    hybrid_legacy = gs.HybridClickSolver(grid_solver=LegacyGrid(), classic_solver=object())
+    hybrid_legacy = gs.HybridClickSolver(nine_solver=LegacyNine(), classic_solver=object())
     legacy_res = hybrid_legacy.solve(b"fake")
     check(
         "HybridClickSolver 兼容旧求解器 last_details",
-        legacy_res == {"grid": True} and hybrid_legacy.last_details == {"solver": "grid"},
+        legacy_res == {"nine": True} and hybrid_legacy.last_details == {"solver": "nine"},
     )
 
-    class ConcurrentGrid:
+    class ConcurrentNine:
         last_details = None
 
         def __init__(self):
@@ -248,21 +248,21 @@ def test_grid_details_race():
             # 模拟旧实现写共享属性，验证并发下不会互相串详情
             self.last_details = {"request": label}
             self.barrier.wait(timeout=5)
-            return gs.GridClickResult(
+            return gs.NineClickResult(
                 coords=[(1.0, 2.0)],
                 confidences=[0.9],
                 k=1,
                 m=9,
                 margin=0.1,
-                grid_indices=[0],
+                nine_indices=[0],
                 details={"request": label},
             )
 
-    shared = ConcurrentGrid()
+    shared = ConcurrentNine()
     results = {}
 
     def worker(label):
-        hybrid = gs.HybridClickSolver(grid_solver=shared, classic_solver=object())
+        hybrid = gs.HybridClickSolver(nine_solver=shared, classic_solver=object())
         try:
             out = hybrid.solve(label.encode("utf-8"))
             results[label] = (out.details, hybrid.last_details)
@@ -290,7 +290,7 @@ def test_grid_details_race():
         k = 1
         m = 9
         margin = 0.2
-        grid_indices = [0]
+        nine_indices = [0]
         details = {"request": "capture"}
 
     class StaleDetailSolver:
@@ -306,7 +306,7 @@ def test_grid_details_race():
         check("样本记录优先使用结果携带的 details", rec.get("details") == {"request": "capture"}, str(rec))
 
     with tempfile.TemporaryDirectory() as tmp:
-        cap_solver = gs.HybridClickSolver(grid_solver=stub, classic_solver=object())
+        cap_solver = gs.HybridClickSolver(nine_solver=stub, classic_solver=object())
         cap = m._CapturingClickSolver(Path(tmp), solver=cap_solver)
         cap.solve(b"\xff\xd8\xff\xe0img")
         rec = json.loads((Path(tmp) / "click_01.json").read_text(encoding="utf-8"))
@@ -476,7 +476,7 @@ def test_async_logging():
                 captcha_type="nine",
                 error_stage=None if success else "verify",
                 challenge_expired=False,
-                solver="grid",
+                solver="nine",
             )
         check(
             "后台日志写线程已启动",
@@ -1676,7 +1676,7 @@ async def run():
     test_rate_limiter()
     test_settings_cache()
     test_key_cache()
-    test_grid_details_race()
+    test_nine_details_race()
     test_access_200_log_filter()
     test_clip_lazy_text()
     test_slide_browser_helpers()

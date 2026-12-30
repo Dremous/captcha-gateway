@@ -29,20 +29,20 @@ from typing import Iterable, Sequence
 import numpy as np
 from PIL import Image, ImageOps
 
-log = logging.getLogger("captcha-server.grid")
+log = logging.getLogger("captcha-server.nine")
 
 
-class NotGridCaptchaError(ValueError):
+class NotNineCaptchaError(ValueError):
     """图片不是九宫格图片点选题型，应回退到经典点选求解器。"""
 
 
 # ---------------- 九宫格几何解析 ----------------
 
 @dataclass(frozen=True)
-class GridLayout:
+class NineLayout:
     cells: tuple[tuple[int, int, int, int], ...]
     prompt_box: tuple[int, int, int, int]
-    grid_bottom: int
+    nine_bottom: int
 
     @property
     def centers(self) -> tuple[tuple[float, float], ...]:
@@ -100,7 +100,7 @@ def _axis_cells(first: tuple[int, int], second: tuple[int, int], size: int) -> t
     return cells
 
 
-def detect_grid_layout(image: Image.Image) -> GridLayout | None:
+def detect_nine_layout(image: Image.Image) -> NineLayout | None:
     """检测 3x3 网格 + 底部左下角提示图标；不是该题型返回 None。"""
     gray = np.asarray(image.convert("L"), dtype=np.float32)
     h, w = gray.shape
@@ -123,13 +123,13 @@ def detect_grid_layout(image: Image.Image) -> GridLayout | None:
         for (y0, y1) in rows
         for (x0, x1) in cols
     )
-    grid_bottom = rows[2][1]
-    strip_h = h - grid_bottom
+    nine_bottom = rows[2][1]
+    strip_h = h - nine_bottom
     if strip_h < 16 or strip_h > h * 0.25:
         return None
 
     # 底部白底提示框：通常在最左侧；先找到从左起连续的白色列，避免裁到右侧黑底区域
-    strip = gray[grid_bottom:, :]
+    strip = gray[nine_bottom:, :]
     white_cols = (strip[:3, :] > 225).mean(axis=0) > 0.6
     white_w = 0
     while white_w < len(white_cols) and white_cols[white_w]:
@@ -144,10 +144,10 @@ def detect_grid_layout(image: Image.Image) -> GridLayout | None:
     if len(xs) < 12:
         return None
     px0, px1 = int(xs.min()), int(xs.max()) + 1
-    py0, py1 = int(ys.min()) + grid_bottom, int(ys.max()) + 1 + grid_bottom
+    py0, py1 = int(ys.min()) + nine_bottom, int(ys.max()) + 1 + nine_bottom
     if px1 - px0 < 4 or py1 - py0 < 8:
         return None
-    return GridLayout(cells=cells, prompt_box=(px0, py0, px1, py1), grid_bottom=grid_bottom)
+    return NineLayout(cells=cells, prompt_box=(px0, py0, px1, py1), nine_bottom=nine_bottom)
 
 
 def _pad_to_square(image: Image.Image, background=(255, 255, 255)) -> Image.Image:
@@ -158,11 +158,11 @@ def _pad_to_square(image: Image.Image, background=(255, 255, 255)) -> Image.Imag
     return canvas
 
 
-def extract_views(image: Image.Image, layout: GridLayout | None = None) -> tuple[Image.Image, list[Image.Image]]:
+def extract_views(image: Image.Image, layout: NineLayout | None = None) -> tuple[Image.Image, list[Image.Image]]:
     """裁出提示图标（白底方形）与 9 个格子图片。"""
-    layout = layout or detect_grid_layout(image)
+    layout = layout or detect_nine_layout(image)
     if layout is None:
-        raise NotGridCaptchaError("not a 3x3 grid captcha")
+        raise NotNineCaptchaError("not a 3x3 nine-cell captcha")
     x0, y0, x1, y1 = layout.prompt_box
     # 提示图标周围留白，模拟完整的白底图标
     prompt = image.crop((x0, y0, x1, y1)).convert("RGB")
@@ -282,7 +282,7 @@ class ClipBackbone:
         import onnxruntime as ort
 
         self._ort = ort
-        self._ort_threads = int(os.getenv("GRID_ORT_THREADS", "2"))
+        self._ort_threads = int(os.getenv("NINE_ORT_THREADS", "2"))
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = self._ort_threads
         opts.inter_op_num_threads = 1
@@ -445,7 +445,7 @@ def select_matches(
 
 
 @dataclass
-class GridClickResult:
+class NineClickResult:
     """九宫格点选结果：兼容 gtlv.ClickResult 字段并携带 0 基格子索引。"""
 
     coords: list[tuple[float, float]]
@@ -453,12 +453,12 @@ class GridClickResult:
     k: int
     m: int
     margin: float
-    grid_indices: list[int]
+    nine_indices: list[int]
     details: dict | None = None
 
 
-class GridSolver:
-    """九宫格点选求解器，输出 GridClickResult。"""
+class NineSolver:
+    """九宫格点选求解器，输出 NineClickResult。"""
 
     def __init__(
         self,
@@ -477,38 +477,38 @@ class GridSolver:
         if self.model_name not in MODEL_SPECS:
             supported = ", ".join(sorted(MODEL_SPECS))
             raise ValueError(
-                f"unsupported grid model: {self.model_name}; supported: {supported}"
+                f"unsupported nine model: {self.model_name}; supported: {supported}"
             )
         spec = MODEL_SPECS[self.model_name]
         if model_dir is None:
-            model_dir = os.getenv("GRID_MODEL_DIR") or f"/app/models/{self.model_name}"
+            model_dir = os.getenv("NINE_MODEL_DIR") or f"/app/models/{self.model_name}"
         self.model_dir = Path(model_dir)
         self.backbone = ClipBackbone(self.model_name, self.model_dir, auto_download=auto_download)
         self.labels = self._load_labels(labels_path)
-        self.method = method or os.getenv("GRID_SCORE_METHOD", spec["default_method"])
+        self.method = method or os.getenv("NINE_SCORE_METHOD", spec["default_method"])
         if self.method not in ("hist", "dot", "direct"):
-            raise ValueError(f"unknown grid score method: {self.method}")
+            raise ValueError(f"unknown nine score method: {self.method}")
         self.temperature = float(
             temperature
             if temperature is not None
-            else os.getenv("GRID_SCORE_TEMPERATURE", spec["default_temperature"])
+            else os.getenv("NINE_SCORE_TEMPERATURE", spec["default_temperature"])
         )
         self.threshold = float(
             threshold
             if threshold is not None
-            else os.getenv("GRID_SCORE_THRESHOLD", spec["default_threshold"])
+            else os.getenv("NINE_SCORE_THRESHOLD", spec["default_threshold"])
         )
         self.threshold_mode = str(
             threshold_mode
             if threshold_mode is not None
-            else os.getenv("GRID_SCORE_THRESHOLD_MODE", spec["default_threshold_mode"])
+            else os.getenv("NINE_SCORE_THRESHOLD_MODE", spec["default_threshold_mode"])
         )
         if self.threshold_mode not in ("relative_max", "absolute"):
             raise ValueError(f"unknown threshold mode: {self.threshold_mode}")
         self.max_matches = int(
             max_matches
             if max_matches is not None
-            else os.getenv("GRID_MAX_MATCHES", str(spec.get("default_max_matches", 5)))
+            else os.getenv("NINE_MAX_MATCHES", str(spec.get("default_max_matches", 5)))
         )
         self._text_photo, self._text_icon = self._text_embeddings()
 
@@ -547,17 +547,17 @@ class GridSolver:
             log.warning("保存文本向量缓存失败 %s: %s", cache_path, exc)
         return photo, icon
 
-    def encode_grid(self, image_bytes: bytes) -> dict:
+    def encode_nine(self, image_bytes: bytes) -> dict:
         """解析九宫格并计算图像/文本向量，供 solve 与离线评测复用。"""
         try:
             from io import BytesIO
 
             image = Image.open(BytesIO(image_bytes)).convert("RGB")
         except Exception as exc:
-            raise NotGridCaptchaError(f"cannot decode image: {exc}") from exc
-        layout = detect_grid_layout(image)
+            raise NotNineCaptchaError(f"cannot decode image: {exc}") from exc
+        layout = detect_nine_layout(image)
         if layout is None:
-            raise NotGridCaptchaError("not a 3x3 grid captcha")
+            raise NotNineCaptchaError("not a 3x3 nine-cell captcha")
         prompt_img, cell_imgs = extract_views(image, layout)
         vis = self.backbone.embed_images([prompt_img] + cell_imgs)
         vis_prompt = vis[0]
@@ -598,7 +598,7 @@ class GridSolver:
         elif method == "direct":
             scores = encoded["direct"]
         else:
-            raise ValueError(f"unknown grid score method: {method}")
+            raise ValueError(f"unknown nine score method: {method}")
         top_labels = None
         if include_top_labels:
             top_idx = np.argsort(-cell_probs, axis=1)[:, :3]
@@ -614,14 +614,14 @@ class GridSolver:
         )
 
     def solve(self, image: bytes, *, include_details: bool = False):
-        encoded = self.encode_grid(image)
+        encoded = self.encode_nine(image)
         scores, prompt_probs, _, top_labels = self.scores_from_encoded(
             encoded, include_top_labels=include_details
         )
         selected = select_matches(
             scores, self.threshold, self.max_matches, mode=self.threshold_mode
         )
-        layout: GridLayout = encoded["layout"]
+        layout: NineLayout = encoded["layout"]
         centers = layout.centers
         coords = [(float(centers[i][0]), float(centers[i][1])) for i in selected]
         confidences = [float(max(0.0, min(1.0, scores[i]))) for i in selected]
@@ -637,7 +637,7 @@ class GridSolver:
             ]
             top_labels = top_labels or []
             details = {
-                "solver": "grid",
+                "solver": "nine",
                 "model": self.model_name,
                 "method": self.method,
                 "temperature": self.temperature,
@@ -659,45 +659,45 @@ class GridSolver:
                 ],
             }
         # nine 题型的 a 参数需要 1 基 col_row，保留 0 基格子索引供协议层编码。
-        return GridClickResult(
+        return NineClickResult(
             coords=coords,
             confidences=confidences,
             k=len(selected),
             m=len(scores),
             margin=float(margin),
-            grid_indices=list(selected),
+            nine_indices=list(selected),
             details=details,
         )
 
 
 class HybridClickSolver:
-    """九宫格题型走 GridSolver，其余题型回退原 gtlv.Solver。"""
+    """九宫格题型走 NineSolver，其余题型回退原 gtlv.Solver。"""
 
     def __init__(
         self,
-        grid_solver: GridSolver | None = None,
+        nine_solver: NineSolver | None = None,
         classic_solver=None,
         *,
         include_details: bool = False,
     ):
-        self._grid = grid_solver
+        self._nine = nine_solver
         self._classic = classic_solver
         self.include_details = include_details
         self.last_details = None
 
     def solve(self, image: bytes):
-        if self._grid is not None:
+        if self._nine is not None:
             try:
-                if self.include_details and isinstance(self._grid, GridSolver):
-                    result = self._grid.solve(image, include_details=True)
+                if self.include_details and isinstance(self._nine, NineSolver):
+                    result = self._nine.solve(image, include_details=True)
                 else:
-                    result = self._grid.solve(image)
+                    result = self._nine.solve(image)
                 details = getattr(result, "details", None)
                 if details is None:
-                    details = getattr(self._grid, "last_details", None)
+                    details = getattr(self._nine, "last_details", None)
                 self.last_details = details
                 return result
-            except NotGridCaptchaError:
+            except NotNineCaptchaError:
                 pass
         if self._classic is None:
             from gtlv import Solver
@@ -710,7 +710,7 @@ class HybridClickSolver:
 
 def prepare_model(model_name: str, model_dir: str | Path) -> None:
     """Docker 构建阶段调用：下载模型并预计算标签文本向量。"""
-    solver = GridSolver(model_name=model_name, model_dir=model_dir, auto_download=True)
+    solver = NineSolver(model_name=model_name, model_dir=model_dir, auto_download=True)
     log.info(
         "九宫格模型准备完成 model=%s dir=%s labels=%d",
         solver.model_name,

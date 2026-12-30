@@ -1,4 +1,4 @@
-name: eval-grid
+name: eval-nine
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ on:
         type: string
 
 jobs:
-  eval-grid:
+  eval-nine:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,12 +26,12 @@ jobs:
           python-version: "3.12"
       - name: Install eval deps
         run: pip install numpy pillow onnxruntime 'tokenizers>=0.20,<1.0'
-      - name: Cache grid model
+      - name: Cache nine model
         uses: actions/cache@v4
         with:
-          path: ~/.cache/grid-models
-          key: grid-model-${{ inputs.model }}
-      - name: Evaluate on real nine-grid samples
+          path: ~/.cache/nine-models
+          key: nine-model-${{ inputs.model }}
+      - name: Evaluate on real 3×3 nine-cell samples
         env:
           EVAL_MODEL: ${{ inputs.model }}
           EVAL_EXTRA_ARGS: ${{ inputs.extra_args }}

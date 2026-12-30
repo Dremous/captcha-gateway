@@ -1,6 +1,6 @@
 """九宫格几何解析与选择逻辑单元测试（不加载模型、不发网络请求）。
 
-用法：python test_grid_layout.py
+用法：python test_nine_layout.py
 """
 
 import json
@@ -12,7 +12,7 @@ os.environ.setdefault("MOCK_MODE", "1")
 
 from PIL import Image  # noqa: E402
 
-import grid_solver as gs  # noqa: E402
+import nine_solver as gs  # noqa: E402
 import main as m  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
@@ -35,7 +35,7 @@ def test_layouts():
     labels = json.loads((DATA / "labels.json").read_text(encoding="utf-8"))
     for entry in labels:
         image = Image.open(DATA / entry["file"]).convert("RGB")
-        layout = gs.detect_grid_layout(image)
+        layout = gs.detect_nine_layout(image)
         if layout is None:
             check(f"识别九宫格布局 {entry['file']}", False, "layout=None")
             continue
@@ -57,12 +57,12 @@ def test_layouts():
         )
 
 
-def test_non_grid():
+def test_non_nine():
     image = Image.new("RGB", (344, 384), (120, 130, 140))
-    check("普通图片不会被误判为九宫格", gs.detect_grid_layout(image) is None)
+    check("普通图片不会被误判为九宫格", gs.detect_nine_layout(image) is None)
     # 经典点选（图片里没有 3x3 黑线分隔）也返回 None
     noisy = Image.effect_noise((344, 384), 60).convert("RGB")
-    check("噪点图不会被误判为九宫格", gs.detect_grid_layout(noisy) is None)
+    check("噪点图不会被误判为九宫格", gs.detect_nine_layout(noisy) is None)
 
 
 def test_select_matches():
@@ -108,9 +108,9 @@ def test_select_matches():
     )
 
 
-class FakeGrid:
+class FakeNine:
     def solve(self, image):
-        raise gs.NotGridCaptchaError("not grid")
+        raise gs.NotNineCaptchaError("not nine")
 
 
 class FakeClassic:
@@ -123,22 +123,22 @@ class FakeClassic:
         return {"classic": True}
 
 
-class FakeGridOk:
-    last_details = {"solver": "grid"}
+class FakeNineOk:
+    last_details = {"solver": "nine"}
 
     def solve(self, image):
-        return {"grid": True}
+        return {"nine": True}
 
 
 def test_hybrid_fallback():
     classic = FakeClassic()
-    hybrid = gs.HybridClickSolver(grid_solver=FakeGrid(), classic_solver=classic)
+    hybrid = gs.HybridClickSolver(nine_solver=FakeNine(), classic_solver=classic)
     res = hybrid.solve(b"fake")
     check("非九宫格回退经典求解器", res == {"classic": True} and classic.called == 1)
 
-    hybrid_ok = gs.HybridClickSolver(grid_solver=FakeGridOk(), classic_solver=classic)
+    hybrid_ok = gs.HybridClickSolver(nine_solver=FakeNineOk(), classic_solver=classic)
     res2 = hybrid_ok.solve(b"fake")
-    check("九宫格走 GridSolver 并暴露 details", res2 == {"grid": True} and hybrid_ok.last_details == {"solver": "grid"})
+    check("九宫格走 NineSolver 并暴露 details", res2 == {"nine": True} and hybrid_ok.last_details == {"solver": "nine"})
 
 
 def test_nine_protocol():
@@ -154,7 +154,7 @@ def test_nine_protocol():
     check("nine 空选格报错", empty_bad)
 
     try:
-        gs.GridSolver(model_name="unknown-model")
+        gs.NineSolver(model_name="unknown-model")
         invalid_model_bad = False
     except ValueError as exc:
         invalid_model_bad = "unknown-model" in str(exc)
@@ -162,18 +162,18 @@ def test_nine_protocol():
 
 
 def test_main_builder_fallback():
-    old_enabled = m.GRID_SOLVER_ENABLED
-    m.GRID_SOLVER_ENABLED = False
+    old_enabled = m.NINE_SOLVER_ENABLED
+    m.NINE_SOLVER_ENABLED = False
     try:
         solver = m._build_click_solver(None)
         check("关闭九宫格时构建普通求解器", hasattr(solver, "solve"))
     finally:
-        m.GRID_SOLVER_ENABLED = old_enabled
+        m.NINE_SOLVER_ENABLED = old_enabled
 
 
 if __name__ == "__main__":
     test_layouts()
-    test_non_grid()
+    test_non_nine()
     test_select_matches()
     test_nine_protocol()
     test_hybrid_fallback()

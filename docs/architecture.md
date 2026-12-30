@@ -43,10 +43,10 @@ docker run -d --name captcha-gateway -p 8000:8000 \
 ```
 
 - v3 请求直接加载极验页面并点击「开始验证」，在浏览器内按实际出现的组件处理：直通读取 validate、滑块模拟拖动、图标/文字点选与九宫格调用本地求解器计算坐标后在页面内点击并提交；图标方向题优先走方向箭头匹配，不适用时自动回退经典点选
-- 九宫格从 `.geetest_item_wrap` 子元素 `img` 读取原始整图后交给九宫格求解器，并按 `grid_indices` 点击对应子格中心；连续选格使用轻量拟人点击并保留随机间隔；取图失败记录为 `error_stage=load`，题型保持 `nine`
+- 九宫格从 `.geetest_item_wrap` 子元素 `img` 读取原始整图后交给九宫格求解器，并按 `nine_indices` 点击对应子格中心；连续选格使用轻量拟人点击并保留随机间隔；取图失败记录为 `error_stage=load`，题型保持 `nine`
 - 不再在浏览器流程前调用 `get.php`/`ajax.php` 预检，避免提前消耗同一 challenge 导致滑块流程出现 `未出现滑块` 或 `old challenge`
 - 点选模型仅作为浏览器页面点击坐标的本地求解器；v3 不再走 gtlv HTTP 协议流程
-- 浏览器通过真实 HTTP 源加载极验官方 JS 生成 `w`（提交由页面自身完成）；滑块使用 canvas 缺口/拼图块轮廓掩码匹配定位目标并模拟拖动，普通点选按图片原始尺寸与元素宽度比例映射点击坐标，九宫格按 `grid_indices` 点击对应子格中心
+- 浏览器通过真实 HTTP 源加载极验官方 JS 生成 `w`（提交由页面自身完成）；滑块使用 canvas 缺口/拼图块轮廓掩码匹配定位目标并模拟拖动，普通点选按图片原始尺寸与元素宽度比例映射点击坐标，九宫格按 `nine_indices` 点击对应子格中心
 - 默认在镜像内用 `Xvfb` 虚拟显示运行有头 Chromium，并通过 `xdotool` 发送系统级鼠标移动/按下/抬起事件（`PLAYWRIGHT_MOUSE_BACKEND=auto`）；主机缺少 `Xvfb`/`xdotool` 时自动回退新版无头 CDP 模式（`--headless=new`）
 - 无头 CDP 模式按实际 Chromium 主版本生成普通 UA，避免旧无头 UA、自动化启动标记和过度指纹伪装触发异常流程
 - 求解结果包含 `mouse_backend` 字段（`xdotool` 或 `cdp`），便于确认真实请求使用的鼠标后端

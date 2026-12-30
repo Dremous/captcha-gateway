@@ -39,8 +39,8 @@ jobs:
         run: python test_capture.py
       - name: Run v3 direct-pass test
         run: python test_v3_direct_pass.py
-      - name: Run grid captcha geometry test
-        run: python test_grid_layout.py
+      - name: Run nine captcha geometry test
+        run: python test_nine_layout.py
       - name: Run v3 icon direction click test
         run: python test_icon_click.py
       - name: Run health check, failure stage and Playwright browser logic test

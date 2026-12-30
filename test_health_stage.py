@@ -75,7 +75,7 @@ async def test_health_and_api():
             and j.get("mode") == "mock"
             and j.get("database", {}).get("ok") is True
             and j.get("v3_click") is True
-            and j.get("v3_grid") is True
+            and j.get("v3_nine") is True
             and j.get("v3_slide") is True
             and j.get("v4") is True
             and isinstance(j.get("playwright"), dict),
@@ -250,7 +250,7 @@ def test_storage_migration():
                 captcha_type="nine",
                 error_stage="verify",
                 challenge_expired=True,
-                solver="grid",
+                solver="nine",
             )
             data = storage.list_requests(limit=10)
             new_row = next(x for x in data["items"] if x["request_id"] == "new-req")
@@ -260,7 +260,7 @@ def test_storage_migration():
                 new_row.get("captcha_type") == "nine"
                 and new_row.get("error_stage") == "verify"
                 and new_row.get("challenge_expired") is True
-                and new_row.get("solver") == "grid"
+                and new_row.get("solver") == "nine"
                 and old_row.get("error_stage") is None
                 and old_row.get("challenge_expired") is False,
                 str(new_row),
