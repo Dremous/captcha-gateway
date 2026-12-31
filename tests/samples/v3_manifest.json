@@ -1,7 +1,7 @@
 {
-  "description": "2026-12-29 至 2026-12-30 测试服务器真实 v3 样本（图标点选、文字点选与九宫格）",
+  "description": "2026-12-29 至 2026-12-31 测试服务器真实 v3 样本（图标点选、文字点选与九宫格）",
   "source": "captcha-gateway test server captures",
-  "count": 23,
+  "count": 27,
   "samples": [
     {
       "file": "icon/20261229-185305_click_01.jpg",
@@ -696,6 +696,139 @@
       "margin": 0.001343446085229516,
       "capture_time": "20261230-093211",
       "sha256": "8cda4eda44dcadbd85885088446330dc1744a7fb06f03ec601cb4a7d2d479093"
+    },
+    {
+      "file": "nine/20261231-083019_click_01.jpg",
+      "pic_type": "nine",
+      "ok": true,
+      "answer": "1_1,2_1,3_2,3_3",
+      "error": null,
+      "error_stage": null,
+      "k": 4,
+      "m": 9,
+      "coords": [
+        [
+          56.0,
+          56.0
+        ],
+        [
+          172.0,
+          56.0
+        ],
+        [
+          288.0,
+          172.0
+        ],
+        [
+          288.0,
+          288.0
+        ]
+      ],
+      "confidences": [
+        0.49207526445388794,
+        0.5275006890296936,
+        0.4994439482688904,
+        0.5064595937728882
+      ],
+      "margin": 0.4917950064118486,
+      "capture_time": "20261231-083019",
+      "sha256": "62dfafdaf4f585d5b99b6aa5ef4d68202204fa92c77e76bc0d039ab86d44d437"
+    },
+    {
+      "file": "nine/20261231-083034_click_01.jpg",
+      "pic_type": "nine",
+      "ok": false,
+      "answer": null,
+      "error": "SolveFailure: playwright nine failed: 验证失败 请按提示重新操作",
+      "error_stage": "verify",
+      "k": 3,
+      "m": 9,
+      "coords": [
+        [
+          56.0,
+          172.0
+        ],
+        [
+          172.0,
+          172.0
+        ],
+        [
+          56.0,
+          288.0
+        ]
+      ],
+      "confidences": [
+        0.011555599980056286,
+        0.022850222885608673,
+        0.03211893513798714
+      ],
+      "margin": 0.008724117185920477,
+      "capture_time": "20261231-083034",
+      "sha256": "1b179231b39cb860f1eee86d65bf01efe1e07aa176bc914584606e4b55220aa5"
+    },
+    {
+      "file": "nine/20261231-083042_click_01.jpg",
+      "pic_type": "nine",
+      "ok": true,
+      "answer": "1_1,1_3,3_3",
+      "error": null,
+      "error_stage": null,
+      "k": 3,
+      "m": 9,
+      "coords": [
+        [
+          56.0,
+          56.0
+        ],
+        [
+          56.0,
+          288.0
+        ],
+        [
+          288.0,
+          288.0
+        ]
+      ],
+      "confidences": [
+        0.07814357429742813,
+        0.03785814344882965,
+        0.008326043374836445
+      ],
+      "margin": 0.007963338255649433,
+      "capture_time": "20261231-083042",
+      "sha256": "ad30ec518662465884fb603f6deee3ffdaadf6924e0c34c665db87115023acfb"
+    },
+    {
+      "file": "nine/20261231-093320_click_01.jpg",
+      "pic_type": "nine",
+      "ok": true,
+      "answer": "1_1,3_1,3_2",
+      "error": null,
+      "error_stage": null,
+      "k": 3,
+      "m": 9,
+      "coords": [
+        [
+          56.0,
+          56.0
+        ],
+        [
+          288.0,
+          56.0
+        ],
+        [
+          288.0,
+          172.0
+        ]
+      ],
+      "confidences": [
+        0.018088679760694504,
+        0.022594381123781204,
+        0.021015161648392677
+      ],
+      "margin": 0.01708567072637379,
+      "capture_time": "20261231-093320",
+      "sha256": "64ad844942208f9c05f7f438ed07e49ccaa1a87f4b3164687e1f9f89330f2fff"
     }
   ]
 }

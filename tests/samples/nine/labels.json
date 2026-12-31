@@ -381,5 +381,43 @@
       6,
       8
     ]
+  },
+  {
+    "file": "20261231-083019_click_01.jpg",
+    "prompt": "rabbit",
+    "matches": [
+      0,
+      1,
+      5,
+      8
+    ]
+  },
+  {
+    "file": "20261231-083034_click_01.jpg",
+    "prompt": "bridge",
+    "matches": [
+      3,
+      4,
+      6,
+      8
+    ]
+  },
+  {
+    "file": "20261231-083042_click_01.jpg",
+    "prompt": "gloves",
+    "matches": [
+      0,
+      6,
+      8
+    ]
+  },
+  {
+    "file": "20261231-093320_click_01.jpg",
+    "prompt": "bowl",
+    "matches": [
+      0,
+      2,
+      5
+    ]
   }
 ]
