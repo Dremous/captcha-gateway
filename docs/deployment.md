@@ -35,7 +35,7 @@ ghcr.io/dremous/captcha-gateway:sha-<短提交>
 
 ### Docker 直接运行
 
-`main` 更新后 GitHub Actions 会自动构建并推送 GHCR 镜像，标签包括 `latest`、`main`、`sha-<短提交>`：
+GitHub Actions 在 `main` 更新时只会构建并校验镜像，**不会自动推送 GHCR**。只有在 Actions 手动触发 `docker` 工作流并勾选 `push_image` 后，才会推送镜像，标签包括 `latest`、`main`、`sha-<短提交>`：
 
 ```bash
 docker volume create captcha-gateway-data

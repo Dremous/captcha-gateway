@@ -37,7 +37,7 @@
 - **管理后台**：React 18 + Vite，提供仪表盘、API Key 管理、打码记录、错误日志和系统设置。
 - **自助申请**：可选开放 `/apply`，访客可自助领取 `cgw_` API Key。
 - **可观测性**：`/health` 健康检查、失败阶段字段、SQLite 持久化与自动日志清理。
-- **开箱即用**：GitHub Actions 自动测试并构建 GHCR 镜像，内置 Docker Compose 与健康检查。
+- **开箱即用**：GitHub Actions 自动测试并构建校验镜像，仅在手动确认后推送 GHCR；内置 Docker Compose 与健康检查。
 
 ### 入口速览
 

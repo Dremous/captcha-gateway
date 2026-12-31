@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      push_image:
+        description: "推送镜像到 GHCR（默认仅构建校验）"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -27,18 +33,18 @@ jobs:
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch' && inputs.push_image == true
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push image
+      - name: Build image
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: ${{ github.event_name != 'pull_request' }}
-          load: ${{ github.event_name == 'pull_request' }}
+          push: ${{ github.event_name == 'workflow_dispatch' && inputs.push_image == true }}
+          load: ${{ !(github.event_name == 'workflow_dispatch' && inputs.push_image == true) }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -47,7 +53,7 @@ jobs:
         run: |
           set -e
           IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+          if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
             docker pull "$IMAGE"
           fi
           docker run --rm -i --entrypoint python "$IMAGE" - <<'PY'
@@ -68,7 +74,7 @@ jobs:
         run: |
           set -e
           IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+          if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
             docker pull "$IMAGE"
           fi
           docker run --rm --network none -i --entrypoint python "$IMAGE" - <<'PY'
@@ -113,7 +119,7 @@ jobs:
         run: |
           set -e
           IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+          if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
             docker pull "$IMAGE"
           fi
           docker run -d --name captcha-ci -p 8000:8000 -e MOCK_MODE=1 "$IMAGE"
@@ -133,7 +139,7 @@ jobs:
         run: |
           set -e
           IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+          if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
             docker pull "$IMAGE"
           fi
           docker rm -f captcha-runtime-ci || true

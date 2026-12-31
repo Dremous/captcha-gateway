@@ -43,4 +43,4 @@ python test_scripts/eval_nine.py \
 | --- | --- | --- |
 | `smoke-test` | push / PR | 构建 React WebUI，运行协议、管理后台、免鉴权、自助申请、v3 样本保存、v3 浏览器适配、九宫格几何、图标方向点选、v4 兼容与 phrase/word/icon 兜底及健康检查/失败阶段测试 |
 | `eval-nine` | 手动触发 | 九宫格离线评测 |
-| `docker` | push main / 手动触发 | 构建并推送 GHCR 镜像，启动容器检查 `/health` 和 Mock 识别 |
+| `docker` | push main / PR / 手动触发 | push main 与 PR 仅构建本地镜像并校验，不推送 GHCR；仅在手动触发并勾选 `push_image` 时登录并推送 GHCR |
