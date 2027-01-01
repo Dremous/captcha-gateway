@@ -64,7 +64,7 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 
 ```bash
 # 1. 构建管理后台静态资源（产物在 webui/dist）
-cd webui && npm install && npm run build && cd ..
+cd webui && npm ci && npm run build && cd ..
 
 # 2. 启动后端（需 Python 3.11+）
 python3 -m venv .venv && source .venv/bin/activate

@@ -1,7 +1,7 @@
 """冒烟测试：MOCK_MODE 下验证协议行为，不发起任何外部请求。
 
 用法：
-    pip install fastapi uvicorn httpx
+    pip install -r requirements-test.txt
     python test_scripts/smoke_test.py
 """
 

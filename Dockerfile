@@ -2,7 +2,7 @@ FROM node:22-alpine AS webui-build
 
 WORKDIR /webui
 COPY webui/package*.json ./
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 COPY webui/ ./
 RUN npm run build
 

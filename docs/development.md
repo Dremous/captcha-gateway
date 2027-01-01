@@ -5,7 +5,7 @@
 ## 协议与接口自测（Mock 模式，不触网）
 
 ```bash
-pip install fastapi uvicorn httpx numpy pillow opencv-python-headless gtlv
+pip install -r requirements-test.txt
 python test_scripts/smoke_test.py
 python test_scripts/test_admin.py
 python test_scripts/test_auth_bypass.py
@@ -18,7 +18,6 @@ python test_scripts/test_health_stage.py
 python test_scripts/test_runtime.py
 
 # v4 内核参数兼容与 phrase/icon 兜底回归（升级 wulu-geetest-bypass 前必须运行）
-pip install "wulu-geetest-bypass>=0.6.1,<0.7.0" "wulu-geetest-bypass-phrase>=0.1.1,<0.2.0" "wulu-geetest-bypass-word>=0.1.1,<0.2.0" "wulu-geetest-bypass-icon>=0.2.1,<0.3.0"
 python test_scripts/test_v4_compat.py
 python test_scripts/test_v4_solvers.py
 ```

@@ -17,11 +17,11 @@ jobs:
           node-version: "22"
       - name: Build React WebUI
         working-directory: webui
-        run: npm install --no-audit --no-fund && npm run build
+        run: npm ci --no-audit --no-fund && npm run build
       - name: Test WebUI stats helpers
         run: node test_scripts/test_stats.mjs
       - name: Install test deps
-        run: pip install fastapi uvicorn httpx numpy pillow opencv-python-headless gtlv
+        run: pip install -r requirements-test.txt
       - name: Run protocol smoke test (mock mode)
         run: python test_scripts/smoke_test.py
       - name: Run config validation test
@@ -46,8 +46,6 @@ jobs:
         run: python test_scripts/test_health_stage.py
       - name: Run runtime optimization regression test
         run: python test_scripts/test_runtime.py
-      - name: Install v4 kernel
-        run: pip install "wulu-geetest-bypass>=0.6.1,<0.7.0" "wulu-geetest-bypass-phrase>=0.1.1,<0.2.0" "wulu-geetest-bypass-word>=0.1.1,<0.2.0" "wulu-geetest-bypass-icon>=0.2.1,<0.3.0"
       - name: Run v4 kernel params compat test
         run: python test_scripts/test_v4_compat.py
       - name: Run v4 phrase/icon fallback solver test
