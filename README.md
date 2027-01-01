@@ -32,7 +32,7 @@
 <a id="features"></a>
 ## 功能与入口
 
-- **统一接口**：`GET /solve` 兼容 v3/v4，支持 `X-API-Key`、本机免鉴权、IP 子网白名单和无效 Key 限流。
+- **统一接口**：`GET /solve` 兼容 v3/v4，支持 `X-API-Key`、本机免鉴权（默认关闭）、IP 子网白名单和无效 Key 限流。
 - **多内核求解**：v3 由 Playwright 在浏览器内直接判型并求解直通/滑块/图标点选/文字点选/九宫格（点选复用自建 CLIP/图标方向/经典求解器）；v4 使用 `wulu-geetest-bypass` 0.6.1+，兼容层仅保留缺省 `risk_type` 不发送的规范差异处理，`phrase`/`word`/`icon` 公开模型已随镜像内置。
 - **管理后台**：React 18 + Vite，提供仪表盘、API Key 管理、打码记录、错误日志和系统设置。
 - **自助申请**：可选开放 `/apply`，访客可自助领取 `cgw_` API Key。

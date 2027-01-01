@@ -68,9 +68,16 @@ def normalize_public_base_url(value: Any) -> str:
         return ""
     if len(text) > 300:
         raise ValueError("接口访问域名过长")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise ValueError("接口访问域名不能包含空白或控制字符")
+    if any(ch in "\"'<>\\`{}|^" for ch in text):
+        raise ValueError("接口访问域名包含非法字符")
     if "://" not in text:
         text = "https://" + text
-    parts = urlsplit(text)
+    try:
+        parts = urlsplit(text)
+    except ValueError as exc:
+        raise ValueError("接口访问域名格式无效") from exc
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https"):
         raise ValueError("接口访问域名只支持 http 或 https")
@@ -86,12 +93,38 @@ def normalize_public_base_url(value: Any) -> str:
         raise ValueError("接口访问域名端口无效") from exc
     if port is not None and not (1 <= port <= 65535):
         raise ValueError("接口访问域名端口无效")
-    host = parts.hostname
-    if not host:
+    raw_host = parts.hostname
+    if not raw_host:
         raise ValueError("接口访问域名格式无效")
-    host_for_url = f"[{host}]" if ":" in host else host
+    if "%" in raw_host:
+        raise ValueError("接口访问域名格式无效")
+    host_for_url = _normalize_public_host(raw_host)
     netloc = host_for_url + (f":{port}" if port is not None else "")
     return urlunsplit((scheme, netloc, "", "", ""))
+
+
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+
+
+def _normalize_public_host(host: str) -> str:
+    """校验并规范化主机名为 IP 字面量或 ASCII/IDNA 域名。"""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        return f"[{ip.compressed}]" if ip.version == 6 else ip.compressed
+    domain = host.rstrip(".")
+    if not domain or len(domain) > 253:
+        raise ValueError("接口访问域名格式无效")
+    try:
+        ascii_domain = domain.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError("接口访问域名格式无效") from exc
+    labels = ascii_domain.split(".")
+    if len(ascii_domain) > 253 or any(not _HOST_LABEL_RE.match(label) for label in labels):
+        raise ValueError("接口访问域名格式无效")
+    return ascii_domain.lower()
 
 
 def _parse_networks(cidrs: list[str]) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
@@ -120,7 +153,7 @@ def invalidate_settings_cache() -> None:
 def _load_settings_locked() -> tuple[dict[str, Any], list[ipaddress.IPv4Network | ipaddress.IPv6Network]]:
     global _settings_cache, _networks_cache, _settings_cache_db_path
     raw = storage.get_settings((LOCALHOST_KEY, CIDRS_KEY, PUBLIC_BASE_URL_KEY))
-    localhost_raw = str(raw.get(LOCALHOST_KEY, "true")).strip().lower()
+    localhost_raw = str(raw.get(LOCALHOST_KEY, "false")).strip().lower()
     localhost_bypass = localhost_raw in ("1", "true", "yes", "on")
     try:
         cidrs = normalize_cidrs(json.loads(raw.get(CIDRS_KEY, "[]")))

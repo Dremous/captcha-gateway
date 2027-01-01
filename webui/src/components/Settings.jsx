@@ -6,7 +6,7 @@ export default function Settings() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [publicBaseUrl, setPublicBaseUrl] = useState('')
-  const [localhostBypass, setLocalhostBypass] = useState(true)
+  const [localhostBypass, setLocalhostBypass] = useState(false)
   const [cidrsText, setCidrsText] = useState('')
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
@@ -110,8 +110,9 @@ export default function Settings() {
               <div className="setting-copy">
                 <div className="setting-title">本机免鉴权</div>
                 <div className="setting-desc">
-                  开启后，来源为 <code>127.0.0.0/8</code>、<code>::1</code> 或 IPv4 映射回环地址的请求，
-                  调用打码接口时无需携带 API Key。
+                  默认关闭。开启后，来源为 <code>127.0.0.0/8</code>、<code>::1</code> 或 IPv4
+                  映射回环地址的请求，调用打码接口时无需携带 API Key。若服务通过本机反向代理、FRP
+                  或 <code>--network host</code> 对外提供服务，请勿开启，否则公网请求可能被当作本机请求。
                 </div>
               </div>
               <label className="switch" title={localhostBypass ? '已开启' : '已关闭'}>
@@ -171,11 +172,15 @@ export default function Settings() {
           <li>接口访问域名只在页面展示和复制时使用，不会改变服务实际监听地址；留空时使用当前访问域名。</li>
           <li>免鉴权只作用于打码接口 <code>/solve</code>；<code>/admin</code> 和 <code>/api/admin</code> 始终需要管理员登录。</li>
           <li>只按实际连接来源 IP 判断，不读取可伪造的 <code>X-Forwarded-For</code> 请求头。</li>
+          <li>
+            服务位于反向代理、FRP 本机转发或 <code>--network host</code> 代理之后时，公网请求的来源可能显示为
+            代理或回环地址。此时不要开启本机免鉴权，也不要把代理地址/子网加入白名单，否则会绕过 API Key 校验。
+          </li>
           <li>命中免鉴权的请求在「打码记录」中显示为「本机免鉴权」或「IP 白名单免鉴权」。</li>
           <li>设置在保存后立即生效，并持久化到 SQLite 数据卷，重启容器不会丢失。</li>
           <li>
-            Docker 默认端口映射下，宿主机访问容器端口通常显示为网桥网关 IP；需要本机免鉴权时
-            可使用 <code>--network host</code>，或将对应 Docker 子网加入白名单。
+            Docker 默认端口映射下，宿主机访问容器端口通常显示为网桥网关 IP；仅在确认对应网段
+            只包含可信本机程序、且不会被反向代理或转发服务共用时，才可加入白名单。
           </li>
         </ul>
       </section>

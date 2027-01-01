@@ -29,6 +29,7 @@ os.environ.update(
 
 import httpx  # noqa: E402
 import access  # noqa: E402
+import landing  # noqa: E402
 import storage  # noqa: E402
 from main import app  # noqa: E402
 
@@ -88,9 +89,9 @@ async def run():
         r = await admin.get("/api/admin/settings")
         j = r.json()
         check(
-            "默认设置：本机免鉴权开启、白名单为空",
+            "默认设置：本机免鉴权关闭、白名单为空",
             r.status_code == 200
-            and j.get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": [], "public_base_url": ""},
+            and j.get("settings") == {"localhost_bypass": False, "ip_bypass_cidrs": [], "public_base_url": ""},
             str(j),
         )
 
@@ -106,10 +107,24 @@ async def run():
         r = await admin.get("/api/admin/settings")
         check(
             "非法提交不会部分保存",
-            r.json().get("settings") == {"localhost_bypass": True, "ip_bypass_cidrs": [], "public_base_url": ""},
+            r.json().get("settings") == {"localhost_bypass": False, "ip_bypass_cidrs": [], "public_base_url": ""},
         )
 
-        # 4. 默认本机回环地址免鉴权
+        # 4. 默认关闭本机免鉴权，显式开启后回环地址才免鉴权
+        r = await solve_request("127.0.0.1")
+        check("默认关闭时 IPv4 回环地址返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
+        r = await solve_request("::1")
+        check("默认关闭时 IPv6 回环地址返回 40101", r.status_code == 401 and r.json()["code"] == 40101)
+        r = await solve_request("127.0.0.1", headers={"X-API-Key": "bypass-test-key"})
+        check("默认关闭时回环地址携带有效 Key 成功", r.json()["code"] == 0)
+
+        r = await admin.put("/api/admin/settings", json={"localhost_bypass": True})
+        check(
+            "管理后台可显式开启本机免鉴权",
+            r.status_code == 200
+            and r.json().get("settings", {}).get("localhost_bypass") is True,
+            r.text,
+        )
         r = await solve_request("127.0.0.1")
         check("IPv4 本机免 Key 识别成功", r.status_code == 200 and r.json()["code"] == 0, str(r.json()))
         r = await solve_request("127.6.6.6")
@@ -229,6 +244,15 @@ async def run():
             and j.get("api_url") == "https://captcha.example.com/solve",
             str(j),
         )
+        r = await admin.get("/")
+        page = r.text
+        check(
+            "导航页使用配置的接口域名并保留调用示例占位钩子",
+            r.status_code == 200
+            and "https://captcha.example.com/solve" in page
+            and 'class="example-base" data-configured="1">https://captcha.example.com</span>' in page,
+            page[:500],
+        )
         r = await admin.put(
             "/api/admin/settings", json={"public_base_url": "https://example.com/path"}
         )
@@ -237,6 +261,33 @@ async def run():
             "/api/admin/settings", json={"public_base_url": "ftp://example.com"}
         )
         check("域名只允许 http/https", r.status_code == 400)
+        r = await admin.put(
+            "/api/admin/settings",
+            json={"public_base_url": 'https://x"><img src=x onerror=alert(1)>'},
+        )
+        check("域名拒绝 HTML 注入字符", r.status_code == 400)
+        r = await admin.put(
+            "/api/admin/settings", json={"public_base_url": "https://exa mple.com"}
+        )
+        check("域名拒绝空白字符", r.status_code == 400)
+        r = await admin.put(
+            "/api/admin/settings", json={"public_base_url": "https://example.com:99999"}
+        )
+        check("域名拒绝非法端口", r.status_code == 400)
+        check(
+            "域名校验支持 IDN 并规范化为 punycode",
+            access.normalize_public_base_url("例子.测试")
+            == "https://xn--fsqu00a.xn--0zwm56d",
+            access.normalize_public_base_url("例子.测试"),
+        )
+        escaped_page = landing.render_landing(
+            False, 'https://x"><img src=x onerror=alert(1)>'
+        )
+        check(
+            "导航页对未经校验的域名仍做 HTML 转义",
+            "<img src=x onerror=alert(1)>" not in escaped_page
+            and "&lt;img src=x onerror=alert(1)&gt;" in escaped_page,
+        )
         r = await admin.get("/api/admin/settings")
         check(
             "非法域名不会覆盖已保存域名",
@@ -248,6 +299,15 @@ async def run():
             "可清空接口域名恢复使用当前访问域名",
             r.status_code == 200
             and r.json().get("settings", {}).get("public_base_url") == "",
+        )
+        r = await admin.get("/")
+        page = r.text
+        check(
+            "未配置域名时导航页保留占位并由前端替换为当前访问域名",
+            r.status_code == 200
+            and 'class="example-base" data-configured="0">http://服务器地址:8000</span>' in page
+            and "querySelectorAll('.example-base')" in page,
+            page[:500],
         )
 
         r = await solve_request("127.0.0.1")

@@ -126,12 +126,14 @@ def test_settings_cache():
             and calls["n"] == 2,
             f"calls={calls['n']}",
         )
-        check("默认本机免鉴权命中缓存网络", access.bypass_reason("127.0.0.1") == "本机免鉴权")
+        check("默认关闭本机免鉴权", access.bypass_reason("127.0.0.1") is None)
+        access.update_settings(localhost_bypass=True)
+        check("开启本机免鉴权后命中缓存", access.bypass_reason("127.0.0.1") == "本机免鉴权")
         access.update_settings(localhost_bypass=False)
         check("关闭本机免鉴权后缓存立即失效", access.bypass_reason("127.0.0.1") is None)
     finally:
         storage.get_settings = orig_get
-        access.update_settings(localhost_bypass=True, ip_bypass_cidrs=[], public_base_url="")
+        access.update_settings(localhost_bypass=False, ip_bypass_cidrs=[], public_base_url="")
         access.invalidate_settings_cache()
 
 

@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import html
+
 
 def render_landing(self_service_enabled: bool, public_base_url: str = "") -> str:
-    api_base = f"{public_base_url.rstrip('/')}/solve" if public_base_url else "/solve"
-    example_base = public_base_url or "http://服务器地址:8000"
-    configured_attr = "1" if public_base_url else "0"
+    raw_base = public_base_url.rstrip("/")
+    api_base = f"{raw_base}/solve" if raw_base else "/solve"
+    example_base = raw_base or "http://服务器地址:8000"
+    configured_attr = "1" if raw_base else "0"
+    escaped_api_base = html.escape(api_base, quote=True)
+    escaped_example_base = html.escape(example_base, quote=True)
+    example_base_span = (
+        f'<span class="example-base" data-configured="{configured_attr}">'
+        f"{escaped_example_base}</span>"
+    )
     apply_status = (
         '<span class="pill ok">自助申请已开放</span>'
         if self_service_enabled
@@ -187,7 +196,7 @@ def render_landing(self_service_enabled: bool, public_base_url: str = "") -> str
         </div>
       </div>
       <div class="endpoint-row">
-        <div class="endpoint"><span class="tag">GET</span> <span id="api-base" data-configured="{configured_attr}">{api_base}</span></div>
+        <div class="endpoint"><span class="tag">GET</span> <span id="api-base" data-configured="{configured_attr}">{escaped_api_base}</span></div>
         <button class="copy" type="button" data-copy-target="api-base">复制地址</button>
       </div>
       <div class="meta">
@@ -205,11 +214,11 @@ def render_landing(self_service_enabled: bool, public_base_url: str = "") -> str
         </div>
       </div>
       <pre><code id="curl-v4">curl -H "X-API-Key: cgw_你的Key" \\
-  "{example_base}/solve?version=4&amp;captcha_id=你的captcha_id&amp;risk_type=slide"</code></pre>
+  "{example_base_span}/solve?version=4&amp;captcha_id=你的captcha_id&amp;risk_type=slide"</code></pre>
       <pre><code id="curl-v3">curl -H "X-API-Key: cgw_你的Key" \\
-  "{example_base}/solve?version=3&amp;gt=你的gt&amp;challenge=你的challenge"</code></pre>
+  "{example_base_span}/solve?version=3&amp;gt=你的gt&amp;challenge=你的challenge"</code></pre>
       <div class="note">
-        <strong>路径已调整：</strong>根路径 <code>/</code> 仅用于导航，不再受理打码请求。请把上游系统中的自定义打码地址改为 <code>{example_base}/solve</code>。
+        <strong>路径已调整：</strong>根路径 <code>/</code> 仅用于导航，不再受理打码请求。请把上游系统中的自定义打码地址改为 <code>{example_base_span}/solve</code>。
       </div>
     </section>
 
@@ -220,6 +229,9 @@ def render_landing(self_service_enabled: bool, public_base_url: str = "") -> str
       var apiBase = document.getElementById('api-base');
       if (apiBase && apiBase.getAttribute('data-configured') !== '1') {{
         apiBase.textContent = window.location.origin + '/solve';
+        document.querySelectorAll('.example-base').forEach(function (el) {{
+          el.textContent = window.location.origin;
+        }});
       }}
       document.querySelectorAll('button.copy').forEach(function (btn) {{
         btn.addEventListener('click', function () {{
