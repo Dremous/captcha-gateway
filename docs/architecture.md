@@ -29,7 +29,7 @@ flowchart LR
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
 | v3 | Playwright 浏览器统一求解 + 自建九宫格/图标方向点选求解器 + [gtlv](https://pypi.org/project/gtlv/) 经典点选回退 + `gt_nine.py` 结果适配 | 直接加载页面并在浏览器内点击开始验证，由页面实际出现的组件区分直通、滑块、图标点选、文字点选和 3×3 九宫格（`pic_type=nine` 由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案；`pic_type=icon` 优先用 `wulu-geetest-bypass-icon` 方向检测 + 提示条箭头抽取匹配，失败自动回退经典点选）；不提前请求 `get.php`/`ajax.php`，避免破坏同一 challenge；遇到 `pic_type=space` 快速报不支持 |
-| v4 | [wulu-geetest-bypass 0.6.1+](https://github.com/wulu007/geetest-bypass) | 纯 Python；已支持并实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed` / `icon` / `svg_icon` / `voice`；`canvas` 已接入上游求解（兼容回归覆盖，暂无真实样本实测）；`phrase` 增强 OCR 与离线词表语序校正，`word` 增强候选字重试，`icon` 未知方向资源回退 `similarity`；`nine` 依赖本地/授权模型；`pencil` / `space` 不支持 |
+| v4 | [wulu-geetest-bypass 0.6.1+](https://github.com/wulu007/geetest-bypass) | 纯 Python；已支持并实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed` / `icon` / `svg_icon` / `voice`；`canvas` 已接入上游求解；`phrase` 增强 OCR 与离线词表语序校正，`word` 增强候选字重试，`icon` 未知方向资源回退 `similarity`；`nine` 依赖本地/授权模型；`pencil` / `space` 不支持 |
 
 > v3 文字点选（`pic_type=word`）按底部提示字顺序点击；v4 `phrase`（语序点选）不提供目标字提示，由字典/语序模型推断点击顺序。
 

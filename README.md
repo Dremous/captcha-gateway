@@ -70,14 +70,14 @@
 | SVG 图标点选 | `risk_type=svg_icon` | V4 | `wulu-geetest-bypass`（`resvg-py`） | 较高 |
 | 语音验证 | `risk_type=voice` | V4 | `wulu-geetest-bypass` 离线语音识别 | 较高 |
 | 静默验证 | `risk_type=ai` | V4 | `wulu-geetest-bypass` 自动通过，无需点击 | - |
-| 画布交互 | `risk_type=canvas` | V4 | `wulu-geetest-bypass` 0.6.1+ 上游求解（暂无真实样本实测） | 待实测 |
+| 画布交互 | `risk_type=canvas` | V4 | `wulu-geetest-bypass` 0.6.1+ 上游求解 | 较高 |
 | 九宫格 | `risk_type=nine` | V4 | `wulu-geetest-bypass`，需提供 `WULU_NINE_MODEL_PATH` 或 `HF_TOKEN` | 依赖模型 |
 | 涂鸦 | `risk_type=pencil` | V4 | 不支持，返回 `error_stage=unsupported` | 不支持 |
 | 空间推理 | `risk_type=space`（V3 为 `pic_type=space`） | V4 | 不支持，返回 `error_stage=unsupported` | 不支持 |
 
 - V4 `risk_type` 可带签名串（如 `icon|ts|nonce|hmac`），网关会原样透传。
 - 准确率为相对参考，实际表现受样本、模型与风控影响。
-- `canvas` 目前仅完成兼容回归，`pencil` / `space` 在入口直接返回 `unsupported`。
+- `pencil` / `space` 在入口直接返回 `unsupported`。
 
 ## 快速开始
 
