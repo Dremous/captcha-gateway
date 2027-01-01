@@ -118,12 +118,12 @@ async def login(request: Request):
     if not _admin_configured():
         return _error("服务端未配置 ADMIN_PASSWORD，管理后台已禁用", 503)
     client_ip = _client_ip(request)
+    body = await _json_body(request)
     retry_after = _login_retry_after(client_ip)
     if retry_after is not None:
         response = _error("登录尝试过于频繁，请稍后重试", 429)
         response.headers["Retry-After"] = str(retry_after)
         return response
-    body = await _json_body(request)
     password = str((body or {}).get("password") or "")
     if (
         len(password) > 512

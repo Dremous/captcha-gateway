@@ -155,6 +155,38 @@ def test_key_cache():
     )
 
 
+def test_key_cache_concurrent_mutation():
+    errors = []
+
+    def worker(index: int):
+        for seq in range(15):
+            record = None
+            try:
+                record, full_key = storage.create_api_key(
+                    f"concurrent-{index}-{seq}"
+                )
+                if storage.resolve_api_key(full_key) is None:
+                    errors.append(f"created key missing: {index}-{seq}")
+                if not storage.has_any_keys():
+                    errors.append(f"has_any_keys false: {index}-{seq}")
+            except Exception as exc:
+                errors.append(f"{type(exc).__name__}: {exc}")
+            finally:
+                if record is not None:
+                    storage.delete_api_key(record["id"])
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    check(
+        "并发创建/解析/删除 Key 时缓存不会回退为旧快照",
+        not errors,
+        str(errors[:5]),
+    )
+
+
 def test_nine_details_race():
     class StubNine(gs.NineSolver):
         def __init__(self):
@@ -1887,6 +1919,7 @@ async def run():
     test_rate_limiter()
     test_settings_cache()
     test_key_cache()
+    test_key_cache_concurrent_mutation()
     test_nine_details_race()
     test_access_200_log_filter()
     test_clip_lazy_text()

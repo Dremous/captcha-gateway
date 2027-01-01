@@ -35,6 +35,7 @@ os.environ.update(
 )
 
 import httpx  # noqa: E402
+import admin  # noqa: E402
 import storage  # noqa: E402
 from main import app  # noqa: E402
 
@@ -317,6 +318,45 @@ async def run():
         async with client_for("10.8.2.2") as other_admin:
             r = await other_admin.post("/api/admin/login", json={"password": "admin-test-pass"})
             check("登录限流按 IP 隔离，其他 IP 仍可登录", r.status_code == 200, str(r.text))
+        # 8.1 并发登录请求不能绕过失败次数限流
+        ip = "10.8.2.4"
+        admin._login_limiter.clear(ip)
+        orig_json_body = admin._json_body
+        release_body = asyncio.Event()
+        all_entered = asyncio.Event()
+        entered = 0
+
+        async def slow_body(_request):
+            nonlocal entered
+            entered += 1
+            if entered >= 6:
+                all_entered.set()
+            await release_body.wait()
+            return {"password": "wrong"}
+
+        admin._json_body = slow_body
+        try:
+            async with client_for(ip) as burst:
+                tasks = [
+                    asyncio.create_task(
+                        burst.post("/api/admin/login", json={"password": "wrong"})
+                    )
+                    for _ in range(6)
+                ]
+                await asyncio.wait_for(all_entered.wait(), timeout=1.0)
+                release_body.set()
+                responses = await asyncio.gather(*tasks)
+                burst_statuses = [item.status_code for item in responses]
+            check(
+                "并发登录请求不会绕过失败次数限流",
+                burst_statuses.count(401) == 5 and burst_statuses.count(429) == 1,
+                str(burst_statuses),
+            )
+        finally:
+            release_body.set()
+            admin._json_body = orig_json_body
+            admin._login_limiter.clear(ip)
+
         async with client_for("10.8.2.3") as reset_admin:
             for _ in range(4):
                 await reset_admin.post("/api/admin/login", json={"password": "wrong"})

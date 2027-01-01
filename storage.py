@@ -231,18 +231,23 @@ def _key_cache_valid_locked() -> bool:
 
 
 def _load_key_cache() -> None:
+    """重新读取 Key 缓存。
+
+    缓存锁必须覆盖数据库读取和缓存写回全过程：如果 Key 的创建/停用/撤销
+    在查询之后、写回之前完成，旧快照不能覆盖已经发生的失效操作。
+    """
     global _ACTIVE_KEY_CACHE, _HAS_ANY_KEY_CACHE, _KEY_CACHE_DB_PATH
-    _ensure_db()
-    with _DB_LOCK, _db() as conn:
-        rows = conn.execute(
-            "SELECT id, name, key_hash FROM api_keys WHERE enabled = 1"
-        ).fetchall()
-        any_row = conn.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone()
-        active = {
-            row["key_hash"]: (int(row["id"]), row["name"])
-            for row in rows
-        }
-        with _KEY_CACHE_LOCK:
+    with _KEY_CACHE_LOCK:
+        _ensure_db()
+        with _DB_LOCK, _db() as conn:
+            rows = conn.execute(
+                "SELECT id, name, key_hash FROM api_keys WHERE enabled = 1"
+            ).fetchall()
+            any_row = conn.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone()
+            active = {
+                row["key_hash"]: (int(row["id"]), row["name"])
+                for row in rows
+            }
             _ACTIVE_KEY_CACHE = active
             _HAS_ANY_KEY_CACHE = any_row is not None
             _KEY_CACHE_DB_PATH = str(DB_PATH)
@@ -250,9 +255,8 @@ def _load_key_cache() -> None:
 
 def _ensure_key_cache() -> None:
     with _KEY_CACHE_LOCK:
-        if _key_cache_valid_locked():
-            return
-    _load_key_cache()
+        if not _key_cache_valid_locked():
+            _load_key_cache()
 
 
 def _invalidate_key_cache() -> None:
