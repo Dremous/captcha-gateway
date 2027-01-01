@@ -8,18 +8,18 @@
 tests/
 ├── README.md
 └── samples/
-    ├── nine/                  # 49 张 3×3 九宫格样本 + labels.json
+    ├── nine/                  # 54 张 3×3 九宫格样本 + labels.json
     ├── icon/                  # v3 图标点选样本
     ├── word/                  # 3 张 v3 文字点选样本
     ├── v4/                    # v4 真实捕获样本（22 个目录、47 张图片）+ manifest.json
-    └── v3_manifest.json       # v3 样本清单（27 条）
+    └── v3_manifest.json       # v3 样本清单（32 条）
 ```
 
 ## 各目录说明
 
 ### `samples/nine/`
 
-- 49 张真实 3×3 九宫格验证码图片（含 2026-12-30 新增 7 张、2026-12-31 新增 4 张）。
+- 54 张真实 3×3 九宫格验证码图片（含 2026-12-30 新增 7 张、2026-12-31 新增 4 张、2027-01-01 新增 5 张）。
 - `labels.json` 记录每张样本的 `file`、`prompt` 与正确格子 `matches`。
 - 由 `test_scripts/eval_nine.py` 读取，用于 GitHub Actions 的 `eval-nine` 手动评测。
 
@@ -47,7 +47,7 @@ tests/
 
 ### `samples/v3_manifest.json`
 
-共 27 条记录，`file` 为相对 `tests/samples/` 的路径，主要字段：
+共 32 条记录，`file` 为相对 `tests/samples/` 的路径，主要字段：
 
 | 字段 | 说明 |
 | --- | --- |
@@ -67,6 +67,6 @@ tests/
 # 图标方向点选单元测试（使用 icon/ 中 3 张固定夹具）
 python test_scripts/test_icon_click.py
 
-# 九宫格离线评测（使用 nine/ 中 49 张样本与 labels.json）
+# 九宫格离线评测（使用 nine/ 中 54 张样本与 labels.json）
 python test_scripts/eval_nine.py --model clip-vit-base-patch32
 ```

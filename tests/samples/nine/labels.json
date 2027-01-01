@@ -419,5 +419,46 @@
       2,
       5
     ]
+  },
+  {
+    "file": "20270101-082219_click_01.jpg",
+    "prompt": "mouse",
+    "matches": [
+      1,
+      3,
+      6
+    ]
+  },
+  {
+    "file": "20270101-082227_click_01.jpg",
+    "prompt": "shell",
+    "matches": [
+      8
+    ]
+  },
+  {
+    "file": "20270101-082237_click_01.jpg",
+    "prompt": "lion",
+    "matches": [
+      1,
+      3,
+      7,
+      8
+    ]
+  },
+  {
+    "file": "20270101-082251_click_01.jpg",
+    "prompt": "pot",
+    "matches": [
+      0,
+      7
+    ]
+  },
+  {
+    "file": "20270101-092330_click_01.jpg",
+    "prompt": "charger",
+    "matches": [
+      1
+    ]
   }
 ]
