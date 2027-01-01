@@ -253,12 +253,6 @@ def _load_key_cache() -> None:
             _KEY_CACHE_DB_PATH = str(DB_PATH)
 
 
-def _ensure_key_cache() -> None:
-    with _KEY_CACHE_LOCK:
-        if not _key_cache_valid_locked():
-            _load_key_cache()
-
-
 def _invalidate_key_cache() -> None:
     global _ACTIVE_KEY_CACHE, _HAS_ANY_KEY_CACHE, _KEY_CACHE_DB_PATH
     with _KEY_CACHE_LOCK:
@@ -287,8 +281,9 @@ def _row_to_key(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def has_any_keys() -> bool:
-    _ensure_key_cache()
     with _KEY_CACHE_LOCK:
+        if not _key_cache_valid_locked():
+            _load_key_cache()
         return bool(_HAS_ANY_KEY_CACHE)
 
 
@@ -361,8 +356,9 @@ def resolve_api_key(key: str) -> dict[str, Any] | None:
     if not key:
         return None
     digest = _hash_key(key)
-    _ensure_key_cache()
     with _KEY_CACHE_LOCK:
+        if not _key_cache_valid_locked():
+            _load_key_cache()
         item = (_ACTIVE_KEY_CACHE or {}).get(digest)
         if item is None:
             return None
