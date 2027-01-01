@@ -49,6 +49,36 @@
 | 自助申请 | `http://<服务器IP>:8000/apply` | 公开申请 API Key（需开启自助申请） |
 | 打码接口 | `http://<服务器IP>:8000/solve` | 唯一打码接口地址，兼容 `/solve/` |
 
+## 验证码类型对照表
+
+| 类型名 | 别名 | 版本 | 实现方式 | 准确率 |
+| --- | --- | --- | --- | --- |
+| 直通 | `captcha_type=success` | V3 | Playwright 检测无验证组件时直接返回校验结果 | - |
+| 滑块 | `captcha_type=slide` | V3 | Playwright 浏览器方案 | 高 |
+| 文字点选 | `captcha_type=click` / `pic_type=word` | V3 | Playwright + gtlv（YOLO + 特征匹配） | 高 |
+| 图标点选 | `captcha_type=click` / `pic_type=icon` | V3 | Playwright + `wulu-geetest-bypass-icon` 方向模型与提示条箭头；失败回退 gtlv 经典点选 | 较高（失败回退 gtlv） |
+| 九宫格 | `captcha_type=nine` / `pic_type=nine` | V3 | Playwright 判型 + 自建 CLIP ViT-B/32 ONNX 特征匹配 | 较高（受样本影响） |
+| 自动判型 | 无需传题型（V3 用 `version=3`；V4 `risk_type` 可省略） | V3 / V4 | V3 由 Playwright 在浏览器内判型；V4 按上游返回的 `captcha_type` 分发到对应求解器 | - |
+| 空间点选 | `captcha_type=space` / `pic_type=space` | V3 | 不支持，返回 `error_stage=unsupported` | 不支持 |
+| 滑块 | `risk_type=slide` | V4 | `wulu-geetest-bypass`（OpenCV 目标匹配 + 轨迹模拟） | 较高 |
+| 连线 | `risk_type=match` | V4 | `wulu-geetest-bypass` 3×3 连线求解 | 较高 |
+| 五子棋 | `risk_type=winlinze` | V4 | `wulu-geetest-bypass` | 较高 |
+| 文字点选 | `risk_type=word` | V4 | `wulu-geetest-bypass` + 自建候选字不足重试 | 较高（候选字重试） |
+| 语序点选 | `risk_type=phrase` | V4 | `wulu-geetest-bypass` + 自建 OCR / 离线词表 / 语序校正 | 较高（OCR / 词表增强） |
+| 图标点选 | `risk_type=icon` | V4 | `wulu-geetest-bypass` 方向与相似度回退，公开模型镜像内置 | 较高（方向 / 相似度回退） |
+| SVG 九宫格点选 | `risk_type=svg_seed` | V4 | `wulu-geetest-bypass`（`resvg-py`） | 较高 |
+| SVG 图标点选 | `risk_type=svg_icon` | V4 | `wulu-geetest-bypass`（`resvg-py`） | 较高 |
+| 语音验证 | `risk_type=voice` | V4 | `wulu-geetest-bypass` 离线语音识别 | 较高 |
+| 静默验证 | `risk_type=ai` | V4 | `wulu-geetest-bypass` 自动通过，无需点击 | - |
+| 画布交互 | `risk_type=canvas` | V4 | `wulu-geetest-bypass` 0.6.1+ 上游求解（暂无真实样本实测） | 待实测 |
+| 九宫格 | `risk_type=nine` | V4 | `wulu-geetest-bypass`，需提供 `WULU_NINE_MODEL_PATH` 或 `HF_TOKEN` | 依赖模型 |
+| 涂鸦 | `risk_type=pencil` | V4 | 不支持，返回 `error_stage=unsupported` | 不支持 |
+| 空间推理 | `risk_type=space`（V3 为 `pic_type=space`） | V4 | 不支持，返回 `error_stage=unsupported` | 不支持 |
+
+- V4 `risk_type` 可带签名串（如 `icon|ts|nonce|hmac`），网关会原样透传。
+- 准确率为相对参考，实际表现受样本、模型与风控影响。
+- `canvas` 目前仅完成兼容回归，`pencil` / `space` 在入口直接返回 `unsupported`。
+
 ## 快速开始
 
 ```bash
