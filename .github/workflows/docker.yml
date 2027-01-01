@@ -27,6 +27,8 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/dremous/captcha-gateway
+          labels: |
+            org.opencontainers.image.description=统一极验 v3 / v4 验证码求解接口的开源适配服务
           tags: |
             type=ref,event=branch
             type=ref,event=pr
@@ -49,6 +51,16 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: OCI image description check
+        run: |
+          set -e
+          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
+          if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+            docker pull "$IMAGE"
+          fi
+          DESC=$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.description"}}')
+          echo "image description: $DESC"
+          test "$DESC" = "统一极验 v3 / v4 验证码求解接口的开源适配服务"
       - name: Playwright browser version check
         run: |
           set -e
