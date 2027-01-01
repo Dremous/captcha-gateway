@@ -161,8 +161,8 @@ async def run():
         r = await admin.get("/api/admin/keys")
         rec = r.json()["keys"][0]
         check(
-            "Key 调用次数与成功次数已累计",
-            rec["use_count"] == 2 and rec["success_count"] == 1 and rec["last_used_at"],
+            "Key 调用次数仅统计识别请求且成功次数已累计",
+            rec["use_count"] == 1 and rec["success_count"] == 1 and rec["last_used_at"],
             str(rec),
         )
 
