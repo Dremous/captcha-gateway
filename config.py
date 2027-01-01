@@ -17,6 +17,7 @@ def _env_int(
     min_value: int | None = None,
     max_value: int | None = None,
     strict_min: bool = False,
+    strict_max: bool = False,
 ) -> int:
     raw = os.getenv(name)
     if raw is None:
@@ -24,13 +25,16 @@ def _env_int(
     else:
         try:
             value = int(raw.strip())
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise ConfigError(f"{name} 必须是整数，当前值: {raw!r}") from exc
     if min_value is not None and (value <= min_value if strict_min else value < min_value):
         op = ">" if strict_min else ">="
         raise ConfigError(f"{name} 必须 {op} {min_value}，当前值: {value}")
-    if max_value is not None and value > max_value:
-        raise ConfigError(f"{name} 必须 <= {max_value}，当前值: {value}")
+    if max_value is not None:
+        if strict_max and value >= max_value:
+            raise ConfigError(f"{name} 必须 < {max_value}，当前值: {value}")
+        if not strict_max and value > max_value:
+            raise ConfigError(f"{name} 必须 <= {max_value}，当前值: {value}")
     return value
 
 
@@ -39,7 +43,9 @@ def _env_float(
     default: float,
     *,
     min_value: float | None = None,
+    max_value: float | None = None,
     strict_min: bool = False,
+    strict_max: bool = False,
 ) -> float:
     raw = os.getenv(name)
     if raw is None:
@@ -47,13 +53,18 @@ def _env_float(
     else:
         try:
             value = float(raw.strip())
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise ConfigError(f"{name} 必须是数字，当前值: {raw!r}") from exc
     if not math.isfinite(value):
         raise ConfigError(f"{name} 必须是有限数字，当前值: {raw!r}")
     if min_value is not None and (value <= min_value if strict_min else value < min_value):
         op = ">" if strict_min else ">="
         raise ConfigError(f"{name} 必须 {op} {min_value}，当前值: {value}")
+    if max_value is not None:
+        if strict_max and value >= max_value:
+            raise ConfigError(f"{name} 必须 < {max_value}，当前值: {value}")
+        if not strict_max and value > max_value:
+            raise ConfigError(f"{name} 必须 <= {max_value}，当前值: {value}")
     return value
 
 
@@ -72,12 +83,16 @@ else:
     V4_MAX_CONCURRENCY = 2
     V4_CONCURRENCY_SOURCE = "default"
 
-QUEUE_TIMEOUT = _env_float("QUEUE_TIMEOUT", 10.0, min_value=0.0)
-SOLVE_TIMEOUT = _env_float("SOLVE_TIMEOUT", 100.0, min_value=0.0, strict_min=True)
-PLAYWRIGHT_TIMEOUT = _env_float(
-    "PLAYWRIGHT_TIMEOUT", 30.0, min_value=0.0, strict_min=True
+QUEUE_TIMEOUT = _env_float("QUEUE_TIMEOUT", 10.0, min_value=0.0, max_value=120.0)
+SOLVE_TIMEOUT = _env_float(
+    "SOLVE_TIMEOUT", 100.0, min_value=0.0, max_value=120.0,
+    strict_min=True, strict_max=True,
 )
-RETRY_AFTER = _env_int("RETRY_AFTER", 5, min_value=0)
+PLAYWRIGHT_TIMEOUT = _env_float(
+    "PLAYWRIGHT_TIMEOUT", 30.0, min_value=0.0, max_value=120.0,
+    strict_min=True, strict_max=True,
+)
+RETRY_AFTER = _env_int("RETRY_AFTER", 5, min_value=0, max_value=3600)
 RATE_LIMIT_RPM = _env_int("RATE_LIMIT_RPM", 0, min_value=0)
 AUTH_FAIL_MAX = _env_int("AUTH_FAIL_MAX", 60, min_value=0)
 AUTH_FAIL_WINDOW = _env_int("AUTH_FAIL_WINDOW", 60, min_value=1)

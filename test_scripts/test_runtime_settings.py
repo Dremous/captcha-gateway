@@ -136,9 +136,32 @@ async def run():
         check(
             "校验失败时不部分保存",
             items_after_invalid["QUEUE_TIMEOUT"]["value"] == 10.0
-            and items_after_invalid["QUEUE_TIMEOUT"]["source"] == "default",
-            str(items_after_invalid["QUEUE_TIMEOUT"]),
+            and items_after_invalid["QUEUE_TIMEOUT"]["source"] == "default"
+            and items_after_invalid["SOLVE_TIMEOUT"]["strict_max"] is True
+            and items_after_invalid["QUEUE_TIMEOUT"]["max"] == 120.0,
+            f"{items_after_invalid['QUEUE_TIMEOUT']} {items_after_invalid['SOLVE_TIMEOUT']}",
         )
+
+        boundary_cases = [
+            ({"QUEUE_TIMEOUT": 120.1}, "QUEUE_TIMEOUT"),
+            ({"SOLVE_TIMEOUT": 120}, "SOLVE_TIMEOUT"),
+            ({"PLAYWRIGHT_TIMEOUT": 120}, "PLAYWRIGHT_TIMEOUT"),
+            ({"RETRY_AFTER": 3601}, "RETRY_AFTER"),
+            ({"SELF_SERVICE_IP_DAILY_LIMIT": 1001}, "SELF_SERVICE_IP_DAILY_LIMIT"),
+            ({"NINE_SCORE_TEMPERATURE": 10001}, "NINE_SCORE_TEMPERATURE"),
+            ({"NINE_SCORE_THRESHOLD": 1.1}, "NINE_SCORE_THRESHOLD"),
+            ({"LOG_RETENTION_DAYS": 36501}, "LOG_RETENTION_DAYS"),
+            ({"LOG_MAX_ROWS": 1000001}, "LOG_MAX_ROWS"),
+            ({"SOLVE_TIMEOUT": 10**400}, "SOLVE_TIMEOUT"),
+            ({"LOG_RETENTION_DAYS": 10**400}, "LOG_RETENTION_DAYS"),
+        ]
+        for payload, field in boundary_cases:
+            r = await admin_client.put("/api/admin/runtime-settings", json=payload)
+            check(
+                f"超出边界或溢出的 {field} 返回 400",
+                r.status_code == 400 and field in r.json().get("error", ""),
+                f"{r.status_code} {r.text[:200]}",
+            )
 
         m._NINE_SOLVER = object()
         payload = {

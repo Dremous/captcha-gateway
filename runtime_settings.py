@@ -65,6 +65,7 @@ def _field(
     min_value: float | None = None,
     max_value: float | None = None,
     strict_min: bool = False,
+    strict_max: bool = False,
     options: list[str] | None = None,
     max_length: int | None = None,
     empty_override: bool = False,
@@ -84,6 +85,7 @@ def _field(
         "min": min_value,
         "max": max_value,
         "strict_min": strict_min,
+        "strict_max": strict_max,
         "options": options,
         "max_length": max_length,
         "empty_override": empty_override,
@@ -107,18 +109,18 @@ FIELDS: list[dict[str, Any]] = [
     ),
     _field(
         "QUEUE_TIMEOUT", "concurrency", "排队等待时间", "float", 10.0,
-        "对应版本配额满时排队秒数；0 表示不排队，直接返回 50301。",
-        min_value=0.0, unit="秒", step="0.1",
+        "对应版本配额满时排队秒数（0–120）；0 表示不排队，直接返回 50301。",
+        min_value=0.0, max_value=120.0, unit="秒", step="0.1",
     ),
     _field(
         "SOLVE_TIMEOUT", "concurrency", "单次识别总预算", "float", 100.0,
         "单次识别总超时秒数，须大于 0 且小于客户端 120 秒超时。",
-        min_value=0.0, strict_min=True, unit="秒", step="0.1",
+        min_value=0.0, max_value=120.0, strict_min=True, strict_max=True, unit="秒", step="0.1",
     ),
     _field(
         "PLAYWRIGHT_TIMEOUT", "concurrency", "Playwright 求解预算", "float", 30.0,
-        "Playwright 单次浏览器求解总预算秒数，各步骤共享该预算。",
-        min_value=0.0, strict_min=True, unit="秒", step="0.1",
+        "Playwright 单次浏览器求解总预算秒数（大于 0 且小于 120），各步骤共享该预算。",
+        min_value=0.0, max_value=120.0, strict_min=True, strict_max=True, unit="秒", step="0.1",
     ),
     # 调用限流
     _field(
@@ -128,8 +130,8 @@ FIELDS: list[dict[str, Any]] = [
     ),
     _field(
         "RETRY_AFTER", "limits", "Retry-After", "int", 5,
-        "42901 / 50301 / 50302 响应的 Retry-After 秒数。",
-        min_value=0, unit="秒",
+        "42901 / 50301 / 50302 响应的 Retry-After 秒数（0–3600）。",
+        min_value=0, max_value=3600, unit="秒",
     ),
     _field(
         "AUTH_FAIL_MAX", "limits", "无效 Key 次数上限", "int", 60,
@@ -158,8 +160,8 @@ FIELDS: list[dict[str, Any]] = [
     ),
     _field(
         "SELF_SERVICE_IP_DAILY_LIMIT", "self_service", "单 IP 每日申请上限", "int", 1,
-        "每个来源 IP 每 24 小时最多自助申请的 API Key 数量。",
-        min_value=1, unit="个",
+        "每个来源 IP 每 24 小时最多自助申请的 API Key 数量（1–1000）。",
+        min_value=1, max_value=1000, unit="个",
     ),
     # Playwright
     _field(
@@ -205,8 +207,8 @@ FIELDS: list[dict[str, Any]] = [
     ),
     _field(
         "NINE_SCORE_TEMPERATURE", "nine", "softmax 温度", "float", 150.0,
-        "标签分布 softmax 温度；默认 150。",
-        min_value=0.0, strict_min=True, step="0.1",
+        "标签分布 softmax 温度；默认 150，最大 10000。",
+        min_value=0.0, max_value=10000.0, strict_min=True, step="0.1",
     ),
     _field(
         "NINE_SCORE_THRESHOLD_MODE", "nine", "阈值模式", "enum", "absolute",
@@ -215,8 +217,8 @@ FIELDS: list[dict[str, Any]] = [
     ),
     _field(
         "NINE_SCORE_THRESHOLD", "nine", "选格阈值", "float", 0.003,
-        "absolute 下为绝对分数，relative_max 下为最高分比例。",
-        min_value=0.0, step="0.0001",
+        "absolute 下为绝对分数，relative_max 下为最高分比例（0–1）。",
+        min_value=0.0, max_value=1.0, step="0.0001",
     ),
     _field(
         "NINE_MAX_MATCHES", "nine", "最多点击格数", "int", 5,
@@ -231,13 +233,13 @@ FIELDS: list[dict[str, Any]] = [
     # 日志与样本
     _field(
         "LOG_RETENTION_DAYS", "logging", "打码记录保留天数", "int", 30,
-        "打码记录保留天数；0 表示不按时间清理。",
-        min_value=0, unit="天",
+        "打码记录保留天数（0–36500）；0 表示不按时间清理。",
+        min_value=0, max_value=36500, unit="天",
     ),
     _field(
         "LOG_MAX_ROWS", "logging", "打码记录最大条数", "int", 20000,
-        "打码记录最大保留条数；0 表示不限制。",
-        min_value=0, unit="条",
+        "打码记录最大保留条数（0–1000000）；0 表示不限制。",
+        min_value=0, max_value=1000000, unit="条",
     ),
     _field(
         "CAPTURE_DIR", "logging", "v3 样本保存目录", "str", "",
@@ -314,22 +316,25 @@ def _parse_value(spec: dict[str, Any], raw: Any, *, from_env: bool = False) -> A
             raise ValueError(f"{key} 必须是整数")
         try:
             value = raw if isinstance(raw, int) else int(str(raw).strip())
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValueError(f"{key} 必须是整数") from None
         if spec.get("min") is not None:
             if spec.get("strict_min") and value <= spec["min"]:
                 raise ValueError(f"{key} 必须 > {spec['min']:g}")
             if not spec.get("strict_min") and value < spec["min"]:
                 raise ValueError(f"{key} 必须 >= {spec['min']:g}")
-        if spec.get("max") is not None and value > spec["max"]:
-            raise ValueError(f"{key} 必须 <= {spec['max']:g}")
+        if spec.get("max") is not None:
+            if spec.get("strict_max") and value >= spec["max"]:
+                raise ValueError(f"{key} 必须 < {spec['max']:g}")
+            if not spec.get("strict_max") and value > spec["max"]:
+                raise ValueError(f"{key} 必须 <= {spec['max']:g}")
         return value
     if type_ == "float":
         if isinstance(raw, bool):
             raise ValueError(f"{key} 必须是数字")
         try:
             value = float(raw if isinstance(raw, (int, float)) else str(raw).strip())
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValueError(f"{key} 必须是数字") from None
         if not math.isfinite(value):
             raise ValueError(f"{key} 必须是有限数字")
@@ -338,8 +343,11 @@ def _parse_value(spec: dict[str, Any], raw: Any, *, from_env: bool = False) -> A
                 raise ValueError(f"{key} 必须 > {spec['min']:g}")
             if not spec.get("strict_min") and value < spec["min"]:
                 raise ValueError(f"{key} 必须 >= {spec['min']:g}")
-        if spec.get("max") is not None and value > spec["max"]:
-            raise ValueError(f"{key} 必须 <= {spec['max']:g}")
+        if spec.get("max") is not None:
+            if spec.get("strict_max") and value >= spec["max"]:
+                raise ValueError(f"{key} 必须 < {spec['max']:g}")
+            if not spec.get("strict_max") and value > spec["max"]:
+                raise ValueError(f"{key} 必须 <= {spec['max']:g}")
         return value
     if isinstance(raw, (dict, list)) or raw is None:
         raise ValueError(f"{key} 必须是字符串")
@@ -434,6 +442,7 @@ def _public_item(spec: dict[str, Any], overrides: dict[str, str]) -> dict[str, A
         "min": spec["min"],
         "max": spec["max"],
         "strict_min": bool(spec["strict_min"]),
+        "strict_max": bool(spec["strict_max"]),
         "options": spec["options"],
         "max_length": spec["max_length"],
         "unit": spec["unit"],

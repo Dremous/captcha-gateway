@@ -377,7 +377,9 @@ export default function RuntimeSettings() {
                         <div className="runtime-field-meta">
                           默认值：{formatValue(item, item.default)}
                           {item.min !== null && item.min !== undefined ? ` · 最小值：${item.min}` : ''}
-                          {item.max !== null && item.max !== undefined ? ` · 最大值：${item.max}` : ''}
+                          {item.max !== null && item.max !== undefined
+                            ? ` · ${item.strict_max ? '小于' : '最大值'}：${item.max}`
+                            : ''}
                         </div>
                       </div>
                     </div>

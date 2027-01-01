@@ -13,9 +13,9 @@
 | --- | --- | --- |
 | `V3_WORKERS` | `1` | v3 浏览器 worker 数量（`1–4`）；每个 worker 独占线程、Xvfb 虚拟显示和 Chromium 进程，同时只处理 1 个 v3 请求。建议内存充足时先设为 `2`；**需重启生效** |
 | `V4_MAX_CONCURRENCY` | `2` | v4 并发上限；未设置时兼容读取旧变量 `MAX_CONCURRENCY`。总并发上限为 `V3_WORKERS + V4_MAX_CONCURRENCY`；**需重启生效** |
-| `QUEUE_TIMEOUT` | `10` | 对应版本配额满时排队秒数，超时返回 `50302`；`0` 表示不排队，直接返回 `50301` |
+| `QUEUE_TIMEOUT` | `10` | 对应版本配额满时排队秒数（`0–120`），超时返回 `50302`；`0` 表示不排队，直接返回 `50301` |
 | `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须大于 0 且小于客户端 120 秒超时 |
-| `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 单次浏览器求解总预算（秒），各步骤共享该预算，不是单步超时 |
+| `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 单次浏览器求解总预算（秒，须大于 0 且小于 120），各步骤共享该预算，不是单步超时 |
 
 </details>
 
@@ -25,7 +25,7 @@
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `RATE_LIMIT_RPM` | `0` | 每来源 IP 每分钟请求上限，超出返回 `42901`；`0` 关闭 |
-| `RETRY_AFTER` | `5` | `42901` / `50301` / `50302` 响应的 `Retry-After`（秒） |
+| `RETRY_AFTER` | `5` | `42901` / `50301` / `50302` 响应的 `Retry-After`（秒，`0–3600`） |
 | `AUTH_FAIL_MAX` | `60` | 同一来源 IP 在时间窗内允许的无效 API Key 次数，超出返回 `42901` 且不写日志；`0` 关闭 |
 | `AUTH_FAIL_WINDOW` | `60` | 无效 API Key 限流统计窗口（秒） |
 | `INVALID_PARAM_MAX` | `60` | 同一来源 IP 在时间窗内允许的已鉴权非法参数请求次数，超出返回 `42901` 且不写日志；`0` 关闭 |
@@ -39,7 +39,7 @@
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `SELF_SERVICE_ENABLED` | `0` | `1` 开启公开申请页 `/apply` 和 `POST /api/public/keys` |
-| `SELF_SERVICE_IP_DAILY_LIMIT` | `1` | 每个来源 IP 每 24 小时最多自助申请的 Key 数量 |
+| `SELF_SERVICE_IP_DAILY_LIMIT` | `1` | 每个来源 IP 每 24 小时最多自助申请的 Key 数量（`1–1000`） |
 
 </details>
 
@@ -64,9 +64,9 @@
 | --- | --- | --- |
 | `NINE_SOLVER_ENABLED` | `1` | `0` 关闭九宫格求解器，v3 点选不使用本地九宫格识别，直接由经典点选求解器处理 |
 | `NINE_SCORE_METHOD` | `dot` | 打分方式：`dot`（标签分布点积，推荐）、`hist`（直方图交集）、`direct`（图像向量直接相似度） |
-| `NINE_SCORE_TEMPERATURE` | `150` | softmax 温度；默认 150，基于内置九宫格评测样本校准 |
+| `NINE_SCORE_TEMPERATURE` | `150` | softmax 温度；默认 150，须大于 0 且不超过 10000，基于内置九宫格评测样本校准 |
 | `NINE_SCORE_THRESHOLD_MODE` | `absolute` | 选格阈值模式：`absolute`（绝对分数，默认校准值）或 `relative_max`（最高分相对比例） |
-| `NINE_SCORE_THRESHOLD` | `0.003` | 阈值；`absolute` 下为绝对分数，`relative_max` 下为最高分比例 |
+| `NINE_SCORE_THRESHOLD` | `0.003` | 阈值（`0–1`）；`absolute` 下为绝对分数，`relative_max` 下为最高分比例 |
 | `NINE_MAX_MATCHES` | `5` | 单张九宫格最多点击格数（兼容最多 5 个正确答案）；阈值筛不出时至少点最高分 1 格 |
 | `NINE_ORT_THREADS` | `2` | ONNX Runtime 推理线程数 |
 
@@ -77,8 +77,8 @@
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `LOG_RETENTION_DAYS` | `30` | 打码记录保留天数，`0` 表示不按时间清理 |
-| `LOG_MAX_ROWS` | `20000` | 打码记录最大保留条数，`0` 表示不限制 |
+| `LOG_RETENTION_DAYS` | `30` | 打码记录保留天数（`0–36500`），`0` 表示不按时间清理 |
+| `LOG_MAX_ROWS` | `20000` | 打码记录最大保留条数（`0–1000000`），`0` 表示不限制 |
 | `CAPTURE_DIR` | 空 | v3 验证码样本保存目录；设置后所有进入识别流程的 v3 请求（成功与失败）都会保存样本、点选图和结果；留空关闭。目录需可写，Compose 已预留 `./captures:/app/captures` 挂载，设置 `CAPTURE_DIR=/app/captures` 即可启用 |
 | `V4_CAPTURE_DIR` | 空 | v4 验证码样本保存目录；设置后所有进入识别流程的 v4 请求（成功与失败）都会保存加载到的题图/背景图、每次尝试结果和最终结果；留空关闭。目录需可写，Compose 已预留 `./v4_captures:/app/v4_captures` 挂载，设置 `V4_CAPTURE_DIR=/app/v4_captures` 即可启用 |
 
