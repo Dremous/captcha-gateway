@@ -33,7 +33,7 @@
 ## 功能与入口
 
 - **统一接口**：`GET /solve` 兼容 v3/v4，支持 `X-API-Key`、本机免鉴权、IP 子网白名单和无效 Key 限流。
-- **多内核求解**：v3 由 Playwright 在浏览器内直接判型并求解直通/滑块/图标点选/文字点选/九宫格（点选复用自建 CLIP/图标方向/经典求解器）；v4 使用 `wulu-geetest-bypass` 0.6.x，兼容层仅保留缺省 `risk_type` 不发送的规范差异处理，`phrase`/`word`/`icon` 公开模型已随镜像内置。
+- **多内核求解**：v3 由 Playwright 在浏览器内直接判型并求解直通/滑块/图标点选/文字点选/九宫格（点选复用自建 CLIP/图标方向/经典求解器）；v4 使用 `wulu-geetest-bypass` 0.6.1+，兼容层仅保留缺省 `risk_type` 不发送的规范差异处理，`phrase`/`word`/`icon` 公开模型已随镜像内置。
 - **管理后台**：React 18 + Vite，提供仪表盘、API Key 管理、打码记录、错误日志和系统设置。
 - **自助申请**：可选开放 `/apply`，访客可自助领取 `cgw_` API Key。
 - **可观测性**：`/health` 健康检查、失败阶段字段、SQLite 持久化与自动日志清理。
@@ -63,7 +63,7 @@ ADMIN_PASSWORD=你的管理密码 API_KEY=你的密钥 \
 ## 已知限制
 
 - 真实识别成功率取决于极验风控、出口 IP 质量和验证码题型，不作保证。
-- v4 的 `canvas` / `pencil` / `space` 当前不支持，请求会直接返回 `error_stage=unsupported`。
+- v4 的 `pencil` / `space` 当前不支持，请求会直接返回 `error_stage=unsupported`；`canvas` 已交由上游 `wulu-geetest-bypass` 0.6.1+ 处理。
 - v4 `nine` 需要自行提供可用模型：配置 `WULU_NINE_MODEL_PATH`，或提供有权限的 `HF_TOKEN`，否则会在 `load` 阶段返回 `50001`。
 - v3 `nine` 九宫格真实触发依赖具体业务入口，且识别准确率仍受样本影响；失败时按 `50001` 处理并重新获取验证码。
 - 单机内存有限时请调低 `V3_WORKERS` 和 `V4_MAX_CONCURRENCY`；每个 v3 worker 对应一个独立 Xvfb 与 Chromium 进程，并发越高内存占用越大。

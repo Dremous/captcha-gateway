@@ -127,7 +127,7 @@ _GEETEST_V4_CLASS = None
 _NINE_SOLVER = None
 _NINE_SOLVER_LOCK = threading.Lock()
 # 这些 v4 题型内核未实现或明确不支持，直接在入口拒绝，避免内部异常/资源下载。
-_V4_UNSUPPORTED_RISK_TYPES = frozenset({"canvas", "pencil", "space"})
+_V4_UNSUPPORTED_RISK_TYPES = frozenset({"pencil", "space"})
 _NINE_CONFIG_KEYS = frozenset(
     {
         "NINE_SOLVER_ENABLED",

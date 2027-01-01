@@ -3,7 +3,7 @@
 - risk_type 有值（含签名串）原样发送；缺省时不发送（不能变成 'ai'）
 - 0.6.x 上游在 load 中原样发送 user_info；缺省时不发送
 - 0.6.x 上游将 wreq 0.13+ 的 memoryview 资源响应转换为 bytes
-- canvas/pencil/space 前置返回 unsupported；nine/icon 上游错误有明确语义
+- pencil/space 前置返回 unsupported；canvas 交由上游 0.6.1+ 处理；nine/icon 上游错误有明确语义
 
 不发起网络请求：替换基类 _get_jsonp 与 client 以模拟内核响应。需要安装 wulu-geetest-bypass。
 """
@@ -152,16 +152,17 @@ async def run():
         check("resolve 返回 dict 时字段正确提取",
               d["captcha_id"] == "cid-d" and d["lot_number"] == "ln" and d["captcha_output"] == "out=="
               and d["pass_token"] == "pt" and d["gen_time"] == "1700000000", str(d))
-        d_supported = await m.solve_v4("cid-req", "slide", None)
-        check("可支持 risk_type 不被前置拦截",
-              d_supported["lot_number"] == "ln", str(d_supported))
+        for rt in ("slide", "canvas"):
+            d_supported = await m.solve_v4("cid-req", rt, None)
+            check(f"可支持 risk_type {rt} 不被前置拦截",
+                  d_supported["lot_number"] == "ln", str(d_supported))
         m._geetest_v4_class = lambda: FakeObjKernel
         d2 = await m.solve_v4("cid-req", None, None)
         check("resolve 返回对象时字段正确提取且 captcha_id 回退请求值",
               d2["captcha_id"] == "cid-req" and d2["gen_time"] == 1700000000, str(d2))
 
         # 不支持题型在请求/模型加载前拒绝，统一 unsupported/none
-        for rt in ("canvas", "pencil", "space", "pencil|1700000000|nonce|sig", "SPACE"):
+        for rt in ("pencil", "space", "pencil|1700000000|nonce|sig", "SPACE"):
             try:
                 await m.solve_v4("cid-u", rt, None)
                 ok = False

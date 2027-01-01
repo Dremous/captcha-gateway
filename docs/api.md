@@ -33,8 +33,8 @@ captcha:
 | `version` | v3 / v4 | 缺省按 `3` 处理 |
 | `gt`、`challenge` | v3 | 极验三代验证参数，例如 `GET /solve?version=3&gt=...&challenge=...` |
 | `captcha_id`、`risk_type`、`user_info` | v4 | 极验四代验证参数，例如 `GET /solve?version=4&captcha_id=...&risk_type=...&user_info=...` |
-| `risk_type` | v4 | 有值时原样发送，不做截断；基础题型为 `canvas` / `pencil` / `space`（含签名串）时在入口直接返回 `error_stage=unsupported`，其余不做枚举校验；未传时不发送（签名串格式见下方说明） |
-| `user_info` | v4 | 有值时在 v4 `load` 请求中原样作为查询参数带上；未传时不发送（`wulu-geetest-bypass` 0.6.x 原生支持） |
+| `risk_type` | v4 | 有值时原样发送，不做截断；基础题型为 `pencil` / `space`（含签名串）时在入口直接返回 `error_stage=unsupported`，`canvas` 已交由上游处理，其余不做枚举校验；未传时不发送（签名串格式见下方说明） |
+| `user_info` | v4 | 有值时在 v4 `load` 请求中原样作为查询参数带上；未传时不发送（`wulu-geetest-bypass` 0.6.1+ 原生支持） |
 
 `risk_type` 的签名串形如 `icon|<ts>|<nonce>|<hmac>`，会原样发送。
 
