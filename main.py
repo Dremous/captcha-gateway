@@ -544,6 +544,8 @@ def _geetest_v4_class():
 
         class GeetestV4Compat(Geetest):
             def __init__(self, *, captcha_id, risk_type=None, user_info=None, **kwargs):
+                # 记录上游 /load 返回的真实题型，供未传 risk_type 时写入样本 outcome。
+                self.last_captcha_type = None
                 # risk_type=None 会覆盖原库默认值 'ai'，由 _get_jsonp 过滤掉空值
                 super().__init__(
                     captcha_id=captcha_id,
@@ -551,6 +553,14 @@ def _geetest_v4_class():
                     user_info=user_info,
                     **kwargs,
                 )
+
+            async def load(self):
+                data = await super().load()
+                if isinstance(data, dict):
+                    captcha_type = data.get("captcha_type")
+                    if isinstance(captcha_type, str) and captcha_type.strip():
+                        self.last_captcha_type = captcha_type.strip()
+                return data
 
             async def _get_jsonp(self, path, query, what):
                 query = {k: v for k, v in query.items() if v is not None}
@@ -714,6 +724,16 @@ async def solve_v4(
             capture_token = v4_solvers.set_capture_context(capture_dir)
         except Exception:
             log.exception("[%s] 初始化 v4 样本捕获失败", rid)
+    kernel = None
+
+    def outcome_type(fallback: str) -> str:
+        if risk_name:
+            return risk_name
+        detected = getattr(kernel, "last_captcha_type", None)
+        if isinstance(detected, str) and detected.strip():
+            return detected.strip()
+        return fallback
+
     try:
         # risk_type 可能是带签名串（icon|ts|nonce|hmac），原样透传，不截断不校验枚举
         extra = {}
@@ -759,7 +779,7 @@ async def solve_v4(
                     "ok": False,
                     "error": f"{type(exc).__name__}: {exc}",
                     "error_stage": failure.stage,
-                    "captcha_type": failure.captcha_type,
+                    "captcha_type": outcome_type("v4"),
                     "challenge_expired": failure.challenge_expired,
                     "solver": failure.solver,
                 },
@@ -787,7 +807,7 @@ async def solve_v4(
                         "ok": False,
                         "error": f"kernel returned empty {key}",
                         "error_stage": failure.stage,
-                        "captcha_type": failure.captcha_type,
+                        "captcha_type": outcome_type("v4"),
                         "challenge_expired": failure.challenge_expired,
                         "solver": failure.solver,
                     },
@@ -797,7 +817,7 @@ async def solve_v4(
             capture_dir,
             {
                 "ok": True,
-                "captcha_type": risk_name or "v4",
+                "captcha_type": outcome_type("v4"),
                 "solver": "wulu",
                 "result": data,
             },
@@ -810,7 +830,7 @@ async def solve_v4(
                 "ok": False,
                 "error": "cancelled",
                 "error_stage": "timeout",
-                "captcha_type": "v4",
+                "captcha_type": outcome_type("v4"),
                 "challenge_expired": False,
                 "solver": "wulu",
             },

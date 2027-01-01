@@ -16,8 +16,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 import asyncio
+import json
 import os
 import sys
+import tempfile
 
 os.environ.setdefault("MOCK_MODE", "1")  # 仅避免意外加载真实求解，不影响兼容层类
 
@@ -87,6 +89,20 @@ async def run():
     check("缺省 risk_type 在 verify 也不发送", "risk_type" not in captured["/verify"],
           repr(captured["/verify"]))
 
+    # 兼容层记录上游 /load 返回的真实 captcha_type，供缺省 risk_type 的 outcome 使用
+    async def fake_type_jsonp(self, path, query, what):
+        captured[path] = dict(query)
+        return {"data": {"captcha_type": " svg_icon "}}
+
+    Geetest._get_jsonp = fake_type_jsonp
+    try:
+        k3 = Kernel(captcha_id="cid-auto")
+        await k3.load()
+        check("load 记录上游实际 captcha_type", k3.last_captcha_type == "svg_icon",
+              repr(k3.last_captcha_type))
+    finally:
+        Geetest._get_jsonp = fake_get_jsonp
+
     # 0.6.x 上游将 wreq 0.13+ 的 memoryview 响应归一化为 bytes
     k2.static_url = "https://static.example.test"
     k2.client = FakeResourceClient(memoryview(b"resource-bytes"))
@@ -152,6 +168,72 @@ async def run():
         check("resolve 返回 dict 时字段正确提取",
               d["captcha_id"] == "cid-d" and d["lot_number"] == "ln" and d["captcha_output"] == "out=="
               and d["pass_token"] == "pt" and d["gen_time"] == "1700000000", str(d))
+
+        # 缺省 risk_type 时 outcome 记录上游实际判型；显式 risk_type 仍以基础题型名为准
+        class FakeAutoKernel:
+            def __init__(self, **kwargs):
+                self.last_captcha_type = "svg_icon"
+
+            async def resolve(self, retry=3):
+                return {"captcha_id": "cid-auto", "lot_number": "ln", "captcha_output": "out==",
+                        "pass_token": "pt", "gen_time": "1700000000"}
+
+        class FakeAutoFailKernel:
+            def __init__(self, **kwargs):
+                self.last_captcha_type = "svg_icon"
+
+            async def resolve(self, retry=3):
+                raise RuntimeError("verify failed")
+
+        class FakeNoTypeKernel:
+            def __init__(self, **kwargs):
+                pass
+
+            async def resolve(self, retry=3):
+                return {"captcha_id": "cid-notype", "lot_number": "ln", "captcha_output": "out==",
+                        "pass_token": "pt", "gen_time": "1700000000"}
+
+        def outcome_for(base_dir, tag):
+            dirs = list(Path(base_dir).glob(f"*_{tag}_*"))
+            if len(dirs) != 1:
+                return {"_dirs": [p.name for p in dirs]}
+            return json.loads((dirs[0] / "outcome.json").read_text(encoding="utf-8"))
+
+        orig_capture_dir = m.V4_CAPTURE_DIR
+        with tempfile.TemporaryDirectory() as td:
+            m.V4_CAPTURE_DIR = td
+            try:
+                m._geetest_v4_class = lambda: FakeAutoKernel
+                await m.solve_v4("cid-auto", None, None, rid="auto-std")
+                out = outcome_for(td, "auto-std")
+                check("缺省 risk_type outcome 记录实际 captcha_type",
+                      out.get("captcha_type") == "svg_icon" and out.get("ok") is True, str(out))
+
+                await m.solve_v4("cid-auto", "canvas|1700000000|nonce|sig", None, rid="auto-sig")
+                out2 = outcome_for(td, "auto-sig")
+                check("显式 risk_type outcome 记录基础题型名",
+                      out2.get("captcha_type") == "canvas", str(out2))
+
+                m._geetest_v4_class = lambda: FakeAutoFailKernel
+                failure_ok = False
+                try:
+                    await m.solve_v4("cid-auto", None, None, rid="auto-fail")
+                except SolveFailure as exc:
+                    failure_ok = exc.captcha_type == "v4"
+                out3 = outcome_for(td, "auto-fail")
+                check("缺省 risk_type 失败 outcome 也记录实际 captcha_type",
+                      out3.get("captcha_type") == "svg_icon" and out3.get("ok") is False and failure_ok,
+                      str(out3))
+
+                m._geetest_v4_class = lambda: FakeNoTypeKernel
+                await m.solve_v4("cid-notype", None, None, rid="auto-miss")
+                out4 = outcome_for(td, "auto-miss")
+                check("上游未提供 captcha_type 时 outcome 回退 v4",
+                      out4.get("captcha_type") == "v4", str(out4))
+            finally:
+                m.V4_CAPTURE_DIR = orig_capture_dir
+
+        m._geetest_v4_class = lambda: FakeDictKernel
         for rt in ("slide", "canvas"):
             d_supported = await m.solve_v4("cid-req", rt, None)
             check(f"可支持 risk_type {rt} 不被前置拦截",
