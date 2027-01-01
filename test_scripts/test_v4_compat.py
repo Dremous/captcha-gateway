@@ -247,15 +247,22 @@ async def run():
 
                 case_fail = use_dir("autofail")
                 m._geetest_v4_class = lambda: FakeAutoFailKernel
+                meta_fail = {}
                 failure_ok = False
                 try:
-                    await m.solve_v4("cid-auto", None, None)
+                    await m.solve_v4("cid-auto", None, None, meta_out=meta_fail)
                 except SolveFailure as exc:
                     failure_ok = exc.captcha_type == "v4"
                 out3 = outcome_in(case_fail)
                 check("缺省 risk_type 失败 outcome 也记录实际 captcha_type",
                       out3.get("captcha_type") == "svg_icon" and out3.get("ok") is False and failure_ok,
                       str(out3))
+                check("缺省 risk_type 失败写入 meta_out 实际判型且 API 保持 v4",
+                      meta_fail.get("captcha_type") == "svg_icon"
+                      and meta_fail.get("solver") == "wulu"
+                      and meta_fail.get("error_stage") == out3.get("error_stage")
+                      and meta_fail.get("challenge_expired") == out3.get("challenge_expired"),
+                      f"meta={meta_fail!r} outcome={out3!r}")
 
                 case_miss = use_dir("automiss")
                 m._geetest_v4_class = lambda: FakeNoTypeKernel
@@ -269,6 +276,36 @@ async def run():
             finally:
                 m.V4_CAPTURE_DIR = orig_capture_dir
 
+        cancel_started = asyncio.Event()
+
+        class SlowCancelKernel:
+            def __init__(self, **kwargs):
+                self.last_captcha_type = "svg_icon"
+
+            async def resolve(self, retry=3):
+                cancel_started.set()
+                await asyncio.sleep(10)
+
+        m._geetest_v4_class = lambda: SlowCancelKernel
+        meta_cancel = {}
+        cancel_task = asyncio.create_task(
+            m.solve_v4("cid-cancel", None, None, meta_out=meta_cancel)
+        )
+        await asyncio.wait_for(cancel_started.wait(), timeout=1.0)
+        cancel_task.cancel()
+        cancelled = False
+        try:
+            await cancel_task
+        except asyncio.CancelledError:
+            cancelled = True
+        check("solve_v4 取消时写入 meta_out 实际判型与 timeout 阶段",
+              cancelled
+              and meta_cancel.get("captcha_type") == "svg_icon"
+              and meta_cancel.get("solver") == "wulu"
+              and meta_cancel.get("error_stage") == "timeout"
+              and meta_cancel.get("challenge_expired") is False,
+              f"cancelled={cancelled} meta={meta_cancel!r}")
+
         m._geetest_v4_class = lambda: FakeDictKernel
         for rt in ("slide", "canvas"):
             d_supported = await m.solve_v4("cid-req", rt, None)
@@ -281,8 +318,9 @@ async def run():
 
         # 不支持题型在请求/模型加载前拒绝，统一 unsupported/none
         for rt in ("pencil", "space", "pencil|1700000000|nonce|sig", "SPACE"):
+            meta_unsupported = {}
             try:
-                await m.solve_v4("cid-u", rt, None)
+                await m.solve_v4("cid-u", rt, None, meta_out=meta_unsupported)
                 ok = False
                 detail = "未抛异常"
             except SolveFailure as exc:
@@ -295,6 +333,13 @@ async def run():
                 )
                 detail = f"{exc!r} stage={exc.stage} solver={exc.solver}"
             check(f"v4 不支持题型 {rt} 前置拒绝为 unsupported", ok, detail)
+            want_type = rt.split("|", 1)[0].strip().lower()
+            check(f"v4 不支持题型 {rt} 写入 meta_out 实际题型",
+                  meta_unsupported.get("captcha_type") == want_type
+                  and meta_unsupported.get("solver") == "none"
+                  and meta_unsupported.get("error_stage") == "unsupported"
+                  and meta_unsupported.get("challenge_expired") is False,
+                  str(meta_unsupported))
 
         # nine 模型 401 转为明确不可用信息
         m._geetest_v4_class = lambda: raising_kernel(
@@ -395,6 +440,42 @@ async def run():
         ):
             got_stage, _expired = m._classify_v4_error(exc_obj)
             check(f"v4 错误分类：{label}", got_stage == want_stage, f"{got_stage} != {want_stage}")
+
+        m.MOCK_MODE = True
+        meta_mock_sig = {}
+        mock_sig = await m.solve_v4(
+            "cid-mock", "canvas|1700000000|nonce|sig", None, meta_out=meta_mock_sig
+        )
+        check("mock 模式显式 risk_type 成功写入实际题型与 mock 求解器",
+              bool(mock_sig.get("lot_number"))
+              and meta_mock_sig.get("captcha_type") == "canvas"
+              and meta_mock_sig.get("solver") == "mock"
+              and meta_mock_sig.get("error_stage") is None
+              and meta_mock_sig.get("challenge_expired") is False,
+              f"meta={meta_mock_sig!r} data={mock_sig!r}")
+        meta_mock_auto = {}
+        await m.solve_v4("cid-mock", None, None, meta_out=meta_mock_auto)
+        check("mock 模式缺省 risk_type 成功写入 v4 与 mock 求解器",
+              meta_mock_auto.get("captcha_type") == "v4"
+              and meta_mock_auto.get("solver") == "mock"
+              and meta_mock_auto.get("error_stage") is None,
+              str(meta_mock_auto))
+        meta_mock_fail = {}
+        mock_fail_ok = False
+        try:
+            await m.solve_v4("fail", "canvas", None, meta_out=meta_mock_fail)
+        except SolveFailure as exc:
+            mock_fail_ok = (
+                exc.stage == "recognize"
+                and exc.captcha_type == "v4"
+                and exc.solver == "mock"
+            )
+        check("mock 模式失败写入 meta_out 实际题型且 SolveFailure 保持兼容",
+              mock_fail_ok
+              and meta_mock_fail.get("captcha_type") == "canvas"
+              and meta_mock_fail.get("solver") == "mock"
+              and meta_mock_fail.get("error_stage") == "recognize",
+              f"ok={mock_fail_ok} meta={meta_mock_fail!r}")
     finally:
         m._geetest_v4_class, m.MOCK_MODE = orig_cls, orig_mock
 

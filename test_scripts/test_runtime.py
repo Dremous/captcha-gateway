@@ -1661,6 +1661,138 @@ async def test_v4_success_record_meta():
         storage.record_request = orig_record
 
 
+async def test_v4_failure_record_meta():
+    headers = {"X-API-Key": "runtime-test-key"}
+    orig_v4, orig_mock = m.solve_v4, m.MOCK_MODE
+    orig_record = storage.record_request
+    recorded = []
+
+    def capture_record(**kwargs):
+        recorded.append(kwargs)
+
+    async def failing_v4(captcha_id, risk_type, user_info, rid="", meta_out=None):
+        if meta_out is not None:
+            meta_out.update(
+                {
+                    "captcha_type": "svg_icon",
+                    "solver": "wulu",
+                    "error_stage": "verify",
+                    "challenge_expired": True,
+                }
+            )
+        raise m.SolveFailure(
+            "verify failed",
+            stage="verify",
+            captcha_type="v4",
+            challenge_expired=True,
+            solver="wulu",
+        )
+
+    m.solve_v4 = failing_v4
+    m.MOCK_MODE = False
+    storage.record_request = capture_record
+    try:
+        async with client_for("198.51.100.76") as caller:
+            r = await caller.get(
+                "/solve",
+                params={"version": "4", "captcha_id": "cid-auto"},
+                headers=headers,
+            )
+        j = r.json()
+        rec = next(
+            (x for x in recorded if x.get("request_id") == j.get("request_id")),
+            None,
+        )
+        check(
+            "V4 失败请求落库记录实际题型与失败阶段",
+            rec is not None
+            and rec.get("captcha_type") == "svg_icon"
+            and rec.get("solver") == "wulu"
+            and rec.get("error_stage") == "verify"
+            and rec.get("challenge_expired") is True
+            and rec.get("success") is False,
+            str(rec),
+        )
+        check(
+            "V4 失败响应仍保持通用 v4 字段兼容",
+            r.status_code == 500
+            and j.get("code") == 50001
+            and j.get("captcha_type") == "v4"
+            and j.get("solver") == "wulu"
+            and j.get("error_stage") == "verify"
+            and j.get("challenge_expired") is True,
+            r.text,
+        )
+    finally:
+        m.solve_v4, m.MOCK_MODE = orig_v4, orig_mock
+        storage.record_request = orig_record
+
+
+async def test_v4_timeout_record_meta():
+    headers = {"X-API-Key": "runtime-test-key"}
+    orig_v4, orig_mock = m.solve_v4, m.MOCK_MODE
+    orig_solve_timeout, orig_queue_timeout = m.SOLVE_TIMEOUT, m.QUEUE_TIMEOUT
+    orig_record = storage.record_request
+    recorded = []
+
+    def capture_record(**kwargs):
+        recorded.append(kwargs)
+
+    async def slow_v4(captcha_id, risk_type, user_info, rid="", meta_out=None):
+        try:
+            await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            if meta_out is not None:
+                meta_out.update(
+                    {
+                        "captcha_type": "canvas",
+                        "solver": "wulu",
+                        "error_stage": "timeout",
+                        "challenge_expired": False,
+                    }
+                )
+            raise
+
+    m.solve_v4 = slow_v4
+    m.MOCK_MODE = False
+    m.SOLVE_TIMEOUT = 0.05
+    m.QUEUE_TIMEOUT = 0.05
+    storage.record_request = capture_record
+    try:
+        async with client_for("198.51.100.75") as caller:
+            r = await caller.get(
+                "/solve",
+                params={"version": "4", "captcha_id": "cid-auto"},
+                headers=headers,
+            )
+        j = r.json()
+        rec = next(
+            (x for x in recorded if x.get("request_id") == j.get("request_id")),
+            None,
+        )
+        check(
+            "V4 超时请求落库使用取消阶段上传的实际题型",
+            rec is not None
+            and rec.get("captcha_type") == "canvas"
+            and rec.get("solver") == "wulu"
+            and rec.get("error_stage") == "timeout"
+            and rec.get("success") is False,
+            str(rec),
+        )
+        check(
+            "V4 超时响应仍保持通用 v4 字段兼容",
+            r.status_code == 504
+            and j.get("code") == 50001
+            and j.get("captcha_type") == "v4"
+            and j.get("error_stage") == "timeout",
+            r.text,
+        )
+    finally:
+        m.solve_v4, m.MOCK_MODE = orig_v4, orig_mock
+        m.SOLVE_TIMEOUT, m.QUEUE_TIMEOUT = orig_solve_timeout, orig_queue_timeout
+        storage.record_request = orig_record
+
+
 async def test_v3_timeout_holds_slot():
     headers = {"X-API-Key": "runtime-test-key"}
     orig_v3, orig_mock = m.solve_v3, m.MOCK_MODE
@@ -1770,6 +1902,8 @@ async def run():
     await test_invalid_param_rate_limit()
     await test_v3_v4_independent_concurrency()
     await test_v4_success_record_meta()
+    await test_v4_failure_record_meta()
+    await test_v4_timeout_record_meta()
     await test_v3_timeout_holds_slot()
     await test_error_sanitization()
     await test_non_ascii_admin_password()

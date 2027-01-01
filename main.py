@@ -690,9 +690,35 @@ async def solve_v4(
     rid: str = "",
     meta_out: dict | None = None,
 ) -> dict:
+    risk_name = _v4_risk_name(risk_type)
+
+    def fill_meta(
+        captcha_type: str,
+        *,
+        solver: str,
+        error_stage: str | None = None,
+        challenge_expired: bool = False,
+    ) -> None:
+        if meta_out is not None:
+            meta_out.update(
+                {
+                    "captcha_type": captcha_type,
+                    "solver": solver,
+                    "error_stage": error_stage,
+                    "challenge_expired": bool(challenge_expired),
+                }
+            )
+
     if MOCK_MODE:
-        await asyncio.sleep(MOCK_DELAY)
+        mock_type = risk_name or "v4"
+        fill_meta(mock_type, solver="mock")
+        try:
+            await asyncio.sleep(MOCK_DELAY)
+        except asyncio.CancelledError:
+            fill_meta(mock_type, solver="mock", error_stage="timeout")
+            raise
         if captcha_id == "fail":
+            fill_meta(mock_type, solver="mock", error_stage="recognize")
             raise SolveFailure(
                 "mock 识别失败",
                 stage="recognize",
@@ -707,8 +733,8 @@ async def solve_v4(
             "pass_token": uuid.uuid4().hex,
             "gen_time": str(int(time.time())),
         }
-    risk_name = _v4_risk_name(risk_type)
     if risk_name in _V4_UNSUPPORTED_RISK_TYPES:
+        fill_meta(risk_name, solver="none", error_stage="unsupported")
         raise SolveFailure(
             f"unsupported risk_type: {risk_name}",
             stage="unsupported",
@@ -775,16 +801,23 @@ async def solve_v4(
                     challenge_expired=expired,
                     solver="wulu",
                 )
+            failure_type = outcome_type("v4")
             _write_outcome(
                 capture_dir,
                 {
                     "ok": False,
                     "error": f"{type(exc).__name__}: {exc}",
                     "error_stage": failure.stage,
-                    "captcha_type": outcome_type("v4"),
+                    "captcha_type": failure_type,
                     "challenge_expired": failure.challenge_expired,
                     "solver": failure.solver,
                 },
+            )
+            fill_meta(
+                failure_type,
+                solver=failure.solver,
+                error_stage=failure.stage,
+                challenge_expired=failure.challenge_expired,
             )
             raise failure from exc
         data = {
@@ -803,16 +836,23 @@ async def solve_v4(
                     challenge_expired=False,
                     solver="wulu",
                 )
+                failure_type = outcome_type("v4")
                 _write_outcome(
                     capture_dir,
                     {
                         "ok": False,
                         "error": f"kernel returned empty {key}",
                         "error_stage": failure.stage,
-                        "captcha_type": outcome_type("v4"),
+                        "captcha_type": failure_type,
                         "challenge_expired": failure.challenge_expired,
                         "solver": failure.solver,
                     },
+                )
+                fill_meta(
+                    failure_type,
+                    solver=failure.solver,
+                    error_stage=failure.stage,
+                    challenge_expired=failure.challenge_expired,
                 )
                 raise failure
         resolved_type = outcome_type("v4")
@@ -825,28 +865,22 @@ async def solve_v4(
                 "result": data,
             },
         )
-        if meta_out is not None:
-            meta_out.update(
-                {
-                    "captcha_type": resolved_type,
-                    "solver": "wulu",
-                    "error_stage": None,
-                    "challenge_expired": False,
-                }
-            )
+        fill_meta(resolved_type, solver="wulu")
         return data
     except asyncio.CancelledError:
+        cancelled_type = outcome_type("v4")
         _write_outcome(
             capture_dir,
             {
                 "ok": False,
                 "error": "cancelled",
                 "error_stage": "timeout",
-                "captcha_type": outcome_type("v4"),
+                "captcha_type": cancelled_type,
                 "challenge_expired": False,
                 "solver": "wulu",
             },
         )
+        fill_meta(cancelled_type, solver="wulu", error_stage="timeout")
         raise
     finally:
         if capture_token is not None:
@@ -1153,19 +1187,19 @@ async def solve(request: Request):
                 40001, "missing gt or challenge", version=version
             )
         task = lambda: solve_v3(gt, challenge, rid)
-        success_record_meta = None
+        request_record_meta = None
     else:
         captcha_id = q.get("captcha_id")
         if not captcha_id:
             return invalid_param(40001, "missing captcha_id", version=version)
         # 空字符串等同未发送；有值时原样透传，不做 any 处理（risk_type 可能是带签名的串）
-        success_record_meta = {}
+        request_record_meta = {}
         task = lambda: solve_v4(
             captcha_id,
             q.get("risk_type") or None,
             q.get("user_info") or None,
             rid,
-            meta_out=success_record_meta,
+            meta_out=request_record_meta,
         )
 
     # 参数校验通过后才计限流，避免无效请求拿到会被客户端重试的 42901
@@ -1221,6 +1255,7 @@ async def solve(request: Request):
             version=version,
             error="solve timeout",
             meta=meta,
+            record_meta=request_record_meta or None,
         )
     except Exception as exc:  # 识别失败一律普通非 0 码，客户端不会原样重发
         log.error("[%s] 识别失败: %s", rid, exc)
@@ -1240,6 +1275,7 @@ async def solve(request: Request):
             version=version,
             error=str(exc),
             meta=meta,
+            record_meta=request_record_meta or None,
         )
     finally:
         if release_here:
@@ -1247,5 +1283,5 @@ async def solve(request: Request):
 
     log.info("[%s] 识别成功 version=%s", rid, version)
     return finish(
-        0, "ok", data, version=version, record_meta=success_record_meta
+        0, "ok", data, version=version, record_meta=request_record_meta
     )
