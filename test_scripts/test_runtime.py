@@ -1463,7 +1463,7 @@ async def test_error_sanitization():
 
     orig_solve_v3 = m.solve_v3
 
-    async def raise_internal(gt, challenge, rid=""):
+    async def raise_internal(gt, challenge, rid="", meta_out=None):
         raise RuntimeError("hidden-solve-secret")
 
     m.solve_v3 = raise_internal
@@ -1575,7 +1575,7 @@ async def test_v3_v4_independent_concurrency():
     v3_started = asyncio.Event()
     release_v3 = asyncio.Event()
 
-    async def fake_v3(gt, challenge, rid=""):
+    async def fake_v3(gt, challenge, rid="", meta_out=None):
         v3_started.set()
         await release_v3.wait()
         return {"challenge": challenge, "validate": "v3-independent-ok"}
@@ -1827,16 +1827,114 @@ async def test_v4_timeout_record_meta():
         storage.record_request = orig_record
 
 
+async def test_v3_success_record_meta():
+    headers = {"X-API-Key": "runtime-test-key"}
+    orig_v3, orig_mock = m.solve_v3, m.MOCK_MODE
+    orig_record = storage.record_request
+    recorded = []
+    seen_meta_out = []
+
+    def capture_record(**kwargs):
+        recorded.append(kwargs)
+
+    async def fake_v3(gt, challenge, rid="", meta_out=None):
+        seen_meta_out.append(meta_out)
+        if meta_out is not None:
+            meta_out.update(
+                {
+                    "captcha_type": "slide",
+                    "solver": "playwright",
+                    "error_stage": None,
+                    "challenge_expired": False,
+                }
+            )
+        return {"challenge": challenge, "validate": "v3-meta-ok"}
+
+    m.solve_v3 = fake_v3
+    m.MOCK_MODE = False
+    storage.record_request = capture_record
+    try:
+        async with client_for("198.51.100.74") as caller:
+            r = await caller.get(
+                "/solve",
+                params={"gt": "g", "challenge": "v3-ch"},
+                headers=headers,
+            )
+        j = r.json()
+        rec = next(
+            (x for x in recorded if x.get("request_id") == j.get("request_id")),
+            None,
+        )
+        check(
+            "V3 成功请求落库记录实际 captcha_type 与求解器",
+            rec is not None
+            and rec.get("captcha_type") == "slide"
+            and rec.get("solver") == "playwright"
+            and rec.get("success") is True,
+            str(rec),
+        )
+        check(
+            "V3 成功响应仍仅包含原有 data 字段",
+            r.status_code == 200
+            and j.get("code") == 0
+            and set(j.get("data", {})) == {"challenge", "validate"}
+            and "captcha_type" not in j
+            and "solver" not in j,
+            r.text,
+        )
+        check(
+            "V3 成功路径向 solve_v3 传入独立 meta_out 字典",
+            len(seen_meta_out) == 1 and isinstance(seen_meta_out[0], dict),
+            repr(seen_meta_out),
+        )
+    finally:
+        m.solve_v3, m.MOCK_MODE = orig_v3, orig_mock
+        storage.record_request = orig_record
+
+
+async def test_v3_mock_meta_out():
+    orig_mock = m.MOCK_MODE
+    m.MOCK_MODE = 1
+    try:
+        meta = {}
+        result = await m.solve_v3("g", "c", "mock-rid", meta_out=meta)
+        check(
+            "V3 MOCK 成功路径填充 v3/mock 元数据",
+            bool(result.get("validate"))
+            and meta == {
+                "captcha_type": "v3",
+                "solver": "mock",
+                "error_stage": None,
+                "challenge_expired": False,
+            },
+            str(meta),
+        )
+        meta = {}
+        try:
+            await m.solve_v3("fail", "c", "mock-rid", meta_out=meta)
+        except m.SolveFailure:
+            pass
+        check(
+            "V3 MOCK 失败路径填充失败阶段",
+            meta.get("error_stage") == "recognize"
+            and meta.get("captcha_type") == "v3"
+            and meta.get("solver") == "mock",
+            str(meta),
+        )
+    finally:
+        m.MOCK_MODE = orig_mock
+
+
 async def test_v3_timeout_holds_slot():
     headers = {"X-API-Key": "runtime-test-key"}
     orig_v3, orig_mock = m.solve_v3, m.MOCK_MODE
     orig_solve_timeout, orig_queue_timeout = m.SOLVE_TIMEOUT, m.QUEUE_TIMEOUT
 
-    async def slow_v3(gt, challenge, rid=""):
+    async def slow_v3(gt, challenge, rid="", meta_out=None):
         await asyncio.sleep(0.7)
         return {"challenge": challenge, "validate": "late-ok"}
 
-    async def fast_v3(gt, challenge, rid=""):
+    async def fast_v3(gt, challenge, rid="", meta_out=None):
         return {"challenge": challenge, "validate": "fast-ok"}
 
     m.solve_v3 = slow_v3
@@ -1939,6 +2037,8 @@ async def run():
     await test_v4_success_record_meta()
     await test_v4_failure_record_meta()
     await test_v4_timeout_record_meta()
+    await test_v3_success_record_meta()
+    await test_v3_mock_meta_out()
     await test_v3_timeout_holds_slot()
     await test_error_sanitization()
     await test_non_ascii_admin_password()

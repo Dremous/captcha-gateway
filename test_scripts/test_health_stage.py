@@ -165,8 +165,10 @@ async def test_health_and_api():
             str(failed[:1] or items[:2]),
         )
         check(
-            "超时记录保存 stage/timeout",
-            bool(timed) and timed[0].get("solver") == "playwright",
+            "超时记录保存 stage/timeout 与实际 mock 求解器",
+            bool(timed)
+            and timed[0].get("captcha_type") == "v3"
+            and timed[0].get("solver") == "mock",
             str(timed[:1]),
         )
 

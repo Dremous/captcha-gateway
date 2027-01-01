@@ -442,19 +442,47 @@ def _build_click_solver(capture_dir: Path | None):
     return solver
 
 
-async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
-    if MOCK_MODE:
-        await asyncio.sleep(MOCK_DELAY)
-        if gt == "fail":
-            raise SolveFailure(
-                "mock 识别失败",
-                stage="recognize",
-                captcha_type="v3",
-                challenge_expired=False,
-                solver="mock",
+async def solve_v3(
+    gt: str,
+    challenge: str,
+    rid: str = "",
+    meta_out: dict | None = None,
+) -> dict:
+    def fill_meta(
+        captcha_type: str,
+        *,
+        solver: str,
+        error_stage: str | None = None,
+        challenge_expired: bool = False,
+    ) -> None:
+        if meta_out is not None:
+            meta_out.update(
+                {
+                    "captcha_type": captcha_type,
+                    "solver": solver,
+                    "error_stage": error_stage,
+                    "challenge_expired": bool(challenge_expired),
+                }
             )
-        if gt == "slow":
-            await asyncio.sleep(SOLVE_TIMEOUT + 5)
+
+    if MOCK_MODE:
+        fill_meta("v3", solver="mock")
+        try:
+            await asyncio.sleep(MOCK_DELAY)
+            if gt == "fail":
+                fill_meta("v3", solver="mock", error_stage="recognize")
+                raise SolveFailure(
+                    "mock 识别失败",
+                    stage="recognize",
+                    captcha_type="v3",
+                    challenge_expired=False,
+                    solver="mock",
+                )
+            if gt == "slow":
+                await asyncio.sleep(SOLVE_TIMEOUT + 5)
+        except asyncio.CancelledError:
+            fill_meta("v3", solver="mock", error_stage="timeout")
+            raise
         return {"challenge": challenge, "validate": "mockvalidate" + uuid.uuid4().hex[:22]}
     from gt_nine import NineAwareClient
 
@@ -477,6 +505,12 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
                 ),
                 solver=getattr(client, "last_solver", None) or "playwright",
             )
+        fill_meta(
+            failure.captcha_type or "v3",
+            solver=failure.solver or "playwright",
+            error_stage=failure.stage,
+            challenge_expired=failure.challenge_expired,
+        )
         _write_outcome(
             capture_dir,
             {
@@ -493,6 +527,13 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
             raise
         raise failure from exc
     if not result.validate:
+        failed_type = (
+            getattr(client, "last_captcha_type", None)
+            or getattr(result, "captcha_type", None)
+            or "v3"
+        )
+        failed_solver = getattr(client, "last_solver", None) or "playwright"
+        fill_meta(failed_type, solver=failed_solver, error_stage="verify")
         _write_outcome(
             capture_dir,
             {
@@ -505,14 +546,17 @@ async def solve_v3(gt: str, challenge: str, rid: str = "") -> dict:
         raise SolveFailure(
             "kernel returned empty validate",
             stage="verify",
-            captcha_type=(
-                getattr(client, "last_captcha_type", None)
-                or getattr(result, "captcha_type", None)
-                or "v3"
-            ),
+            captcha_type=failed_type,
             challenge_expired=False,
-            solver=getattr(client, "last_solver", None) or "playwright",
+            solver=failed_solver,
         )
+    success_type = (
+        getattr(result, "captcha_type", None)
+        or getattr(client, "last_captcha_type", None)
+        or "v3"
+    )
+    success_solver = getattr(client, "last_solver", None) or "playwright"
+    fill_meta(success_type, solver=success_solver)
     _write_outcome(
         capture_dir,
         {
@@ -1028,7 +1072,7 @@ async def webui_page():
         "<!doctype html><meta charset='utf-8'><title>captcha-gateway</title>"
         "<body style='font-family:sans-serif;padding:40px'>"
         "<h3>前端页面尚未构建</h3>"
-        "<p>请进入 <code>webui/</code> 执行 <code>npm install && npm run build</code>，"
+        "<p>请进入 <code>webui/</code> 执行 <code>npm ci && npm run build</code>，"
         "或将构建产物放到 <code>webui_dist/</code>。</p></body>",
         status_code=503,
     )
@@ -1186,8 +1230,14 @@ async def solve(request: Request):
             return invalid_param(
                 40001, "missing gt or challenge", version=version
             )
-        task = lambda: solve_v3(gt, challenge, rid)
-        request_record_meta = None
+        request_record_meta = {}
+
+        async def run_v3():
+            return await solve_v3(
+                gt, challenge, rid, meta_out=request_record_meta
+            )
+
+        task = run_v3
     else:
         captcha_id = q.get("captcha_id")
         if not captcha_id:
@@ -1227,7 +1277,7 @@ async def solve(request: Request):
         if version == "3" and not MOCK_MODE:
             async def _run_v3_holding_slot():
                 try:
-                    return await solve_v3(gt, challenge, rid)
+                    return await run_v3()
                 finally:
                     # 名额必须等底层浏览器 future 真正结束后才释放
                     semaphore.release()
