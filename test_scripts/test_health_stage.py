@@ -31,6 +31,7 @@ os.environ.update(
 
 import httpx  # noqa: E402
 import main as m  # noqa: E402
+import nine_solver  # noqa: E402
 import slide_browser  # noqa: E402
 import storage  # noqa: E402
 from errors import SolveFailure  # noqa: E402
@@ -403,11 +404,79 @@ async def test_slide_browser_flow():
                 exc.stage == "recognize"
                 and exc.challenge_expired is False
                 and exc.solver == "playwright"
+                and exc.captcha_type == "v3"
+                and "playwright v3 failed" in str(exc)
             )
         check("Playwright 缺口检测失败映射为 recognize 且未消耗", ok)
 
+        # 4) 页面加载早期失败尚无题型信息，不能误报为 slide
+        slide_browser.solve_v3_with_playwright = lambda gt, ch, solver=None: {
+            "success": False,
+            "stage": "load_page",
+            "error": "browser_launch_failed",
+        }
+        c4 = new_test_client()
+        try:
+            await c4.solve("gt-4", "ch-4")
+            early_ok = False
+        except SolveFailure as exc:
+            early_ok = (
+                exc.stage == "load"
+                and exc.captcha_type == "v3"
+                and c4.last_captcha_type == "v3"
+                and "playwright v3 failed" in str(exc)
+            )
+        check("V3 早期加载失败标记为通用 v3 而非 slide", early_ok)
+
     finally:
         slide_browser.solve_v3_with_playwright = orig_solve
+
+
+async def test_health_nine_requires_all_model_files():
+    orig_mock = m.MOCK_MODE
+    orig_enabled = m.NINE_SOLVER_ENABLED
+    orig_model_dir = m.NINE_MODEL_DIR
+    try:
+        m.MOCK_MODE = False
+        m.NINE_SOLVER_ENABLED = True
+        with tempfile.TemporaryDirectory() as tmp:
+            m.NINE_MODEL_DIR = tmp
+            (Path(tmp) / "vision_model.onnx").write_bytes(b"vision")
+            async with client_for() as c:
+                r = await c.get("/health")
+                j = r.json()
+            check(
+                "仅有 vision_model.onnx 时 /health 不宣称 v3_nine 就绪",
+                r.status_code == 200 and j.get("v3_nine") is False,
+                str(j)[:400],
+            )
+            (Path(tmp) / "text_model.onnx").write_bytes(b"")
+            (Path(tmp) / "tokenizer.json").write_text("{}", encoding="utf-8")
+            async with client_for() as c:
+                r = await c.get("/health")
+                j = r.json()
+            check(
+                "模型文件存在但为空时 /health 仍不宣称 v3_nine 就绪",
+                r.status_code == 200 and j.get("v3_nine") is False,
+                str(j)[:400],
+            )
+            (Path(tmp) / "text_model.onnx").write_bytes(b"text")
+            async with client_for() as c:
+                r = await c.get("/health")
+                j = r.json()
+            check(
+                "vision/text/tokenizer 三件套均非空时 /health 报告 v3_nine 就绪",
+                r.status_code == 200 and j.get("v3_nine") is True,
+                str(j)[:400],
+            )
+            check(
+                "模型目录不存在时 readiness 检查返回 false",
+                nine_solver.model_files_ready(str(Path(tmp) / "missing")) is False,
+            )
+    finally:
+        m.MOCK_MODE = orig_mock
+        m.NINE_SOLVER_ENABLED = orig_enabled
+        m.NINE_MODEL_DIR = orig_model_dir
 
 
 async def run():
@@ -415,6 +484,7 @@ async def run():
     test_storage_migration()
     test_slide_browser_helpers()
     await test_slide_browser_flow()
+    await test_health_nine_requires_all_model_files()
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")
     raise SystemExit(1 if FAIL else 0)
 

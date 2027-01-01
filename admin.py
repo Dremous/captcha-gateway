@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import secrets
 import sys
@@ -16,19 +17,73 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from rate_limit import SlidingWindowLimiter
+from request_utils import RequestBodyTooLargeError, read_json_limited
 import access
 import runtime_settings
 import storage
 
 log = logging.getLogger("captcha-server.admin")
 
+def _env_float(
+    name: str,
+    default: float,
+    *,
+    min_value: float,
+    max_value: float,
+    strict_min: bool = False,
+) -> float:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw.strip())
+    except (TypeError, ValueError, OverflowError):
+        raise RuntimeError(f"{name} 必须是数字，当前值: {raw!r}") from None
+    if not math.isfinite(value):
+        raise RuntimeError(f"{name} 必须是有限数字，当前值: {raw!r}")
+    too_small = value <= min_value if strict_min else value < min_value
+    if too_small:
+        op = ">" if strict_min else ">="
+        raise RuntimeError(f"{name} 必须 {op} {min_value}，当前值: {value}")
+    if value > max_value:
+        raise RuntimeError(f"{name} 必须 <= {max_value}，当前值: {value}")
+    return value
+
+
+def _env_int(
+    name: str,
+    default: int,
+    *,
+    min_value: int,
+    max_value: int,
+) -> int:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw.strip())
+    except (TypeError, ValueError, OverflowError):
+        raise RuntimeError(f"{name} 必须是整数，当前值: {raw!r}") from None
+    if value < min_value:
+        raise RuntimeError(f"{name} 必须 >= {min_value}，当前值: {value}")
+    if value > max_value:
+        raise RuntimeError(f"{name} 必须 <= {max_value}，当前值: {value}")
+    return value
+
+
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
-ADMIN_SESSION_HOURS = float(os.getenv("ADMIN_SESSION_HOURS", "24"))
+ADMIN_SESSION_HOURS = _env_float(
+    "ADMIN_SESSION_HOURS", 24.0, min_value=0.0, max_value=720.0, strict_min=True
+)
 COOKIE_NAME = "cgw_admin"
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0") == "1"
-LOGIN_MAX_FAILURES = max(0, int(os.getenv("ADMIN_LOGIN_MAX_FAILURES", "10")))
-LOGIN_WINDOW_SECONDS = max(1, int(os.getenv("ADMIN_LOGIN_WINDOW", "300")))
+LOGIN_MAX_FAILURES = _env_int(
+    "ADMIN_LOGIN_MAX_FAILURES", 10, min_value=0, max_value=10000
+)
+LOGIN_WINDOW_SECONDS = _env_int(
+    "ADMIN_LOGIN_WINDOW", 300, min_value=1, max_value=86400
+)
 
 router = APIRouter(prefix="/api/admin")
 
@@ -107,7 +162,9 @@ async def _auth_enabled() -> bool:
 
 async def _json_body(request: Request) -> dict[str, Any] | None:
     try:
-        data = await request.json()
+        data = await read_json_limited(request)
+    except RequestBodyTooLargeError:
+        raise
     except Exception:
         return None
     return data if isinstance(data, dict) else None
@@ -118,6 +175,12 @@ async def login(request: Request):
     if not _admin_configured():
         return _error("服务端未配置 ADMIN_PASSWORD，管理后台已禁用", 503)
     client_ip = _client_ip(request)
+    # 已被限流的客户端直接拒绝，不再读取请求体；读取后再检查一次，保证与失败记录之间无 await。
+    retry_after = _login_retry_after(client_ip)
+    if retry_after is not None:
+        response = _error("登录尝试过于频繁，请稍后重试", 429)
+        response.headers["Retry-After"] = str(retry_after)
+        return response
     body = await _json_body(request)
     retry_after = _login_retry_after(client_ip)
     if retry_after is not None:
@@ -272,7 +335,6 @@ def _perform_restart() -> None:
         log.exception("重启前关闭浏览器 worker 失败，继续重启服务")
     command = _restart_command()
     log.info("服务即将重启: %s", " ".join(command))
-    logging.shutdown()
     try:
         os.execve(sys.executable, command, runtime_settings.restart_environment())
     except Exception:

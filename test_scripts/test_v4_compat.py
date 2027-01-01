@@ -20,6 +20,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 
 os.environ.setdefault("MOCK_MODE", "1")  # 仅避免意外加载真实求解，不影响兼容层类
 
@@ -182,6 +184,35 @@ async def run():
               d["captcha_id"] == "cid-d" and d["lot_number"] == "ln" and d["captcha_output"] == "out=="
               and d["pass_token"] == "pt" and d["gen_time"] == "1700000000", str(d))
 
+        # 同步 CPU 求解必须在线程中执行，不能阻塞主事件循环
+        blocking_started = threading.Event()
+        blocking_release = threading.Event()
+
+        class BlockingResolveKernel:
+            def __init__(self, **kwargs):
+                self.last_captcha_type = "canvas"
+
+            async def resolve(self, retry=3):
+                blocking_started.set()
+                if not blocking_release.wait(2.0):
+                    raise RuntimeError("blocking release timeout")
+                return {"captcha_id": "cid-block", "lot_number": "ln",
+                        "captcha_output": "out==", "pass_token": "pt",
+                        "gen_time": "1700000000"}
+
+        m._geetest_v4_class = lambda: BlockingResolveKernel
+        blocking_task = asyncio.create_task(m.solve_v4("cid-block", None, None))
+        await asyncio.to_thread(blocking_started.wait, 1.0)
+        t0 = time.monotonic()
+        await asyncio.sleep(0.05)
+        elapsed = time.monotonic() - t0
+        still_running = not blocking_task.done()
+        blocking_release.set()
+        d_block = await asyncio.wait_for(blocking_task, timeout=2.0)
+        check("v4 同步阻塞求解在线程执行，主事件循环保持响应",
+              still_running and elapsed < 0.8 and d_block.get("captcha_id") == "cid-block",
+              f"running={still_running} elapsed={elapsed:.3f} data={d_block}")
+
         # 缺省 risk_type 时 outcome 记录上游实际判型；显式 risk_type 仍以基础题型名为准
         class FakeAutoKernel:
             def __init__(self, **kwargs):
@@ -273,10 +304,36 @@ async def run():
                       out4.get("captcha_type") == "v4", str(out4))
                 check("上游未提供 captcha_type 时 meta_out 回退 v4",
                       meta_miss.get("captcha_type") == "v4", str(meta_miss))
+
+                class CaptureContextKernel:
+                    def __init__(self, **kwargs):
+                        self.last_captcha_type = "canvas"
+
+                    async def resolve(self, retry=3):
+                        from v4_solvers import save_v4_attempt
+                        save_v4_attempt({"captcha_type": "canvas", "imgs": b"capture-context"})
+                        return {"captcha_id": "cid-cap", "lot_number": "ln",
+                                "captcha_output": "out==", "pass_token": "pt",
+                                "gen_time": "1700000000"}
+
+                case_ctx = use_dir("ctx")
+                m._geetest_v4_class = lambda: CaptureContextKernel
+                await m.solve_v4("cid-cap", None, None)
+                case_dirs = [p for p in case_ctx.iterdir() if p.is_dir()]
+                attempt_dir = case_dirs[0] / "attempt_01" if len(case_dirs) == 1 else case_ctx / "missing"
+                attempt_meta = attempt_dir / "meta.json"
+                attempt_img = attempt_dir / "imgs.bin"
+                check("v4 线程执行保留样本捕获上下文",
+                      len(case_dirs) == 1
+                      and attempt_meta.is_file()
+                      and attempt_img.is_file()
+                      and attempt_img.read_bytes() == b"capture-context",
+                      f"dirs={[p.name for p in case_ctx.iterdir()]} "
+                      f"meta={attempt_meta.exists()} img={attempt_img.exists()}")
             finally:
                 m.V4_CAPTURE_DIR = orig_capture_dir
 
-        cancel_started = asyncio.Event()
+        cancel_started = threading.Event()
 
         class SlowCancelKernel:
             def __init__(self, **kwargs):
@@ -291,7 +348,7 @@ async def run():
         cancel_task = asyncio.create_task(
             m.solve_v4("cid-cancel", None, None, meta_out=meta_cancel)
         )
-        await asyncio.wait_for(cancel_started.wait(), timeout=1.0)
+        await asyncio.to_thread(cancel_started.wait, 1.0)
         cancel_task.cancel()
         cancelled = False
         try:

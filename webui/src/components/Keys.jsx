@@ -162,7 +162,7 @@ export default function Keys() {
         </form>
         <div className="hint-line">
           调用方在请求头携带 <code>X-API-Key: cgw_...</code>。环境变量 <code>API_KEY</code>{' '}
-          仍然兼容；新生成的 Key 会持久化到 SQLite，并可按 Key 统计调用量与打码成功率。
+          仍然兼容；新生成的 Key 会持久化到 SQLite，并按 Key 统计进入识别流程的调用量与打码成功率。
         </div>
       </section>
 

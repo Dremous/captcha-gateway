@@ -104,6 +104,18 @@ async def run():
         check("应用名称超长返回 400", r.status_code == 400)
         r = await visitor.post("/api/public/keys", json={"name": "测试", "purpose": "p" * 201})
         check("用途说明超长返回 400", r.status_code == 400)
+        r = await visitor.post(
+            "/api/public/keys",
+            content=b'{"name":"' + b"a" * (64 * 1024) + b'"}',
+            headers={"Content-Type": "application/json"},
+        )
+        check(
+            "自助申请超过 64KB 的 JSON 请求体返回 413",
+            r.status_code == 413
+            and r.json().get("ok") is False
+            and r.json().get("error") == "请求体过大",
+            f"{r.status_code} {r.text[:200]}",
+        )
 
         r = await visitor.post(
             "/api/public/keys", json={"name": "访客应用", "purpose": "个人签到脚本"}

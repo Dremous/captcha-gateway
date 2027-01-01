@@ -315,6 +315,16 @@ async def run():
                 r.status_code == 429 and r.json().get("ok") is False and "retry-after" in r.headers,
                 str(r.text),
             )
+            r = await brute.post(
+                "/api/admin/login",
+                content=b'{"password":"' + b"a" * (64 * 1024) + b'"}',
+                headers={"Content-Type": "application/json"},
+            )
+            check(
+                "已限流的登录请求先返回 429，不读取超大请求体",
+                r.status_code == 429 and r.json().get("ok") is False,
+                f"{r.status_code} {r.text[:200]}",
+            )
         async with client_for("10.8.2.2") as other_admin:
             r = await other_admin.post("/api/admin/login", json={"password": "admin-test-pass"})
             check("登录限流按 IP 隔离，其他 IP 仍可登录", r.status_code == 200, str(r.text))
@@ -356,6 +366,20 @@ async def run():
             release_body.set()
             admin_module._json_body = orig_json_body
             admin_module._login_limiter.clear(ip)
+
+        async with client_for("10.8.2.5") as oversized_admin:
+            r = await oversized_admin.post(
+                "/api/admin/login",
+                content=b'{"password":"' + b"a" * (64 * 1024) + b'"}',
+                headers={"Content-Type": "application/json"},
+            )
+            check(
+                "管理员登录超过 64KB 的 JSON 请求体返回 413",
+                r.status_code == 413
+                and r.json().get("ok") is False
+                and r.json().get("error") == "请求体过大",
+                f"{r.status_code} {r.text[:200]}",
+            )
 
         async with client_for("10.8.2.3") as reset_admin:
             for _ in range(4):

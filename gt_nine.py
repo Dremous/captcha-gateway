@@ -130,14 +130,11 @@ class NineAwareClient:
             expired = True
         self.last_stage = stage
         self.last_challenge_expired = expired
-        self.last_captcha_type = captcha_type or "slide"
+        # 尚未完成判型就失败时归为通用 v3，不能默认记为 slide 造成题型误报。
+        self.last_captcha_type = captcha_type or "v3"
         self.last_solver = "playwright"
         detail = result.get("error") or "unknown error"
-        label = (
-            "slide"
-            if self.last_captcha_type == "slide"
-            else self.last_captcha_type
-        )
+        label = self.last_captcha_type
         raise SolveFailure(
             f"playwright {label} failed: {detail}",
             stage=stage,

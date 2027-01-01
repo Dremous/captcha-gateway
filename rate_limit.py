@@ -9,6 +9,16 @@ from collections import OrderedDict, deque
 from typing import Callable
 
 
+def _validated_window(window_seconds: float) -> float:
+    try:
+        value = float(window_seconds)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("window_seconds 必须是有限数字") from None
+    if not math.isfinite(value):
+        raise ValueError("window_seconds 必须是有限数字")
+    return max(0.001, value)
+
+
 class SlidingWindowLimiter:
     """按 key 统计滑动时间窗内的事件次数。
 
@@ -25,7 +35,7 @@ class SlidingWindowLimiter:
         sweep_interval: float | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
-        self.window = max(0.001, float(window_seconds))
+        self.window = _validated_window(window_seconds)
         self.max_keys = max(1, int(max_keys))
         if sweep_interval is None:
             sweep_interval = min(max(self.window, 1.0), 60.0)
@@ -109,19 +119,15 @@ class SlidingWindowLimiter:
         return None
 
     def set_window(self, window_seconds: float) -> None:
-        """动态调整统计窗口，并按新窗口清理已过期事件。"""
-        new_window = max(0.001, float(window_seconds))
+        """动态调整统计窗口；窗口变化时清空已有计数，避免旧窗口数据残留。"""
+        new_window = _validated_window(window_seconds)
         if abs(new_window - self.window) < 1e-9:
             return
         now = self._clock()
         with self._lock:
             self.window = new_window
             self._sweep_interval = min(max(self.window, 1.0), 60.0)
-            for key in list(self._events):
-                dq = self._events[key]
-                self._prune_deque(dq, now)
-                if not dq:
-                    self._events.pop(key, None)
+            self._events.clear()
             self._next_sweep = now + self._sweep_interval
 
     def clear(self, key: str) -> None:

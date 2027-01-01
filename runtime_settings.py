@@ -17,6 +17,8 @@ import storage
 log = logging.getLogger("captcha-server.runtime_settings")
 
 PREFIX = "runtime:"
+# 串行化管理后台并发保存/重置配置，保证 SQLite、环境变量与监听器生效顺序一致。
+_UPDATE_LOCK = threading.RLock()
 
 GROUPS = [
     {
@@ -105,7 +107,7 @@ FIELDS: list[dict[str, Any]] = [
         "V4_MAX_CONCURRENCY", "concurrency", "v4 并发上限", "int", 2,
         "v4 识别并发数；未设置时兼容读取旧环境变量 MAX_CONCURRENCY。",
         env_keys=("V4_MAX_CONCURRENCY", "MAX_CONCURRENCY"),
-        requires_restart=True, min_value=1, unit="个",
+        requires_restart=True, min_value=1, max_value=16, unit="个",
     ),
     _field(
         "QUEUE_TIMEOUT", "concurrency", "排队等待时间", "float", 10.0,
@@ -125,8 +127,8 @@ FIELDS: list[dict[str, Any]] = [
     # 调用限流
     _field(
         "RATE_LIMIT_RPM", "limits", "每 IP 每分钟请求上限", "int", 0,
-        "按来源 IP 限制每分钟 /solve 请求次数；0 表示关闭。",
-        min_value=0, unit="次/分钟",
+        "按来源 IP 限制每分钟 /solve 请求次数（0–100000）；0 表示关闭。",
+        min_value=0, max_value=100000, unit="次/分钟",
     ),
     _field(
         "RETRY_AFTER", "limits", "Retry-After", "int", 5,
@@ -135,23 +137,23 @@ FIELDS: list[dict[str, Any]] = [
     ),
     _field(
         "AUTH_FAIL_MAX", "limits", "无效 Key 次数上限", "int", 60,
-        "同一来源 IP 在时间窗内允许的无效 API Key 次数；0 表示关闭。",
-        min_value=0, unit="次",
+        "同一来源 IP 在时间窗内允许的无效 API Key 次数（0–10000）；0 表示关闭。",
+        min_value=0, max_value=10000, unit="次",
     ),
     _field(
         "AUTH_FAIL_WINDOW", "limits", "无效 Key 统计窗口", "int", 60,
-        "无效 API Key 限流统计窗口秒数，修改后清空对应限流计数。",
-        min_value=1, unit="秒",
+        "无效 API Key 限流统计窗口秒数（1–86400），修改后清空对应限流计数。",
+        min_value=1, max_value=86400, unit="秒",
     ),
     _field(
         "INVALID_PARAM_MAX", "limits", "非法参数次数上限", "int", 60,
-        "同一来源 IP 在时间窗内允许的已鉴权非法参数次数；0 表示关闭。",
-        min_value=0, unit="次",
+        "同一来源 IP 在时间窗内允许的已鉴权非法参数次数（0–10000）；0 表示关闭。",
+        min_value=0, max_value=10000, unit="次",
     ),
     _field(
         "INVALID_PARAM_WINDOW", "limits", "非法参数统计窗口", "int", 60,
-        "已鉴权非法参数限流统计窗口秒数，修改后清空对应限流计数。",
-        min_value=1, unit="秒",
+        "已鉴权非法参数限流统计窗口秒数（1–86400），修改后清空对应限流计数。",
+        min_value=1, max_value=86400, unit="秒",
     ),
     # 自助申请
     _field(
@@ -502,7 +504,7 @@ def apply_startup_overrides() -> None:
             continue
         try:
             value = _parse_value(spec, raw)
-        except ValueError:
+        except (ValueError, OverflowError, TypeError):
             log.warning("忽略非法 WebUI 启动配置 %s=%r", key, raw)
             continue
         if value is None:
@@ -512,61 +514,62 @@ def apply_startup_overrides() -> None:
 
 def update_settings(values: dict[str, Any]) -> dict[str, Any]:
     """校验并原子保存一组配置；返回更新后的公开载荷与变更信息。"""
-    if not isinstance(values, dict) or not values:
-        raise ValueError("没有可更新的配置")
-    unknown = [key for key in values if key not in FIELD_MAP]
-    if unknown:
-        raise ValueError(f"不支持的配置项: {', '.join(sorted(unknown))}")
-    overrides = dict(_load_overrides())
-    upserts: dict[str, str] = {}
-    deletes: list[str] = []
-    changed: set[str] = set()
-    restart_required: list[str] = []
-    for key, raw in values.items():
-        spec = FIELD_MAP[key]
-        if raw is None:
-            overrides.pop(key, None)
-            deletes.append(PREFIX + key)
+    with _UPDATE_LOCK:
+        if not isinstance(values, dict) or not values:
+            raise ValueError("没有可更新的配置")
+        unknown = [key for key in values if key not in FIELD_MAP]
+        if unknown:
+            raise ValueError(f"不支持的配置项: {', '.join(sorted(unknown))}")
+        overrides = dict(_load_overrides())
+        upserts: dict[str, str] = {}
+        deletes: list[str] = []
+        changed: set[str] = set()
+        restart_required: list[str] = []
+        for key, raw in values.items():
+            spec = FIELD_MAP[key]
+            if raw is None:
+                overrides.pop(key, None)
+                deletes.append(PREFIX + key)
+                changed.add(key)
+                if spec["requires_restart"]:
+                    restart_required.append(key)
+                continue
+            try:
+                parsed = _parse_value(spec, raw)
+            except ValueError as exc:
+                raise ValueError(f"{key}: {exc}") from None
+            if parsed is None:
+                overrides.pop(key, None)
+                deletes.append(PREFIX + key)
+            else:
+                serialized = _serialize(spec, parsed)
+                if overrides.get(key) != serialized:
+                    upserts[PREFIX + key] = serialized
+                overrides[key] = serialized
             changed.add(key)
             if spec["requires_restart"]:
                 restart_required.append(key)
-            continue
-        try:
-            parsed = _parse_value(spec, raw)
-        except ValueError as exc:
-            raise ValueError(f"{key}: {exc}") from None
-        if parsed is None:
-            overrides.pop(key, None)
-            deletes.append(PREFIX + key)
-        else:
-            serialized = _serialize(spec, parsed)
-            if overrides.get(key) != serialized:
-                upserts[PREFIX + key] = serialized
-            overrides[key] = serialized
-        changed.add(key)
-        if spec["requires_restart"]:
-            restart_required.append(key)
-    if upserts or deletes:
-        storage.replace_settings(upserts, deletes)
-        invalidate_cache()
-        # 立即应用热配置环境值；重启项只在重启后由 apply_startup_overrides 应用
-        for key in changed:
-            spec = FIELD_MAP[key]
-            if spec["requires_restart"]:
-                continue
-            if key in overrides:
-                _apply_env_for_override(key, _parse_value(spec, overrides[key]))
-            else:
-                _restore_env_for(key)
-        _notify(changed)
-    payload = get_public_payload()
-    payload.update(
-        {
-            "changed": sorted(changed),
-            "restart_required": sorted(set(restart_required)),
-        }
-    )
-    return payload
+        if upserts or deletes:
+            storage.replace_settings(upserts, deletes)
+            invalidate_cache()
+            # 立即应用热配置环境值；重启项只在重启后由 apply_startup_overrides 应用
+            for key in changed:
+                spec = FIELD_MAP[key]
+                if spec["requires_restart"]:
+                    continue
+                if key in overrides:
+                    _apply_env_for_override(key, _parse_value(spec, overrides[key]))
+                else:
+                    _restore_env_for(key)
+            _notify(changed)
+        payload = get_public_payload()
+        payload.update(
+            {
+                "changed": sorted(changed),
+                "restart_required": sorted(set(restart_required)),
+            }
+        )
+        return payload
 
 
 def reset_setting(key: str) -> dict[str, Any]:

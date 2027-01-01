@@ -19,8 +19,10 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", str(ROOT / "data")))
 DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "captcha-gateway.db")))
-LOG_RETENTION_DAYS = int(os.getenv("LOG_RETENTION_DAYS", "30"))
-LOG_MAX_ROWS = int(os.getenv("LOG_MAX_ROWS", "20000"))
+# 初始值为安全默认值；启动时由 main._apply_runtime_settings() 按
+# WebUI 覆盖 > 环境变量 > 默认值 刷新（非法环境变量在 runtime_settings 中告警并回退）。
+LOG_RETENTION_DAYS = 30
+LOG_MAX_ROWS = 20000
 
 log = logging.getLogger("captcha-server.storage")
 
@@ -411,10 +413,12 @@ def _write_records_sync(records: list[dict[str, Any]]) -> None:
     _ensure_db()
     now = time.time()
     rows = []
+    key_seen: set[int] = set()
     key_updates: dict[int, list[int]] = {}
     for record in records:
         key_id = record.get("key_id")
         success = bool(record.get("success"))
+        attempted = bool(record.get("attempted"))
         rows.append(
             (
                 record.get("request_id"),
@@ -436,10 +440,14 @@ def _write_records_sync(records: list[dict[str, Any]]) -> None:
             )
         )
         if key_id is not None:
-            counts = key_updates.setdefault(int(key_id), [0, 0])
-            counts[0] += 1
-            if success:
-                counts[1] += 1
+            key_seen.add(int(key_id))
+            # Key 成功率与仪表盘口径一致：只统计真正进入识别流程的请求；
+            # last_used_at 仍对任意已鉴权请求更新。
+            if attempted:
+                counts = key_updates.setdefault(int(key_id), [0, 0])
+                counts[0] += 1
+                if success:
+                    counts[1] += 1
     with _DB_LOCK, _db() as conn:
         conn.executemany(
             "INSERT INTO request_logs "
@@ -449,7 +457,8 @@ def _write_records_sync(records: list[dict[str, Any]]) -> None:
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             rows,
         )
-        for key_id, counts in key_updates.items():
+        for key_id in key_seen:
+            counts = key_updates.get(key_id, [0, 0])
             conn.execute(
                 "UPDATE api_keys SET last_used_at = ?, use_count = use_count + ?, "
                 "success_count = success_count + ? WHERE id = ?",

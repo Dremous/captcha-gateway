@@ -8,6 +8,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -1340,6 +1341,19 @@ async def test_blocking_pool():
         release_block.set()
         pool2.shutdown(wait=True)
 
+    cv = contextvars.ContextVar("test_blocking_context", default="missing")
+    cv.set("request-context")
+    pool3 = BlockingPool(max_workers=1, thread_name_prefix="test-blocking-3")
+    try:
+        inherited = await asyncio.wait_for(pool3.run(cv.get), timeout=2.0)
+    finally:
+        pool3.shutdown(wait=True)
+    check(
+        "BlockingPool 将请求上下文传播到工作线程",
+        inherited == "request-context",
+        repr(inherited),
+    )
+
 
 async def test_admin_db_offload():
     orig_overview = storage.overview
@@ -1766,31 +1780,39 @@ async def test_v4_timeout_record_meta():
     headers = {"X-API-Key": "runtime-test-key"}
     orig_v4, orig_mock = m.solve_v4, m.MOCK_MODE
     orig_solve_timeout, orig_queue_timeout = m.SOLVE_TIMEOUT, m.QUEUE_TIMEOUT
+    orig_semaphore = m._v4_semaphore
     orig_record = storage.record_request
     recorded = []
+    slow_mode = {"enabled": True}
 
     def capture_record(**kwargs):
         recorded.append(kwargs)
 
     async def slow_v4(captcha_id, risk_type, user_info, rid="", meta_out=None):
-        try:
-            await asyncio.sleep(1.0)
-        except asyncio.CancelledError:
-            if meta_out is not None:
-                meta_out.update(
-                    {
-                        "captcha_type": "canvas",
-                        "solver": "wulu",
-                        "error_stage": "timeout",
-                        "challenge_expired": False,
-                    }
-                )
-            raise
+        if meta_out is not None:
+            meta_out.update(
+                {
+                    "captcha_type": "canvas",
+                    "solver": "wulu",
+                    "error_stage": None,
+                    "challenge_expired": False,
+                }
+            )
+        if slow_mode["enabled"]:
+            await asyncio.sleep(0.5)
+        return {
+            "captcha_id": captcha_id,
+            "lot_number": "ln",
+            "captcha_output": "out==",
+            "pass_token": "pt",
+            "gen_time": "1700000000",
+        }
 
     m.solve_v4 = slow_v4
     m.MOCK_MODE = False
     m.SOLVE_TIMEOUT = 0.05
     m.QUEUE_TIMEOUT = 0.05
+    m._v4_semaphore = asyncio.Semaphore(1)
     storage.record_request = capture_record
     try:
         async with client_for("198.51.100.75") as caller:
@@ -1799,32 +1821,154 @@ async def test_v4_timeout_record_meta():
                 params={"version": "4", "captcha_id": "cid-auto"},
                 headers=headers,
             )
-        j = r.json()
-        rec = next(
-            (x for x in recorded if x.get("request_id") == j.get("request_id")),
-            None,
-        )
-        check(
-            "V4 超时请求落库使用取消阶段上传的实际题型",
-            rec is not None
-            and rec.get("captcha_type") == "canvas"
-            and rec.get("solver") == "wulu"
-            and rec.get("error_stage") == "timeout"
-            and rec.get("success") is False,
-            str(rec),
-        )
-        check(
-            "V4 超时响应仍保持通用 v4 字段兼容",
-            r.status_code == 504
-            and j.get("code") == 50001
-            and j.get("captcha_type") == "v4"
-            and j.get("error_stage") == "timeout",
-            r.text,
-        )
+            j = r.json()
+            rec = next(
+                (x for x in recorded if x.get("request_id") == j.get("request_id")),
+                None,
+            )
+            check(
+                "V4 超时请求落库保留已探测的实际题型与超时阶段",
+                rec is not None
+                and rec.get("captcha_type") == "canvas"
+                and rec.get("solver") == "wulu"
+                and rec.get("error_stage") == "timeout"
+                and rec.get("success") is False,
+                str(rec),
+            )
+            check(
+                "V4 超时响应仍保持通用 v4 字段兼容",
+                r.status_code == 504
+                and j.get("code") == 50001
+                and j.get("captcha_type") == "v4"
+                and j.get("error_stage") == "timeout",
+                r.text,
+            )
+
+            r2 = await caller.get(
+                "/solve",
+                params={"version": "4", "captcha_id": "cid-auto"},
+                headers=headers,
+            )
+            j2 = r2.json()
+            check(
+                "V4 超时后后台任务继续占用并发名额",
+                r2.status_code == 503 and j2.get("code") == 50302,
+                r2.text,
+            )
+
+            await asyncio.sleep(0.65)
+            slow_mode["enabled"] = False
+            r3 = await caller.get(
+                "/solve",
+                params={"version": "4", "captcha_id": "cid-auto"},
+                headers=headers,
+            )
+            check(
+                "V4 后台任务结束后释放并发名额",
+                r3.status_code == 200 and r3.json().get("code") == 0,
+                r3.text,
+            )
     finally:
+        slow_mode["enabled"] = False
         m.solve_v4, m.MOCK_MODE = orig_v4, orig_mock
         m.SOLVE_TIMEOUT, m.QUEUE_TIMEOUT = orig_solve_timeout, orig_queue_timeout
+        m._v4_semaphore = orig_semaphore
         storage.record_request = orig_record
+        await asyncio.sleep(0)
+
+
+async def test_non_ascii_api_key():
+    orig_key = m.API_KEY
+    m.API_KEY = "运行时-密钥-é"
+    try:
+        ok_valid, _, required_valid = m._authenticate_api_key("运行时-密钥-é")
+        ok_invalid, _, required_invalid = m._authenticate_api_key("mismatched-é")
+    finally:
+        m.API_KEY = orig_key
+    check(
+        "非 ASCII X-API-Key 比较不抛异常且仍按常量时间鉴权",
+        ok_valid is True
+        and required_valid is True
+        and ok_invalid is False
+        and required_invalid is True,
+        f"valid={ok_valid} invalid={ok_invalid}",
+    )
+    async with client_for("198.51.100.73") as caller:
+        r = await caller.get(
+            "/solve",
+            params={"version": "3", "gt": "g", "challenge": "c"},
+            headers=[(b"X-API-Key", "错误-密钥".encode("utf-8"))],
+        )
+        check(
+            "HTTP 请求携带非 ASCII X-API-Key 返回 40101",
+            r.status_code == 401 and r.json().get("code") == 40101,
+            r.text,
+        )
+
+
+async def test_key_stats_attempted_only():
+    record, _full = storage.create_api_key("stats-test-key")
+    key_id = record["id"]
+    try:
+        storage.record_request(
+            request_id="stats-early-fail",
+            key_id=key_id,
+            key_name="stats-test-key",
+            version="3",
+            code=40001,
+            http_status=400,
+            success=False,
+            latency_ms=1.0,
+            ip="198.51.100.72",
+            error="missing gt",
+            attempted=False,
+        )
+        storage.flush_pending()
+        info = next((x for x in storage.list_api_keys() if x["id"] == key_id), {})
+        check(
+            "未进入识别流程的请求只更新活跃时间不累计调用",
+            info.get("use_count") == 0
+            and info.get("success_count") == 0
+            and info.get("last_used_at") is not None,
+            str(info),
+        )
+        storage.record_request(
+            request_id="stats-ok",
+            key_id=key_id,
+            key_name="stats-test-key",
+            version="3",
+            code=0,
+            http_status=200,
+            success=True,
+            latency_ms=1.0,
+            ip="198.51.100.72",
+            error=None,
+            attempted=True,
+        )
+        storage.record_request(
+            request_id="stats-fail",
+            key_id=key_id,
+            key_name="stats-test-key",
+            version="3",
+            code=50001,
+            http_status=500,
+            success=False,
+            latency_ms=1.0,
+            ip="198.51.100.72",
+            error="solve failed",
+            attempted=True,
+        )
+        storage.flush_pending()
+        info = next((x for x in storage.list_api_keys() if x["id"] == key_id), {})
+        check(
+            "只有进入识别流程的请求累计调用与成功次数",
+            info.get("use_count") == 2
+            and info.get("success_count") == 1
+            and info.get("success_rate") == 0.5,
+            str(info),
+        )
+    finally:
+        storage.delete_api_key(key_id)
 
 
 async def test_v3_success_record_meta():
@@ -2037,6 +2181,8 @@ async def run():
     await test_v4_success_record_meta()
     await test_v4_failure_record_meta()
     await test_v4_timeout_record_meta()
+    await test_non_ascii_api_key()
+    await test_key_stats_attempted_only()
     await test_v3_success_record_meta()
     await test_v3_mock_meta_out()
     await test_v3_timeout_holds_slot()

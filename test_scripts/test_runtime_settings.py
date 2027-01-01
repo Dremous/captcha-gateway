@@ -154,6 +154,15 @@ async def run():
             ({"LOG_MAX_ROWS": 1000001}, "LOG_MAX_ROWS"),
             ({"SOLVE_TIMEOUT": 10**400}, "SOLVE_TIMEOUT"),
             ({"LOG_RETENTION_DAYS": 10**400}, "LOG_RETENTION_DAYS"),
+            ({"V4_MAX_CONCURRENCY": 17}, "V4_MAX_CONCURRENCY"),
+            ({"V4_MAX_CONCURRENCY": 10**400}, "V4_MAX_CONCURRENCY"),
+            ({"RATE_LIMIT_RPM": 100001}, "RATE_LIMIT_RPM"),
+            ({"AUTH_FAIL_MAX": 10001}, "AUTH_FAIL_MAX"),
+            ({"AUTH_FAIL_WINDOW": 86401}, "AUTH_FAIL_WINDOW"),
+            ({"AUTH_FAIL_WINDOW": 10**400}, "AUTH_FAIL_WINDOW"),
+            ({"INVALID_PARAM_MAX": 10001}, "INVALID_PARAM_MAX"),
+            ({"INVALID_PARAM_WINDOW": 86401}, "INVALID_PARAM_WINDOW"),
+            ({"INVALID_PARAM_WINDOW": 10**400}, "INVALID_PARAM_WINDOW"),
         ]
         for payload, field in boundary_cases:
             r = await admin_client.put("/api/admin/runtime-settings", json=payload)
@@ -164,6 +173,8 @@ async def run():
             )
 
         m._NINE_SOLVER = object()
+        m._auth_fail_limiter.record("198.51.100.99")
+        m._invalid_param_limiter.record("198.51.100.99")
         payload = {
             "QUEUE_TIMEOUT": 3.5,
             "SOLVE_TIMEOUT": 88,
@@ -204,12 +215,15 @@ async def run():
             f"{m.QUEUE_TIMEOUT} {m.SOLVE_TIMEOUT} {config.PLAYWRIGHT_TIMEOUT} {m.RATE_LIMIT_RPM}",
         )
         check(
-            "限流窗口与自助申请立即生效",
+            "限流窗口修改后立即生效并清空旧计数",
             m._auth_fail_limiter.window == 120
             and m._invalid_param_limiter.window == 90
+            and len(m._auth_fail_limiter) == 0
+            and len(m._invalid_param_limiter) == 0
             and public.SELF_SERVICE_ENABLED is True
             and public.SELF_SERVICE_IP_DAILY_LIMIT == 3,
-            f"{m._auth_fail_limiter.window} {m._invalid_param_limiter.window}",
+            f"{m._auth_fail_limiter.window} {m._invalid_param_limiter.window} "
+            f"len={len(m._auth_fail_limiter)}/{len(m._invalid_param_limiter)}",
         )
         check(
             "Playwright 环境配置立即生效",
@@ -356,8 +370,89 @@ async def run():
             admin._schedule_restart = orig_schedule
 
 
+def test_startup_invalid_overrides_and_concurrent_updates():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = os.environ.copy()
+        env["DATA_DIR"] = tmp
+        env["MOCK_MODE"] = "1"
+        env["API_KEY"] = ""
+        for key in ("AUTH_FAIL_WINDOW", "V4_MAX_CONCURRENCY", "MAX_CONCURRENCY"):
+            env.pop(key, None)
+        code = (
+            "import json, os, storage, runtime_settings;"
+            "storage.replace_settings({"
+            "'runtime:AUTH_FAIL_WINDOW': str(10**400),"
+            "'runtime:V4_MAX_CONCURRENCY': str(10**400)"
+            "}, []);"
+            "runtime_settings.apply_startup_overrides();"
+            "import config;"
+            "print(json.dumps({"
+            "'window': config.AUTH_FAIL_WINDOW,"
+            "'v4': config.V4_MAX_CONCURRENCY,"
+            "'window_env': os.environ.get('AUTH_FAIL_WINDOW'),"
+            "'v4_env': os.environ.get('V4_MAX_CONCURRENCY')"
+            "}))"
+        )
+        p = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=str(_REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        data = json.loads(p.stdout.strip()) if p.returncode == 0 else {}
+        check(
+            "启动时忽略溢出的 WebUI 配置且回退默认值",
+            p.returncode == 0
+            and data == {"window": 60, "v4": 2, "window_env": None, "v4_env": None},
+            p.stderr or p.stdout,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp2:
+            env2 = os.environ.copy()
+            env2["DATA_DIR"] = tmp2
+            env2["MOCK_MODE"] = "1"
+            env2["API_KEY"] = ""
+            code2 = (
+                "import json, threading, storage, runtime_settings\n"
+                "errors = []\n"
+                "barrier = threading.Barrier(2)\n"
+                "def worker(key, base):\n"
+                "    try:\n"
+                "        barrier.wait(2)\n"
+                "        for i in range(10):\n"
+                "            runtime_settings.update_settings({key: base + i})\n"
+                "    except Exception as exc:\n"
+                "        errors.append(repr(exc))\n"
+                "t1 = threading.Thread(target=worker, args=('AUTH_FAIL_WINDOW', 100))\n"
+                "t2 = threading.Thread(target=worker, args=('INVALID_PARAM_WINDOW', 200))\n"
+                "t1.start(); t2.start(); t1.join(10); t2.join(10)\n"
+                "raw = storage.get_settings(('runtime:AUTH_FAIL_WINDOW', 'runtime:INVALID_PARAM_WINDOW'))\n"
+                "print(json.dumps({'errors': errors, 'keys': sorted(raw)}))"
+            )
+            p2 = subprocess.run(
+                [sys.executable, "-c", code2],
+                cwd=str(_REPO_ROOT),
+                env=env2,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            data2 = json.loads(p2.stdout.strip()) if p2.returncode == 0 else {}
+            check(
+                "并发更新运行配置不会丢失字段",
+                p2.returncode == 0
+                and data2.get("errors") == []
+                and data2.get("keys")
+                == ["runtime:AUTH_FAIL_WINDOW", "runtime:INVALID_PARAM_WINDOW"],
+                p2.stderr or p2.stdout,
+            )
+
+
 def main_entry():
     asyncio.run(run())
+    test_startup_invalid_overrides_and_concurrent_updates()
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")
     if FAIL:
         raise SystemExit(1)

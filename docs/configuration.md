@@ -12,7 +12,7 @@
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `V3_WORKERS` | `1` | v3 浏览器 worker 数量（`1–4`）；每个 worker 独占线程、Xvfb 虚拟显示和 Chromium 进程，同时只处理 1 个 v3 请求。建议内存充足时先设为 `2`；**需重启生效** |
-| `V4_MAX_CONCURRENCY` | `2` | v4 并发上限；未设置时兼容读取旧变量 `MAX_CONCURRENCY`。总并发上限为 `V3_WORKERS + V4_MAX_CONCURRENCY`；**需重启生效** |
+| `V4_MAX_CONCURRENCY` | `2` | v4 并发上限（`1–16`）；未设置时兼容读取旧变量 `MAX_CONCURRENCY`。总并发上限为 `V3_WORKERS + V4_MAX_CONCURRENCY`；**需重启生效** |
 | `QUEUE_TIMEOUT` | `10` | 对应版本配额满时排队秒数（`0–120`），超时返回 `50302`；`0` 表示不排队，直接返回 `50301` |
 | `SOLVE_TIMEOUT` | `100` | 单次识别总预算（秒），须大于 0 且小于客户端 120 秒超时 |
 | `PLAYWRIGHT_TIMEOUT` | `30` | Playwright 单次浏览器求解总预算（秒，须大于 0 且小于 120），各步骤共享该预算，不是单步超时 |
@@ -24,12 +24,12 @@
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `RATE_LIMIT_RPM` | `0` | 每来源 IP 每分钟请求上限，超出返回 `42901`；`0` 关闭 |
+| `RATE_LIMIT_RPM` | `0` | 每来源 IP 每分钟请求上限（`0–100000`），超出返回 `42901`；`0` 关闭 |
 | `RETRY_AFTER` | `5` | `42901` / `50301` / `50302` 响应的 `Retry-After`（秒，`0–3600`） |
-| `AUTH_FAIL_MAX` | `60` | 同一来源 IP 在时间窗内允许的无效 API Key 次数，超出返回 `42901` 且不写日志；`0` 关闭 |
-| `AUTH_FAIL_WINDOW` | `60` | 无效 API Key 限流统计窗口（秒） |
-| `INVALID_PARAM_MAX` | `60` | 同一来源 IP 在时间窗内允许的已鉴权非法参数请求次数，超出返回 `42901` 且不写日志；`0` 关闭 |
-| `INVALID_PARAM_WINDOW` | `60` | 已鉴权非法参数请求限流统计窗口（秒） |
+| `AUTH_FAIL_MAX` | `60` | 同一来源 IP 在时间窗内允许的无效 API Key 次数（`0–10000`），超出返回 `42901` 且不写日志；`0` 关闭 |
+| `AUTH_FAIL_WINDOW` | `60` | 无效 API Key 限流统计窗口（秒，`1–86400`）；修改后清空对应限流计数 |
+| `INVALID_PARAM_MAX` | `60` | 同一来源 IP 在时间窗内允许的已鉴权非法参数请求次数（`0–10000`），超出返回 `42901` 且不写日志；`0` 关闭 |
+| `INVALID_PARAM_WINDOW` | `60` | 已鉴权非法参数请求限流统计窗口（秒，`1–86400`）；修改后清空对应限流计数 |
 
 </details>
 
@@ -106,9 +106,9 @@
 | --- | --- | --- |
 | `ADMIN_USERNAME` | `admin` | 管理后台显示名称，仅用于界面展示，不参与登录校验；登录只校验 `ADMIN_PASSWORD` |
 | `ADMIN_PASSWORD` | 空 | 管理后台登录密码；留空则管理后台禁用 |
-| `ADMIN_SESSION_HOURS` | `24` | 管理后台会话有效期（小时） |
-| `ADMIN_LOGIN_MAX_FAILURES` | `10` | 同一来源 IP 在时间窗内允许的管理登录失败次数；`0` 关闭登录限流 |
-| `ADMIN_LOGIN_WINDOW` | `300` | 管理登录失败计数窗口（秒） |
+| `ADMIN_SESSION_HOURS` | `24` | 管理后台会话有效期（小时，大于 0 且不超过 720） |
+| `ADMIN_LOGIN_MAX_FAILURES` | `10` | 同一来源 IP 在时间窗内允许的管理登录失败次数（`0–10000`）；`0` 关闭登录限流 |
+| `ADMIN_LOGIN_WINDOW` | `300` | 管理登录失败计数窗口（秒，`1–86400`） |
 | `COOKIE_SECURE` | `0` | `1` 时会话 Cookie 仅通过 HTTPS 发送；纯 HTTP 部署保持 `0` |
 
 </details>

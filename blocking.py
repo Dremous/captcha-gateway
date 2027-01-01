@@ -2,8 +2,8 @@
 
 求解器推理、求解器构建和 Playwright 兜底都是同步阻塞任务；如果直接使用
 asyncio 的默认线程池，请求超时后后台线程仍会继续运行并绕过并发配额。
-本模块提供固定大小线程池 + 每事件循环信号量；当前仅 v3 使用，
-线程池大小与 v3 的 Xvfb + Chromium worker 数量保持一致：
+本模块提供固定大小线程池 + 每事件循环信号量；v3 与 v4 使用各自独立的
+有界线程池，线程池大小分别与 v3 worker 数量和 v4 并发上限保持一致：
 
 - 同时运行的阻塞任务不超过 max_workers，排队数量也受信号量限制；
 - 信号量挂在 concurrent.futures.Future 的完成回调上释放：
@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextvars
 import threading
 import weakref
 from typing import Any, Callable, TypeVar
 
-from config import V3_WORKERS
+from config import V3_WORKERS, V4_MAX_CONCURRENCY
 
 T = TypeVar("T")
 
@@ -58,8 +59,9 @@ class BlockingPool:
         loop = asyncio.get_running_loop()
         semaphore = self._semaphore_for(loop)
         await semaphore.acquire()
+        ctx = contextvars.copy_context()
         try:
-            future = self._executor.submit(func, *args, **kwargs)
+            future = self._executor.submit(ctx.run, func, *args, **kwargs)
         except Exception:
             semaphore.release()
             raise
@@ -80,8 +82,14 @@ class BlockingPool:
 
 
 _default_pool = BlockingPool(V3_WORKERS, thread_name_prefix="captcha-v3-blocking")
+_v4_pool = BlockingPool(V4_MAX_CONCURRENCY, thread_name_prefix="captcha-v4-blocking")
 
 
 async def run_blocking(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-    """在共享的有界阻塞任务池中执行同步函数。"""
+    """在共享的 v3 有界阻塞任务池中执行同步函数。"""
     return await _default_pool.run(func, *args, **kwargs)
+
+
+async def run_v4_blocking(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """在独立的有界 v4 阻塞任务池中执行同步函数。"""
+    return await _v4_pool.run(func, *args, **kwargs)

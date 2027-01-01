@@ -9,6 +9,8 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from request_utils import RequestBodyTooLargeError, read_json_limited
+
 import access
 import storage
 
@@ -48,7 +50,9 @@ async def apply_key(request: Request):
         return _error("自助申请暂未开放，请联系管理员获取 API Key", 403)
 
     try:
-        body = await request.json()
+        body = await read_json_limited(request)
+    except RequestBodyTooLargeError:
+        raise
     except Exception:
         return _error("请求格式错误，请提交 JSON", 400)
     if not isinstance(body, dict):

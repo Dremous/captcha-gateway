@@ -36,11 +36,12 @@ import runtime_settings
 runtime_settings.apply_startup_overrides()
 
 from admin import router as admin_router  # noqa: E402
-from blocking import run_blocking  # noqa: E402
+from blocking import run_blocking, run_v4_blocking  # noqa: E402
 from public import router as public_router  # noqa: E402
 from landing import render_landing  # noqa: E402
 from errors import SolveFailure  # noqa: E402
 from rate_limit import SlidingWindowLimiter  # noqa: E402
+from request_utils import RequestBodyTooLargeError  # noqa: E402
 import access  # noqa: E402
 import config  # noqa: E402
 import public  # noqa: E402
@@ -121,7 +122,7 @@ _v4_semaphore = asyncio.Semaphore(V4_MAX_CONCURRENCY)
 _rate_limiter = SlidingWindowLimiter(60, max_keys=4096)
 _auth_fail_limiter = SlidingWindowLimiter(AUTH_FAIL_WINDOW, max_keys=2048)
 _invalid_param_limiter = SlidingWindowLimiter(INVALID_PARAM_WINDOW, max_keys=2048)
-_background_v3_tasks: set[asyncio.Task] = set()
+_background_solve_tasks: set[asyncio.Task] = set()
 _BOOT_ID = uuid.uuid4().hex
 _GEETEST_V4_CLASS = None
 _NINE_SOLVER = None
@@ -190,6 +191,11 @@ _apply_runtime_settings()
 
 
 # ---------------- 统一异常：任何失败都返回 JSON 信封 ----------------
+
+@app.exception_handler(RequestBodyTooLargeError)
+async def request_body_too_large_handler(request: Request, exc: RequestBodyTooLargeError):
+    return JSONResponse({"ok": False, "error": "请求体过大"}, status_code=413)
+
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
@@ -605,6 +611,12 @@ def _geetest_v4_class():
                     captcha_type = data.get("captcha_type")
                     if isinstance(captcha_type, str) and captcha_type.strip():
                         self.last_captcha_type = captcha_type.strip()
+                listener = getattr(self, "_v4_type_listener", None)
+                if callable(listener):
+                    try:
+                        listener(self.last_captcha_type)
+                    except Exception:
+                        log.warning("记录 v4 自动判型失败", exc_info=True)
                 return data
 
             async def _get_jsonp(self, path, query, what):
@@ -727,6 +739,88 @@ def _classify_v4_error(exc: Exception) -> tuple[str, bool]:
     return "unknown", False
 
 
+class _V4ResolveJob:
+    """在独立线程和事件循环中运行 V4 kernel.resolve()。
+
+    wulu-geetest-bypass 的 verify() 会在 async 函数内同步调用 auto_solve()，
+    不能直接放在主事件循环里执行。每个任务在工作线程内创建自己的事件循环，
+    主协程取消时通过线程安全回调取消该任务。
+    """
+
+    def __init__(
+        self,
+        factory,
+        kwargs: dict,
+        kernel_box: dict,
+        type_listener=None,
+    ) -> None:
+        self._factory = factory
+        self._kwargs = kwargs
+        self._kernel_box = kernel_box
+        self._type_listener = type_listener
+        self._lock = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._task: asyncio.Task | None = None
+        self._cancel_requested = False
+
+    def request_cancel(self) -> None:
+        with self._lock:
+            self._cancel_requested = True
+            loop = self._loop
+            task = self._task
+        if loop is not None and task is not None:
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass
+
+    async def _run_kernel(self):
+        kernel = self._factory(**self._kwargs)
+        self._kernel_box["kernel"] = kernel
+        if self._type_listener is not None:
+            try:
+                kernel._v4_type_listener = self._type_listener
+            except Exception:
+                pass
+        return await kernel.resolve(retry=3)
+
+    def run(self):
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            with self._lock:
+                if self._cancel_requested:
+                    raise asyncio.CancelledError()
+                self._loop = loop
+            task = loop.create_task(self._run_kernel())
+            with self._lock:
+                self._task = task
+                cancel_now = self._cancel_requested
+            if cancel_now:
+                loop.call_soon_threadsafe(task.cancel)
+            try:
+                return loop.run_until_complete(task)
+            finally:
+                with self._lock:
+                    self._loop = None
+                    self._task = None
+                try:
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+                except Exception:
+                    pass
+        finally:
+            asyncio.set_event_loop(None)
+            loop.close()
+
+
+async def _run_v4_job(job: _V4ResolveJob):
+    try:
+        return await run_v4_blocking(job.run)
+    except asyncio.CancelledError:
+        job.request_cancel()
+        raise
+
+
 async def solve_v4(
     captcha_id: str,
     risk_type: str | None,
@@ -797,14 +891,35 @@ async def solve_v4(
         except Exception:
             log.exception("[%s] 初始化 v4 样本捕获失败", rid)
     kernel = None
+    kernel_box: dict[str, object] = {}
 
     def outcome_type(fallback: str) -> str:
         if risk_name:
             return risk_name
-        detected = getattr(kernel, "last_captcha_type", None)
+        current = kernel_box.get("kernel") or kernel
+        detected = getattr(current, "last_captcha_type", None)
         if isinstance(detected, str) and detected.strip():
             return detected.strip()
         return fallback
+
+    def report_detected_type(detected) -> None:
+        if meta_out is None:
+            return
+        resolved = risk_name
+        if not resolved and isinstance(detected, str) and detected.strip():
+            resolved = detected.strip()
+        if resolved:
+            meta_out.update(
+                {
+                    "captcha_type": resolved,
+                    "solver": "wulu",
+                    "error_stage": None,
+                    "challenge_expired": False,
+                }
+            )
+
+    if risk_name:
+        fill_meta(risk_name, solver="wulu")
 
     try:
         # risk_type 可能是带签名串（icon|ts|nonce|hmac），原样透传，不截断不校验枚举
@@ -813,11 +928,22 @@ async def solve_v4(
         if client_options:
             extra["client_options"] = client_options
         try:
-            kernel = _geetest_v4_class()(
-                captcha_id=captcha_id, risk_type=risk_type, user_info=user_info, **extra
+            kernel_cls = _geetest_v4_class()
+            job = _V4ResolveJob(
+                kernel_cls,
+                {
+                    "captcha_id": captcha_id,
+                    "risk_type": risk_type,
+                    "user_info": user_info,
+                    **extra,
+                },
+                kernel_box,
+                type_listener=report_detected_type if meta_out is not None else None,
             )
-            sec = await kernel.resolve(retry=3)
+            sec = await _run_v4_job(job)
+            kernel = kernel_box.get("kernel")
         except Exception as exc:
+            kernel = kernel_box.get("kernel")
             text = str(exc).lower()
             if risk_name == "nine" and _is_v4_nine_model_unavailable(exc):
                 failure = SolveFailure(
@@ -965,12 +1091,12 @@ def invalid_param_limited(source: str) -> int | None:
     return _invalid_param_limiter.consume(source, INVALID_PARAM_MAX)
 
 
-def _track_background_v3_task(task: asyncio.Task) -> None:
-    """保存超时后仍在后台收尾的 v3 任务引用，并吞掉晚到异常避免告警。"""
-    _background_v3_tasks.add(task)
+def _track_background_task(task: asyncio.Task) -> None:
+    """保存超时后仍在后台收尾的求解任务引用，并吞掉晚到异常避免告警。"""
+    _background_solve_tasks.add(task)
 
     def _done(done: asyncio.Task) -> None:
-        _background_v3_tasks.discard(done)
+        _background_solve_tasks.discard(done)
         if not done.cancelled():
             done.exception()
 
@@ -1007,8 +1133,14 @@ async def health():
         v4_available = True
     else:
         v3_client = _module_available("gtlv")
-        nine_model = Path(NINE_MODEL_DIR) / "vision_model.onnx"
-        v3_nine = bool(NINE_SOLVER_ENABLED and nine_model.is_file())
+        try:
+            from nine_solver import model_files_ready
+
+            v3_nine = bool(
+                NINE_SOLVER_ENABLED and model_files_ready(NINE_MODEL_DIR)
+            )
+        except Exception:
+            v3_nine = False
         v4_available = _module_available("wulu_geetest_bypass")
 
     playwright_package = False
@@ -1102,7 +1234,9 @@ def _authenticate_api_key(provided: str | None) -> tuple[bool, dict | None, bool
         return True, {"id": None, "name": "匿名"}, False
     if not provided:
         return False, None, True
-    if env_key and secrets.compare_digest(provided, env_key):
+    if env_key and secrets.compare_digest(
+        provided.encode("utf-8"), env_key.encode("utf-8")
+    ):
         return True, {"id": None, "name": "环境变量密钥"}, True
     record = storage.resolve_api_key(provided)
     if record is not None:
@@ -1274,17 +1408,17 @@ async def solve(request: Request):
     attempted = True
     release_here = True
     try:
-        if version == "3" and not MOCK_MODE:
-            async def _run_v3_holding_slot():
+        if not MOCK_MODE:
+            async def _run_holding_slot():
                 try:
-                    return await run_v3()
+                    return await task()
                 finally:
-                    # 名额必须等底层浏览器 future 真正结束后才释放
+                    # 名额必须等底层浏览器/推理任务真正结束后才释放
                     semaphore.release()
 
-            worker_task = asyncio.create_task(_run_v3_holding_slot())
+            worker_task = asyncio.create_task(_run_holding_slot())
             release_here = False
-            _track_background_v3_task(worker_task)
+            _track_background_task(worker_task)
             data = await asyncio.wait_for(
                 asyncio.shield(worker_task), timeout=SOLVE_TIMEOUT
             )
@@ -1298,6 +1432,16 @@ async def solve(request: Request):
             "challenge_expired": False,
             "solver": "wulu" if version == "4" else "playwright",
         }
+        record_meta = request_record_meta or None
+        if version == "4":
+            record_meta = {
+                "error_stage": "timeout",
+                "captcha_type": request_record_meta.get("captcha_type") or "v4",
+                "challenge_expired": bool(
+                    request_record_meta.get("challenge_expired", False)
+                ),
+                "solver": request_record_meta.get("solver") or "wulu",
+            }
         return finish(
             50001,
             "solve timeout",
@@ -1305,7 +1449,7 @@ async def solve(request: Request):
             version=version,
             error="solve timeout",
             meta=meta,
-            record_meta=request_record_meta or None,
+            record_meta=record_meta,
         )
     except Exception as exc:  # 识别失败一律普通非 0 码，客户端不会原样重发
         log.error("[%s] 识别失败: %s", rid, exc)

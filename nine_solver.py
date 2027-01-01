@@ -222,6 +222,22 @@ MODEL_SPECS: dict[str, dict] = {
 }
 
 
+REQUIRED_MODEL_FILES = ("vision_model.onnx", "text_model.onnx", "tokenizer.json")
+
+
+def model_files_ready(model_dir: str | Path) -> bool:
+    """检查九宫格求解所需的全部模型文件是否存在且非空。"""
+    base = Path(model_dir)
+    for name in REQUIRED_MODEL_FILES:
+        path = base / name
+        try:
+            if not path.is_file() or path.stat().st_size <= 0:
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:

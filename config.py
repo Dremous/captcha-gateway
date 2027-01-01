@@ -73,11 +73,11 @@ V3_WORKERS = _env_int("V3_WORKERS", 1, min_value=1, max_value=4)
 V3_CONCURRENCY = V3_WORKERS
 
 if "V4_MAX_CONCURRENCY" in os.environ:
-    V4_MAX_CONCURRENCY = _env_int("V4_MAX_CONCURRENCY", 2, min_value=1)
+    V4_MAX_CONCURRENCY = _env_int("V4_MAX_CONCURRENCY", 2, min_value=1, max_value=16)
     V4_CONCURRENCY_SOURCE = "V4_MAX_CONCURRENCY"
 elif "MAX_CONCURRENCY" in os.environ:
     # 兼容旧配置：MAX_CONCURRENCY 现在作为 v4 并发上限的旧别名。
-    V4_MAX_CONCURRENCY = _env_int("MAX_CONCURRENCY", 2, min_value=1)
+    V4_MAX_CONCURRENCY = _env_int("MAX_CONCURRENCY", 2, min_value=1, max_value=16)
     V4_CONCURRENCY_SOURCE = "MAX_CONCURRENCY"
 else:
     V4_MAX_CONCURRENCY = 2
@@ -93,9 +93,9 @@ PLAYWRIGHT_TIMEOUT = _env_float(
     strict_min=True, strict_max=True,
 )
 RETRY_AFTER = _env_int("RETRY_AFTER", 5, min_value=0, max_value=3600)
-RATE_LIMIT_RPM = _env_int("RATE_LIMIT_RPM", 0, min_value=0)
-AUTH_FAIL_MAX = _env_int("AUTH_FAIL_MAX", 60, min_value=0)
-AUTH_FAIL_WINDOW = _env_int("AUTH_FAIL_WINDOW", 60, min_value=1)
-INVALID_PARAM_MAX = _env_int("INVALID_PARAM_MAX", 60, min_value=0)
-INVALID_PARAM_WINDOW = _env_int("INVALID_PARAM_WINDOW", 60, min_value=1)
+RATE_LIMIT_RPM = _env_int("RATE_LIMIT_RPM", 0, min_value=0, max_value=100000)
+AUTH_FAIL_MAX = _env_int("AUTH_FAIL_MAX", 60, min_value=0, max_value=10000)
+AUTH_FAIL_WINDOW = _env_int("AUTH_FAIL_WINDOW", 60, min_value=1, max_value=86400)
+INVALID_PARAM_MAX = _env_int("INVALID_PARAM_MAX", 60, min_value=0, max_value=10000)
+INVALID_PARAM_WINDOW = _env_int("INVALID_PARAM_WINDOW", 60, min_value=1, max_value=86400)
 MOCK_DELAY = _env_float("MOCK_DELAY", 0.0, min_value=0.0)

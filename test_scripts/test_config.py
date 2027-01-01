@@ -29,6 +29,9 @@ CONFIG_ENV_KEYS = (
     "INVALID_PARAM_MAX",
     "INVALID_PARAM_WINDOW",
     "MOCK_DELAY",
+    "ADMIN_SESSION_HOURS",
+    "ADMIN_LOGIN_MAX_FAILURES",
+    "ADMIN_LOGIN_WINDOW",
 )
 
 
@@ -112,13 +115,29 @@ def test_defaults_and_compat():
     )
 
 
+    pool_code = (
+        "import json, blocking; print(json.dumps({"
+        "'v3': blocking._default_pool.max_workers, "
+        "'v4': blocking._v4_pool.max_workers}))"
+    )
+    p = run_python(pool_code, {"V3_WORKERS": "2", "V4_MAX_CONCURRENCY": "3"})
+    data = json.loads(p.stdout.strip()) if p.returncode == 0 else {}
+    check(
+        "v3/v4 阻塞任务池大小分别跟随 v3 worker 与 v4 并发",
+        p.returncode == 0 and data == {"v3": 2, "v4": 3},
+        p.stderr or p.stdout,
+    )
+
+
 def test_invalid_values_fail_fast():
     cases = [
         ("V3_WORKERS", "0", "V3_WORKERS 必须 >= 1"),
         ("V3_WORKERS", "5", "V3_WORKERS 必须 <= 4"),
         ("V3_WORKERS", "abc", "V3_WORKERS 必须是整数"),
         ("V4_MAX_CONCURRENCY", "0", "V4_MAX_CONCURRENCY 必须 >= 1"),
+        ("V4_MAX_CONCURRENCY", "17", "V4_MAX_CONCURRENCY 必须 <= 16"),
         ("MAX_CONCURRENCY", "-1", "MAX_CONCURRENCY 必须 >= 1"),
+        ("MAX_CONCURRENCY", "17", "MAX_CONCURRENCY 必须 <= 16"),
         ("QUEUE_TIMEOUT", "-0.1", "QUEUE_TIMEOUT 必须 >= 0.0"),
         ("QUEUE_TIMEOUT", "120.1", "QUEUE_TIMEOUT 必须 <= 120.0"),
         ("SOLVE_TIMEOUT", "0", "SOLVE_TIMEOUT 必须 > 0.0"),
@@ -127,9 +146,14 @@ def test_invalid_values_fail_fast():
         ("PLAYWRIGHT_TIMEOUT", "120", "PLAYWRIGHT_TIMEOUT 必须 < 120.0"),
         ("RETRY_AFTER", "3601", "RETRY_AFTER 必须 <= 3600"),
         ("AUTH_FAIL_MAX", "-1", "AUTH_FAIL_MAX 必须 >= 0"),
+        ("AUTH_FAIL_MAX", "10001", "AUTH_FAIL_MAX 必须 <= 10000"),
         ("AUTH_FAIL_WINDOW", "0", "AUTH_FAIL_WINDOW 必须 >= 1"),
+        ("AUTH_FAIL_WINDOW", "86401", "AUTH_FAIL_WINDOW 必须 <= 86400"),
+        ("INVALID_PARAM_MAX", "10001", "INVALID_PARAM_MAX 必须 <= 10000"),
         ("INVALID_PARAM_WINDOW", "0", "INVALID_PARAM_WINDOW 必须 >= 1"),
+        ("INVALID_PARAM_WINDOW", "86401", "INVALID_PARAM_WINDOW 必须 <= 86400"),
         ("RATE_LIMIT_RPM", "-1", "RATE_LIMIT_RPM 必须 >= 0"),
+        ("RATE_LIMIT_RPM", "100001", "RATE_LIMIT_RPM 必须 <= 100000"),
         ("QUEUE_TIMEOUT", "abc", "QUEUE_TIMEOUT 必须是数字"),
     ]
     for name, value, expected in cases:
@@ -141,9 +165,44 @@ def test_invalid_values_fail_fast():
         )
 
 
+def test_admin_env_validation():
+    valid = run_python(
+        "import admin; print(admin.ADMIN_SESSION_HOURS, admin.LOGIN_MAX_FAILURES, admin.LOGIN_WINDOW_SECONDS)",
+        {
+            "ADMIN_SESSION_HOURS": "0.5",
+            "ADMIN_LOGIN_MAX_FAILURES": "0",
+            "ADMIN_LOGIN_WINDOW": "86400",
+        },
+    )
+    check(
+        "合法管理员环境变量可正常导入",
+        valid.returncode == 0 and valid.stdout.strip().startswith("0.5 0 86400"),
+        valid.stderr or valid.stdout,
+    )
+    cases = [
+        ("ADMIN_SESSION_HOURS", "0", "ADMIN_SESSION_HOURS 必须 > 0.0"),
+        ("ADMIN_SESSION_HOURS", "721", "ADMIN_SESSION_HOURS 必须 <= 720.0"),
+        ("ADMIN_SESSION_HOURS", "nan", "ADMIN_SESSION_HOURS 必须是有限数字"),
+        ("ADMIN_SESSION_HOURS", "inf", "ADMIN_SESSION_HOURS 必须是有限数字"),
+        ("ADMIN_LOGIN_MAX_FAILURES", "-1", "ADMIN_LOGIN_MAX_FAILURES 必须 >= 0"),
+        ("ADMIN_LOGIN_MAX_FAILURES", "10001", "ADMIN_LOGIN_MAX_FAILURES 必须 <= 10000"),
+        ("ADMIN_LOGIN_WINDOW", "0", "ADMIN_LOGIN_WINDOW 必须 >= 1"),
+        ("ADMIN_LOGIN_WINDOW", "86401", "ADMIN_LOGIN_WINDOW 必须 <= 86400"),
+        ("ADMIN_LOGIN_WINDOW", "9" * 400, "ADMIN_LOGIN_WINDOW 必须 <= 86400"),
+    ]
+    for name, value, expected in cases:
+        p = run_python("import admin", {name: value})
+        check(
+            f"非法 {name}={value[:12]} 启动即失败",
+            p.returncode != 0 and expected in p.stderr,
+            p.stderr[-300:] if p.stderr else p.stdout[-300:],
+        )
+
+
 def main():
     test_defaults_and_compat()
     test_invalid_values_fail_fast()
+    test_admin_env_validation()
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")
     raise SystemExit(1 if FAIL else 0)
 
