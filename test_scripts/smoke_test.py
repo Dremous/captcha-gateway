@@ -158,7 +158,7 @@ async def main():
     orig_v4 = m.solve_v4
     captured = {}
 
-    async def fake_v4(captcha_id, risk_type, user_info, rid=""):
+    async def fake_v4(captcha_id, risk_type, user_info, rid="", meta_out=None):
         captured.update(captcha_id=captcha_id, risk_type=risk_type, user_info=user_info)
         return {"captcha_id": captcha_id, "lot_number": "l", "captcha_output": "o",
                 "pass_token": "p", "gen_time": "1"}

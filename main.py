@@ -555,6 +555,7 @@ def _geetest_v4_class():
                 )
 
             async def load(self):
+                self.last_captcha_type = None
                 data = await super().load()
                 if isinstance(data, dict):
                     captcha_type = data.get("captcha_type")
@@ -687,6 +688,7 @@ async def solve_v4(
     risk_type: str | None,
     user_info: str | None,
     rid: str = "",
+    meta_out: dict | None = None,
 ) -> dict:
     if MOCK_MODE:
         await asyncio.sleep(MOCK_DELAY)
@@ -813,15 +815,25 @@ async def solve_v4(
                     },
                 )
                 raise failure
+        resolved_type = outcome_type("v4")
         _write_outcome(
             capture_dir,
             {
                 "ok": True,
-                "captcha_type": outcome_type("v4"),
+                "captcha_type": resolved_type,
                 "solver": "wulu",
                 "result": data,
             },
         )
+        if meta_out is not None:
+            meta_out.update(
+                {
+                    "captcha_type": resolved_type,
+                    "solver": "wulu",
+                    "error_stage": None,
+                    "challenge_expired": False,
+                }
+            )
         return data
     except asyncio.CancelledError:
         _write_outcome(
@@ -1059,6 +1071,7 @@ async def solve(request: Request):
         version: str | None = None,
         error: str | None = None,
         meta: dict | None = None,
+        record_meta: dict | None = None,
     ) -> JSONResponse:
         extra = None
         if meta:
@@ -1068,6 +1081,7 @@ async def solve(request: Request):
                 "challenge_expired": bool(meta.get("challenge_expired", False)),
                 "solver": meta.get("solver"),
             }
+        stored_meta = record_meta if record_meta is not None else meta
         resp = envelope(
             code,
             message,
@@ -1090,10 +1104,10 @@ async def solve(request: Request):
                 ip=client_ip,
                 error=error or (message if code else None),
                 attempted=attempted,
-                captcha_type=(meta or {}).get("captcha_type"),
-                error_stage=(meta or {}).get("error_stage"),
-                challenge_expired=bool((meta or {}).get("challenge_expired", False)),
-                solver=(meta or {}).get("solver"),
+                captcha_type=(stored_meta or {}).get("captcha_type"),
+                error_stage=(stored_meta or {}).get("error_stage"),
+                challenge_expired=bool((stored_meta or {}).get("challenge_expired", False)),
+                solver=(stored_meta or {}).get("solver"),
             )
         except Exception:
             log.exception("[%s] 写入请求日志失败", rid)
@@ -1139,13 +1153,19 @@ async def solve(request: Request):
                 40001, "missing gt or challenge", version=version
             )
         task = lambda: solve_v3(gt, challenge, rid)
+        success_record_meta = None
     else:
         captcha_id = q.get("captcha_id")
         if not captcha_id:
             return invalid_param(40001, "missing captcha_id", version=version)
         # 空字符串等同未发送；有值时原样透传，不做 any 处理（risk_type 可能是带签名的串）
+        success_record_meta = {}
         task = lambda: solve_v4(
-            captcha_id, q.get("risk_type") or None, q.get("user_info") or None, rid
+            captcha_id,
+            q.get("risk_type") or None,
+            q.get("user_info") or None,
+            rid,
+            meta_out=success_record_meta,
         )
 
     # 参数校验通过后才计限流，避免无效请求拿到会被客户端重试的 42901
@@ -1226,4 +1246,6 @@ async def solve(request: Request):
             semaphore.release()
 
     log.info("[%s] 识别成功 version=%s", rid, version)
-    return finish(0, "ok", data, version=version)
+    return finish(
+        0, "ok", data, version=version, record_meta=success_record_meta
+    )

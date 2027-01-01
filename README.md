@@ -51,7 +51,7 @@
 
 ## 验证码类型对照表
 
-| 类型名 | 别名 | 版本 | 实现方式 | 准确率 |
+| 类型名 | 识别结果 / 请求参数 | 版本 | 实现方式 | 准确率 |
 | --- | --- | --- | --- | --- |
 | 直通 | `captcha_type=success` | V3 | Playwright 检测无验证组件时直接返回校验结果 | - |
 | 滑块 | `captcha_type=slide` | V3 | Playwright 浏览器方案 | 高 |
@@ -75,6 +75,7 @@
 | 涂鸦 | `risk_type=pencil` | V4 | 不支持，返回 `error_stage=unsupported` | 不支持 |
 | 空间推理 | `risk_type=space`（V3 为 `pic_type=space`） | V4 | 不支持，返回 `error_stage=unsupported` | 不支持 |
 
+- V3 的 `captcha_type` / `pic_type` 是网关内部识别结果字段，不是 `/solve` 请求参数；V4 的 `risk_type` 才是可选请求参数（可省略，省略时由上游自动判型）。
 - V4 `risk_type` 可带签名串（如 `icon|ts|nonce|hmac`），网关会原样透传。
 - 准确率为相对参考，实际表现受样本、模型与风控影响。
 - `pencil` / `space` 在入口直接返回 `unsupported`。

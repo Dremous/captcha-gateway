@@ -1546,7 +1546,7 @@ async def test_v3_v4_independent_concurrency():
         await release_v3.wait()
         return {"challenge": challenge, "validate": "v3-independent-ok"}
 
-    async def fake_v4(captcha_id, risk_type, user_info, rid=""):
+    async def fake_v4(captcha_id, risk_type, user_info, rid="", meta_out=None):
         return {
             "captcha_id": captcha_id,
             "lot_number": "ln",
@@ -1587,6 +1587,78 @@ async def test_v3_v4_independent_concurrency():
     finally:
         release_v3.set()
         m.solve_v3, m.solve_v4, m.MOCK_MODE = orig_v3, orig_v4, orig_mock
+
+
+async def test_v4_success_record_meta():
+    headers = {"X-API-Key": "runtime-test-key"}
+    orig_v4, orig_mock = m.solve_v4, m.MOCK_MODE
+    orig_record = storage.record_request
+    recorded = []
+    seen_meta_out = []
+
+    def capture_record(**kwargs):
+        recorded.append(kwargs)
+
+    async def fake_v4(captcha_id, risk_type, user_info, rid="", meta_out=None):
+        seen_meta_out.append(meta_out)
+        if meta_out is not None:
+            meta_out.update(
+                {
+                    "captcha_type": "svg_icon",
+                    "solver": "wulu",
+                    "error_stage": None,
+                    "challenge_expired": False,
+                }
+            )
+        return {
+            "captcha_id": captcha_id,
+            "lot_number": "ln",
+            "captcha_output": "out==",
+            "pass_token": "pt",
+            "gen_time": "1700000000",
+        }
+
+    m.solve_v4 = fake_v4
+    m.MOCK_MODE = False
+    storage.record_request = capture_record
+    try:
+        async with client_for("198.51.100.77") as caller:
+            r = await caller.get(
+                "/solve",
+                params={"version": "4", "captcha_id": "cid-auto"},
+                headers=headers,
+            )
+        j = r.json()
+        rec = next(
+            (x for x in recorded if x.get("request_id") == j.get("request_id")),
+            None,
+        )
+        check(
+            "V4 成功请求落库记录实际 captcha_type 与求解器",
+            rec is not None
+            and rec.get("captcha_type") == "svg_icon"
+            and rec.get("solver") == "wulu"
+            and rec.get("success") is True,
+            str(rec),
+        )
+        check(
+            "V4 成功响应仍仅包含原有 data 五字段",
+            r.status_code == 200
+            and j.get("code") == 0
+            and set(j.get("data", {}))
+            == {"captcha_id", "lot_number", "captcha_output", "pass_token", "gen_time"}
+            and "captcha_type" not in j
+            and "solver" not in j,
+            r.text,
+        )
+        check(
+            "成功路径向 solve_v4 传入独立 meta_out 字典",
+            len(seen_meta_out) == 1 and isinstance(seen_meta_out[0], dict),
+            repr(seen_meta_out),
+        )
+    finally:
+        m.solve_v4, m.MOCK_MODE = orig_v4, orig_mock
+        storage.record_request = orig_record
 
 
 async def test_v3_timeout_holds_slot():
@@ -1697,6 +1769,7 @@ async def run():
     await test_api_integration()
     await test_invalid_param_rate_limit()
     await test_v3_v4_independent_concurrency()
+    await test_v4_success_record_meta()
     await test_v3_timeout_holds_slot()
     await test_error_sanitization()
     await test_non_ascii_admin_password()
