@@ -35,7 +35,7 @@ os.environ.update(
 )
 
 import httpx  # noqa: E402
-import admin  # noqa: E402
+import admin as admin_module  # noqa: E402
 import storage  # noqa: E402
 from main import app  # noqa: E402
 
@@ -320,8 +320,8 @@ async def run():
             check("登录限流按 IP 隔离，其他 IP 仍可登录", r.status_code == 200, str(r.text))
         # 8.1 并发登录请求不能绕过失败次数限流
         ip = "10.8.2.4"
-        admin._login_limiter.clear(ip)
-        orig_json_body = admin._json_body
+        admin_module._login_limiter.clear(ip)
+        orig_json_body = admin_module._json_body
         release_body = asyncio.Event()
         all_entered = asyncio.Event()
         entered = 0
@@ -334,7 +334,7 @@ async def run():
             await release_body.wait()
             return {"password": "wrong"}
 
-        admin._json_body = slow_body
+        admin_module._json_body = slow_body
         try:
             async with client_for(ip) as burst:
                 tasks = [
@@ -354,8 +354,8 @@ async def run():
             )
         finally:
             release_body.set()
-            admin._json_body = orig_json_body
-            admin._login_limiter.clear(ip)
+            admin_module._json_body = orig_json_body
+            admin_module._login_limiter.clear(ip)
 
         async with client_for("10.8.2.3") as reset_admin:
             for _ in range(4):
