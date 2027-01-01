@@ -217,17 +217,17 @@ async def run():
                 m._geetest_v4_class = lambda: FakeAutoFailKernel
                 failure_ok = False
                 try:
-                    await m.solve_v4("cid-auto", None, None, rid="auto-fail")
+                    await m.solve_v4("cid-auto", None, None, rid="autofail")
                 except SolveFailure as exc:
                     failure_ok = exc.captcha_type == "v4"
-                out3 = outcome_for(td, "auto-fail")
+                out3 = outcome_for(td, "autofail")
                 check("缺省 risk_type 失败 outcome 也记录实际 captcha_type",
                       out3.get("captcha_type") == "svg_icon" and out3.get("ok") is False and failure_ok,
                       str(out3))
 
                 m._geetest_v4_class = lambda: FakeNoTypeKernel
-                await m.solve_v4("cid-notype", None, None, rid="auto-miss")
-                out4 = outcome_for(td, "auto-miss")
+                await m.solve_v4("cid-notype", None, None, rid="automiss")
+                out4 = outcome_for(td, "automiss")
                 check("上游未提供 captcha_type 时 outcome 回退 v4",
                       out4.get("captcha_type") == "v4", str(out4))
             finally:
