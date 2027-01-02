@@ -562,9 +562,10 @@ def test_env_startup_safety_and_nine_runtime_kwargs():
             "非法九宫格环境变量下使用 runtime_settings 校验后的默认参数初始化求解器",
             p.returncode == 0
             and data.get("created") is True
-            and captured.get("method") == "dot"
-            and captured.get("temperature") == 150.0
-            and captured.get("threshold") == 0.003
+            and captured.get("model_name") == "mobileclip-s0"
+            and captured.get("method") == "direct"
+            and captured.get("temperature") == 10.0
+            and captured.get("threshold") == 0.493094
             and captured.get("threshold_mode") == "absolute"
             and captured.get("max_matches") == 5
             and captured.get("ort_threads") == 2

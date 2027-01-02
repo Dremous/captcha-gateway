@@ -5,8 +5,8 @@
 
 实现：
 1. 从图片中识别 3x3 网格与左下角提示图标；
-2. 用 ONNX CLIP 把提示图标和 9 个格子映射到物体标签词表；
-3. 对提示图标和 9 个格子的 CLIP 标签概率分布做点积（dot，默认）打分；
+2. 用 ONNX 视觉-文本模型（默认 MobileCLIP-S0，兼容 CLIP ViT-B/32）把提示图标和 9 个格子映射到物体标签词表；
+3. 默认对提示图标和格子的图像向量直接相似度（direct）打分，兼容标签分布点积（dot）与直方图交集（hist）；
 4. 按校准后的阈值（默认绝对分数，兼容相对最高分比例模式）选出匹配格子（最多 5 个）并返回点击结果（含 0 基格子索引）。
 
 模型文件在 Docker 构建阶段下载并打包，运行时不访问外网。
@@ -220,6 +220,51 @@ MODEL_SPECS: dict[str, dict] = {
         "default_threshold_mode": "absolute",
         "default_max_matches": 5,
     },
+    # MobileCLIP（Xenova ONNX 导出，fp32 视觉塔 + int8 文本塔）：最短边缩放到 256 后中心裁剪，
+    # 不做 mean/std 归一化；v3 提示图和格子裁图本身已是方形，用 pad_to_square + 256×256 缩放等价实现。
+    "mobileclip-s0": {
+        "repo": "Xenova/mobileclip_s0",
+        "revision": "757d59c9c6870a76a4b0306f05f5061bca15c39f",
+        "files": {
+            "vision_model.onnx": {
+                "remote": "onnx/vision_model.onnx",
+                "sha256": "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0",
+                "size": 45543630,
+            },
+            "text_model.onnx": {
+                "remote": "onnx/text_model_quantized.onnx",
+                "sha256": "b8557b10e5c23a0126c6d2e6eba48d240484979007917d128953b31618a04211",
+                "size": 42799238,
+            },
+            "tokenizer.json": {
+                "remote": "tokenizer.json",
+                "sha256": None,
+                "size": 2224081,
+            },
+            "preprocessor_config.json": {
+                "remote": "preprocessor_config.json",
+                "sha256": None,
+                "size": 382,
+            },
+        },
+        "mean": [0.0, 0.0, 0.0],
+        "std": [1.0, 1.0, 1.0],
+        "image_size": 256,
+        "resample": 2,
+        "output_keyword": "embed",
+        "embed_dim": 512,
+        "max_len": 77,
+        "pad_id": 49407,
+        "eos_id": 49407,
+        "photo_template": "a photo of a {}.",
+        "icon_template": "a black and white line drawing icon of a {}.",
+        "logit_scale": 100.0,
+        "default_temperature": 10.0,
+        "default_threshold": 0.493094,
+        "default_method": "direct",
+        "default_threshold_mode": "absolute",
+        "default_max_matches": 5,
+    },
 }
 
 
@@ -298,7 +343,7 @@ def ensure_model_files(model_name: str, model_dir: str | Path) -> Path:
     return target
 
 
-# ---------------- CLIP ONNX 推理 ----------------
+# ---------------- 视觉-文本 ONNX 推理 ----------------
 
 def _softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
     x = x - np.max(x, axis=axis, keepdims=True)
@@ -320,7 +365,7 @@ def parse_ort_threads(raw: str | int | None = None) -> int:
 
 
 class ClipBackbone:
-    """CLIP 量化 ONNX 模型（vision + text），CPU 推理。"""
+    """视觉-文本 ONNX 模型（MobileCLIP-S0 / CLIP，vision + text），CPU 推理。"""
 
     def __init__(
         self,
@@ -358,9 +403,14 @@ class ClipBackbone:
         self._text_lock = threading.Lock()
         self._mean = np.asarray(spec["mean"], dtype=np.float32)
         self._std = np.asarray(spec["std"], dtype=np.float32)
+        self._image_size = int(spec.get("image_size", 224))
+        self._resample = Image.Resampling(int(spec.get("resample", 3)))
+        self._pad_to_square = bool(spec.get("pad_to_square", True))
+        self._output_keyword = str(spec.get("output_keyword", "embed"))
+        self._embed_dim = int(spec.get("embed_dim", 512))
 
     def _ensure_text(self):
-        """按需加载 CLIP 文本 ONNX 模型与 tokenizer（双检锁保证线程安全）。"""
+        """按需加载视觉-文本模型的文本 ONNX 会话与 tokenizer（双检锁保证线程安全）。"""
         if self._text is not None and self._tokenizer is not None:
             return self._text, self._tokenizer
         with self._text_lock:
@@ -395,8 +445,10 @@ class ClipBackbone:
     def _preprocess(self, images: Sequence[Image.Image]) -> np.ndarray:
         arrs = []
         for img in images:
-            img = _pad_to_square(img.convert("RGB"))
-            img = img.resize((224, 224), Image.Resampling.BICUBIC)
+            img = img.convert("RGB")
+            if self._pad_to_square:
+                img = _pad_to_square(img)
+            img = img.resize((self._image_size, self._image_size), self._resample)
             arr = np.asarray(img, dtype=np.float32) / 255.0
             arr = (arr - self._mean) / self._std
             arrs.append(arr.transpose(2, 0, 1))
@@ -410,6 +462,11 @@ class ClipBackbone:
             if keyword in name.lower():
                 picked = np.asarray(val)
                 break
+        if picked is None:
+            for name, val in zip(names, outputs):
+                if "pooler" in name.lower():
+                    picked = np.asarray(val)
+                    break
         if picked is None:
             picked = np.asarray(outputs[0])
         if picked.ndim == 3:
@@ -433,7 +490,7 @@ class ClipBackbone:
                 if "pixel" in inp.name.lower():
                     feeds[inp.name] = batch
             outputs = self._vision.run(None, feeds)
-            emb = self._pick_output(self._vision, outputs, "embed")
+            emb = self._pick_output(self._vision, outputs, self._output_keyword)
             out.append(self._normalize(emb))
         return np.concatenate(out, axis=0)
 
@@ -468,7 +525,7 @@ class ClipBackbone:
             if not feeds:
                 feeds[text_session.get_inputs()[0].name] = ids
             outputs = text_session.run(None, feeds)
-            emb = self._pick_output(text_session, outputs, "embed")
+            emb = self._pick_output(text_session, outputs, self._output_keyword)
             out.append(self._normalize(emb))
         return np.concatenate(out, axis=0)
 
@@ -535,7 +592,7 @@ class NineSolver:
         max_matches: int | None = None,
         ort_threads: int | None = None,
     ):
-        self.model_name = model_name or "clip-vit-base-patch32"
+        self.model_name = model_name or "mobileclip-s0"
         if self.model_name not in MODEL_SPECS:
             supported = ", ".join(sorted(MODEL_SPECS))
             raise ValueError(
@@ -593,6 +650,9 @@ class NineSolver:
         icon_prompt = spec["icon_template"]
         tag_src = (
             self.model_name
+            + "|" + str(spec.get("revision", ""))
+            + "|" + str(spec.get("max_len", ""))
+            + "|" + str(spec.get("pad_id", ""))
             + "|" + photo_prompt + "|" + icon_prompt + "|" + "|".join(self.labels)
         )
         tag = hashlib.sha256(tag_src.encode("utf-8")).hexdigest()[:12]
@@ -601,7 +661,8 @@ class NineSolver:
             try:
                 data = np.load(cache_path)
                 photo, icon = data["photo"], data["icon"]
-                if photo.shape == (len(self.labels), 512) and icon.shape == (len(self.labels), 512):
+                dim = int(spec.get("embed_dim", 512))
+                if photo.shape == (len(self.labels), dim) and icon.shape == (len(self.labels), dim):
                     return photo.astype(np.float32), icon.astype(np.float32)
             except Exception as exc:  # 缓存损坏则重建
                 log.warning("读取文本向量缓存失败 %s: %s", cache_path, exc)
@@ -791,7 +852,7 @@ def _main() -> None:
 
     parser = argparse.ArgumentParser(description="九宫格点选求解器模型准备")
     parser.add_argument("--prepare", action="store_true", help="下载并校验模型、预计算文本向量")
-    parser.add_argument("--model", default="clip-vit-base-patch32")
+    parser.add_argument("--model", default="mobileclip-s0")
     parser.add_argument("--model-dir", default=None)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

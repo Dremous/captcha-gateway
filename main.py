@@ -68,7 +68,7 @@ V4_CAPTURE_DIR = os.getenv("V4_CAPTURE_DIR", "").strip()  # 临时调试：保�
 
 # 九宫格图片点选求解器（v3 新题型）；未启用或模型缺失时回退 gtlv 经典点选
 NINE_SOLVER_ENABLED = os.getenv("NINE_SOLVER_ENABLED", "1") != "0"
-NINE_MODEL_NAME = "clip-vit-base-patch32"
+NINE_MODEL_NAME = "mobileclip-s0"
 NINE_MODEL_DIR = os.getenv("NINE_MODEL_DIR", f"/app/models/{NINE_MODEL_NAME}")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

@@ -44,7 +44,7 @@ GROUPS = [
     {
         "id": "nine",
         "title": "九宫格求解器",
-        "description": "本地 CLIP ONNX 九宫格求解的开关、打分参数与推理线程。",
+        "description": "本地 MobileCLIP-S0 ONNX 九宫格求解的开关、打分参数与推理线程。",
     },
     {
         "id": "logging",
@@ -203,13 +203,13 @@ FIELDS: list[dict[str, Any]] = [
         "关闭后 v3 点选不使用本地九宫格识别，直接交给经典点选求解器。",
     ),
     _field(
-        "NINE_SCORE_METHOD", "nine", "打分方式", "enum", "dot",
-        "dot 为标签分布点积（推荐），hist 为直方图交集，direct 为图像向量直接相似度。",
-        options=["dot", "hist", "direct"],
+        "NINE_SCORE_METHOD", "nine", "打分方式", "enum", "direct",
+        "direct 为图像向量直接相似度（MobileCLIP-S0 推荐），dot 为标签分布点积，hist 为直方图交集。",
+        options=["direct", "dot", "hist"],
     ),
     _field(
-        "NINE_SCORE_TEMPERATURE", "nine", "softmax 温度", "float", 150.0,
-        "标签分布 softmax 温度；默认 150，最大 10000。",
+        "NINE_SCORE_TEMPERATURE", "nine", "softmax 温度", "float", 10.0,
+        "标签分布 softmax 温度；direct 打分不依赖该值，默认 10，最大 10000。",
         min_value=0.0, max_value=10000.0, strict_min=True, step="0.1",
     ),
     _field(
@@ -218,9 +218,9 @@ FIELDS: list[dict[str, Any]] = [
         options=["absolute", "relative_max"],
     ),
     _field(
-        "NINE_SCORE_THRESHOLD", "nine", "选格阈值", "float", 0.003,
-        "absolute 下为绝对分数，relative_max 下为最高分比例（0–1）。",
-        min_value=0.0, max_value=1.0, step="0.0001",
+        "NINE_SCORE_THRESHOLD", "nine", "选格阈值", "float", 0.493094,
+        "absolute 下为绝对分数，relative_max 下为最高分比例（0–1）；MobileCLIP-S0 direct 默认 0.493094。",
+        min_value=0.0, max_value=1.0, step="0.000001",
     ),
     _field(
         "NINE_MAX_MATCHES", "nine", "最多点击格数", "int", 5,

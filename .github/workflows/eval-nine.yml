@@ -6,9 +6,10 @@ on:
       model:
         description: "评测的模型"
         required: false
-        default: clip-vit-base-patch32
+        default: mobileclip-s0
         type: choice
         options:
+          - mobileclip-s0
           - clip-vit-base-patch32
       extra_args:
         description: "额外传给 test_scripts/eval_nine.py 的参数"

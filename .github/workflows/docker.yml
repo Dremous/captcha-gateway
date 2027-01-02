@@ -234,7 +234,7 @@ jobs:
           curl -sf "http://127.0.0.1:8001/health" >/dev/null
           docker logs captcha-nine-ci 2>&1 | tee /tmp/nine-model-seed-1.log
           grep -q "nine model: seeded /app/nine-model" /tmp/nine-model-seed-1.log
-          for f in preprocessor_config.json text_embeds_eb51c4f64efe.npz text_model.onnx tokenizer.json vision_model.onnx; do
+          for f in preprocessor_config.json text_embeds_dc2794f62b87.npz text_model.onnx tokenizer.json vision_model.onnx; do
             test -f "/tmp/nine-model-ci/$f"
           done
           docker rm -f captcha-nine-ci

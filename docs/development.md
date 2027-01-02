@@ -31,10 +31,10 @@ python test_scripts/test_v4_solvers.py
 ```bash
 pip install -r requirements.txt
 python test_scripts/eval_nine.py \
-  --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
+  --model mobileclip-s0 --model-dir models/mobileclip-s0
 ```
 
-当前默认组合（`dot` + 温度 150 + `absolute` 0.003 + 最多 5 格）在原有 38 张样本上精确匹配 29/38、P 0.937、R 0.890、F1 0.913、平均点击 2.50（标注平均 2.63）；最佳替代组合（`dot` + 温度 200 + `absolute` 0.004）为 31/38、F1 0.933；新增 7 张后可在 Actions 重新运行评测获取新指标。脚本还会输出绝对/相对/gap 选格规则校准、逐格相对分数、阈值敏感度和模板对比（`--template-exp`）。样本量较小且包含失败捕获样本，建议有新样本后重新运行校准阈值。
+当前默认组合（MobileCLIP-S0，`direct` + 温度 10 + `absolute` 0.493094 + 最多 5 格）按独立评测仓库 [geetest-v3-grid](https://github.com/Dremous/geetest-v3-grid) 的 49 张真实样本校准：精确匹配 45/49、F1 0.964、TopK 全中 47/49；在 740 张统一数据集上为 620/740、F1 0.935，高于 CLIP ViT-B/32 共识配置的约 539/740、F1 0.868。`clip-vit-base-patch32` 仍保留为评测对照模型。脚本还会输出绝对/相对/gap 选格规则校准、逐格相对分数、阈值敏感度和模板对比（`--template-exp`）；仓库样本更新后可在 Actions 重新运行 `eval-nine` 获取新指标并校准阈值。
 
 ## GitHub Actions
 

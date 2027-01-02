@@ -68,5 +68,5 @@ tests/
 python test_scripts/test_icon_click.py
 
 # 九宫格离线评测（使用 nine/ 中 54 张样本与 labels.json）
-python test_scripts/eval_nine.py --model clip-vit-base-patch32
+python test_scripts/eval_nine.py --model mobileclip-s0
 ```

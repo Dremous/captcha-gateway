@@ -2,7 +2,7 @@
 """离线评测九宫格点选求解器（在 GitHub Actions 中运行）。
 
 用法：
-    python test_scripts/eval_nine.py --model clip-vit-base-patch32
+    python test_scripts/eval_nine.py --model mobileclip-s0
 """
 
 from __future__ import annotations
@@ -341,7 +341,7 @@ def build_summary_markdown(
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="clip-vit-base-patch32", choices=sorted(MODEL_SPECS))
+    parser.add_argument("--model", default="mobileclip-s0", choices=sorted(MODEL_SPECS))
     parser.add_argument("--model-dir", default=None)
     parser.add_argument("--data-dir", default=str(DATA_DIR))
     parser.add_argument("--single", default="", help="只评测指定分数方法，例如 hist:50")

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-SEED_DIR="/app/models/clip-vit-base-patch32"
+SEED_DIR="/app/models/mobileclip-s0"
 TARGET_DIR="${NINE_MODEL_DIR:-$SEED_DIR}"
 
 if [ "$TARGET_DIR" != "$SEED_DIR" ] && [ ! -f "$TARGET_DIR/vision_model.onnx" ] && [ -f "$SEED_DIR/vision_model.onnx" ]; then

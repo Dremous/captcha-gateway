@@ -13,14 +13,14 @@ flowchart LR
     Auth --> V3["v3 适配层"]
     Auth --> V4["v4 适配层"]
     V3 --> PW["Playwright<br/>v3 浏览器统一求解"]
-    PW --> Solvers["本地点选求解器<br/>CLIP 九宫格 / 图标方向 / gtlv 经典点选"]
+    PW --> Solvers["本地点选求解器<br/>MobileCLIP-S0 九宫格 / 图标方向 / gtlv 经典点选"]
     V4 --> Wulu["wulu-geetest-bypass"]
     Gateway --> SQLite[("SQLite<br/>Key / 记录 / 设置")]
     Gateway --> Health["/health"]
     Gateway --> Pages["/ · /admin · /apply"]
 ```
 
-- **v3 调用链**：`/solve` 直接进入 Playwright 页面加载流程，在浏览器内完成题型判别与求解（直通/滑块/图标点选/文字点选/九宫格），不做 `get.php`/`ajax.php` 预检；`pic_type=icon` 为方向箭头匹配题时，由 `icon_click_solver.py` 抽取提示条方向并调用方向检测模型，结果与提示方向不匹配时自动回退经典点选；九宫格交给本地 CLIP 求解器。
+- **v3 调用链**：`/solve` 直接进入 Playwright 页面加载流程，在浏览器内完成题型判别与求解（直通/滑块/图标点选/文字点选/九宫格），不做 `get.php`/`ajax.php` 预检；`pic_type=icon` 为方向箭头匹配题时，由 `icon_click_solver.py` 抽取提示条方向并调用方向检测模型，结果与提示方向不匹配时自动回退经典点选；九宫格交给本地 MobileCLIP-S0 求解器（保留 CLIP ViT-B/32 模型规格用于离线评测对照）。
 - **v4 调用链**：由 `wulu-geetest-bypass` 统一求解；镜像构建阶段已将公开的 `phrase`/`word`/`icon` 模型预下载到 `/app/model-cache`，运行时无需访问 HuggingFace（`nine` 仍需自行提供模型）；`v4_solvers.py` 为 `phrase` 增加定位低阈值兜底、缺字 OCR 重试、CTC 候选字与离线四字词表辅助语序，为 `word` 增加候选不足时的置信度/图像变体重试，为 `icon` 未知方向资源增加 `similarity` 相似度回退；`pencil` / `space` 在入口直接返回 `error_stage=unsupported`，不消耗上游验证码；`canvas` 由上游 0.6.1+ 求解。
 - **数据面**：API Key、打码记录、错误日志和系统设置保存在 SQLite；管理后台通过 `/api/admin/*` 访问，自助申请走 `/api/public/*`。
 
@@ -28,7 +28,7 @@ flowchart LR
 
 | 版本 | 内核 | 说明 |
 | --- | --- | --- |
-| v3 | Playwright 浏览器统一求解 + 自建九宫格/图标方向点选求解器 + [gtlv](https://pypi.org/project/gtlv/) 经典点选回退 + `gt_nine.py` 结果适配 | 直接加载页面并在浏览器内点击开始验证，由页面实际出现的组件区分直通、滑块、图标点选、文字点选和 3×3 九宫格（`pic_type=nine` 由 CLIP 标签分布匹配求解，按 1 基 `col_row` 编码答案；`pic_type=icon` 优先用 `wulu-geetest-bypass-icon` 方向检测 + 提示条箭头抽取匹配，失败自动回退经典点选）；不提前请求 `get.php`/`ajax.php`，避免破坏同一 challenge；遇到 `pic_type=space` 快速报不支持 |
+| v3 | Playwright 浏览器统一求解 + 自建九宫格/图标方向点选求解器 + [gtlv](https://pypi.org/project/gtlv/) 经典点选回退 + `gt_nine.py` 结果适配 | 直接加载页面并在浏览器内点击开始验证，由页面实际出现的组件区分直通、滑块、图标点选、文字点选和 3×3 九宫格（`pic_type=nine` 由 MobileCLIP-S0 标签分布匹配求解，按 1 基 `col_row` 编码答案；`pic_type=icon` 优先用 `wulu-geetest-bypass-icon` 方向检测 + 提示条箭头抽取匹配，失败自动回退经典点选）；不提前请求 `get.php`/`ajax.php`，避免破坏同一 challenge；遇到 `pic_type=space` 快速报不支持 |
 | v4 | [wulu-geetest-bypass 0.6.1+](https://github.com/wulu007/geetest-bypass) | 纯 Python；已支持并实测可用：`slide` / `match` / `word` / `phrase` / `winlinze` / `ai` / `svg_seed` / `icon` / `svg_icon` / `voice`；`canvas` 已接入上游求解；`phrase` 增强 OCR 与离线词表语序校正，`word` 增强候选字重试，`icon` 未知方向资源回退 `similarity`；`nine` 依赖本地/授权模型；`pencil` / `space` 不支持 |
 
 > v3 文字点选（`pic_type=word`）按底部提示字顺序点击；v4 `phrase`（语序点选）不提供目标字提示，由字典/语序模型推断点击顺序。

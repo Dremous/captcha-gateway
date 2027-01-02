@@ -28,9 +28,9 @@ ghcr.io/dremous/captcha-gateway:sha-<短提交>
 ```
 
 > [!NOTE]
-> - 首次本地构建会下载识别依赖（`onnxruntime`、`opencv` 等）、九宫格 CLIP 量化 ONNX 模型（约 154 MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1971 个物体标签的文本向量）以及 v4 `phrase`/`word`/`icon` 公开模型（约 84 MB，SHA256 校验），并打包进镜像，因此镜像较大属正常现象。构建时如需走镜像站可传 `--build-arg HF_ENDPOINT=https://hf-mirror.com`。
+> - 首次本地构建会下载识别依赖（`onnxruntime`、`opencv` 等）、九宫格 MobileCLIP-S0 ONNX 模型（视觉模型 fp32 + 文本模型 int8，约 90 MB，固定 HuggingFace 提交与 sha256 校验，同时预计算 1971 个物体标签的文本向量）以及 v4 `phrase`/`word`/`icon` 公开模型（约 84 MB，SHA256 校验），并打包进镜像，因此镜像较大属正常现象。构建时如需走镜像站可传 `--build-arg HF_ENDPOINT=https://hf-mirror.com`。
 > - v4 `phrase`/`word`/`icon` 公开模型已内置在镜像的 `/app/model-cache`，运行时不访问 HuggingFace，也无需挂载模型缓存目录；`nine` 模型仍需通过 `WULU_NINE_MODEL_PATH` 或 `HF_TOKEN` 提供。
-> - 九宫格模型已内置在镜像的 `/app/models/clip-vit-base-patch32`，运行时直接使用镜像内模型，无需联网，也无需在 Compose 中挂载目录或设置 `NINE_MODEL_DIR`。
+> - 九宫格模型已内置在镜像的 `/app/models/mobileclip-s0`，运行时直接使用镜像内模型，无需联网，也无需在 Compose 中挂载目录或设置 `NINE_MODEL_DIR`。
 > - 不设置 `API_KEY` 时，可在管理后台下发持久化 API Key；`API_KEY` 与 WebUI Key 同时生效。
 
 ### Docker 直接运行
@@ -80,10 +80,10 @@ playwright install --with-deps chromium
 # 可选但推荐：提前下载九宫格模型并预计算文本向量；
 # 不执行会回退 gtlv 经典点选
 python nine_solver.py --prepare \
-  --model clip-vit-base-patch32 --model-dir models/clip-vit-base-patch32
+  --model mobileclip-s0 --model-dir models/mobileclip-s0
 
 ADMIN_PASSWORD=你的管理密码 \
-  NINE_MODEL_DIR=$PWD/models/clip-vit-base-patch32 \
+  NINE_MODEL_DIR=$PWD/models/mobileclip-s0 \
   API_KEY=你的密钥 \
   uvicorn main:app --host 0.0.0.0 --port 8000
 ```

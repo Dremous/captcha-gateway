@@ -63,10 +63,10 @@
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `NINE_SOLVER_ENABLED` | `1` | `0` 关闭九宫格求解器，v3 点选不使用本地九宫格识别，直接由经典点选求解器处理 |
-| `NINE_SCORE_METHOD` | `dot` | 打分方式：`dot`（标签分布点积，推荐）、`hist`（直方图交集）、`direct`（图像向量直接相似度） |
-| `NINE_SCORE_TEMPERATURE` | `150` | softmax 温度；默认 150，须大于 0 且不超过 10000，基于内置九宫格评测样本校准 |
+| `NINE_SCORE_METHOD` | `direct` | 打分方式：`direct`（图像向量直接相似度，MobileCLIP-S0 推荐）、`dot`（标签分布点积）、`hist`（直方图交集） |
+| `NINE_SCORE_TEMPERATURE` | `10` | softmax 温度；默认 10，须大于 0 且不超过 10000，按默认模型 MobileCLIP-S0 校准 |
 | `NINE_SCORE_THRESHOLD_MODE` | `absolute` | 选格阈值模式：`absolute`（绝对分数，默认校准值）或 `relative_max`（最高分相对比例） |
-| `NINE_SCORE_THRESHOLD` | `0.003` | 阈值（`0–1`）；`absolute` 下为绝对分数，`relative_max` 下为最高分比例 |
+| `NINE_SCORE_THRESHOLD` | `0.493094` | 阈值（`0–1`）；`absolute` 下为绝对分数，`relative_max` 下为最高分比例 |
 | `NINE_MAX_MATCHES` | `5` | 单张九宫格最多点击格数（兼容最多 5 个正确答案）；阈值筛不出时至少点最高分 1 格 |
 | `NINE_ORT_THREADS` | `2` | ONNX Runtime 推理线程数（`1–256`） |
 
@@ -118,7 +118,7 @@
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `NINE_MODEL_DIR` | `/app/models/clip-vit-base-patch32` | 九宫格 ONNX 模型与文本向量缓存目录；默认使用镜像内置模型，无需挂载或设置。仅手动覆盖该变量时才需确保目录可用，入口脚本会从镜像内置目录复制初始模型 |
+| `NINE_MODEL_DIR` | `/app/models/mobileclip-s0` | 九宫格 ONNX 模型与文本向量缓存目录；默认使用镜像内置模型，无需挂载或设置。仅手动覆盖该变量时才需确保目录可用，入口脚本会从镜像内置目录复制初始模型 |
 | `WULU_CACHE_DIR` | `/app/model-cache` | `wulu-geetest-bypass` 系列模型缓存目录（v3 图标方向，v4 `phrase`/`word`/`icon` 等共用）；镜像已预置公开模型到 `/app/model-cache`，运行时无需联网下载，也无需挂载缓存目录。手动覆盖时请填容器内绝对路径并确保目录可用 |
 | `WULU_NINE_MODEL_PATH` | 空 | 第三方合法获取的 v4 `nine.onnx` 本地路径；设置后 `wulu-geetest-bypass-nine` 直接使用该文件，不再联网下载 |
 | `HF_TOKEN` | 空 | 可选 HuggingFace 只读 Token；用于下载上游受权限保护的 v4 模型文件（如 `nine.onnx`） |

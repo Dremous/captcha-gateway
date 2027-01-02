@@ -17,6 +17,7 @@ from pathlib import Path
 
 os.environ.setdefault("MOCK_MODE", "1")
 
+import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import nine_solver as gs  # noqa: E402
@@ -103,15 +104,39 @@ def test_select_matches():
     except ValueError:
         bad_mode_ok = True
     check("未知阈值模式报错", bad_mode_ok)
-    spec = gs.MODEL_SPECS["clip-vit-base-patch32"]
+    spec = gs.MODEL_SPECS["mobileclip-s0"]
     check(
-        "九宫格默认参数为 dot/T150/绝对分数 0.003/最多 5 格",
-        spec["default_method"] == "dot"
-        and spec["default_temperature"] == 150.0
+        "MobileCLIP-S0 九宫格默认参数为 direct/T10/绝对分数 0.493094/最多 5 格",
+        spec["default_method"] == "direct"
+        and spec["default_temperature"] == 10.0
         and spec["default_threshold_mode"] == "absolute"
-        and spec["default_threshold"] == 0.003
-        and spec["default_max_matches"] == 5,
-        str({k: spec[k] for k in ("default_method", "default_temperature", "default_threshold_mode", "default_threshold", "default_max_matches")}),
+        and spec["default_threshold"] == 0.493094
+        and spec["default_max_matches"] == 5
+        and spec["image_size"] == 256
+        and spec["resample"] == 2
+        and spec["embed_dim"] == 512,
+        str({k: spec[k] for k in ("default_method", "default_temperature", "default_threshold_mode", "default_threshold", "default_max_matches", "image_size", "resample", "embed_dim")}),
+    )
+    check(
+        "主程序默认九宫格模型为 mobileclip-s0",
+        m.NINE_MODEL_NAME == "mobileclip-s0"
+        and "clip-vit-base-patch32" in gs.MODEL_SPECS,
+        f"model={m.NINE_MODEL_NAME} specs={sorted(gs.MODEL_SPECS)}",
+    )
+    backbone = object.__new__(gs.ClipBackbone)
+    backbone._image_size = spec["image_size"]
+    backbone._resample = Image.Resampling(spec["resample"])
+    backbone._pad_to_square = True
+    backbone._mean = np.asarray(spec["mean"], dtype=np.float32)
+    backbone._std = np.asarray(spec["std"], dtype=np.float32)
+    preprocessed = backbone._preprocess([Image.new("RGB", (100, 80), (128, 64, 32))])
+    check(
+        "MobileCLIP-S0 预处理输出 3×256×256 float32 张量",
+        preprocessed.shape == (1, 3, 256, 256)
+        and preprocessed.dtype == np.float32
+        and float(preprocessed.min()) >= 0.0
+        and float(preprocessed.max()) <= 1.0,
+        f"shape={preprocessed.shape} dtype={preprocessed.dtype}",
     )
 
 

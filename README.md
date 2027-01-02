@@ -33,7 +33,7 @@
 ## 功能与入口
 
 - **统一接口**：`GET /solve` 兼容 v3/v4，支持 `X-API-Key`、本机免鉴权（默认关闭）、IP 子网白名单和无效 Key 限流。
-- **多内核求解**：v3 由 Playwright 在浏览器内直接判型并求解直通/滑块/图标点选/文字点选/九宫格（点选复用自建 CLIP/图标方向/经典求解器）；v4 使用 `wulu-geetest-bypass` 0.6.1+，兼容层仅保留缺省 `risk_type` 不发送的规范差异处理，`phrase`/`word`/`icon` 公开模型已随镜像内置。
+- **多内核求解**：v3 由 Playwright 在浏览器内直接判型并求解直通/滑块/图标点选/文字点选/九宫格（点选复用自建 MobileCLIP-S0 九宫格/图标方向/经典求解器）；v4 使用 `wulu-geetest-bypass` 0.6.1+，兼容层仅保留缺省 `risk_type` 不发送的规范差异处理，`phrase`/`word`/`icon` 公开模型已随镜像内置。
 - **管理后台**：React 18 + Vite，提供仪表盘、API Key 管理、打码记录、错误日志和系统设置。
 - **自助申请**：可选开放 `/apply`，访客可自助领取 `cgw_` API Key。
 - **可观测性**：`/health` 健康检查、失败阶段字段、SQLite 持久化与自动日志清理。
@@ -57,7 +57,7 @@
 | 滑块 | `captcha_type=slide` | V3 | Playwright 浏览器方案 | 高 |
 | 文字点选 | `captcha_type=click` / `pic_type=word` | V3 | Playwright + gtlv（YOLO + 特征匹配） | 高 |
 | 图标点选 | `captcha_type=click` / `pic_type=icon` | V3 | Playwright + `wulu-geetest-bypass-icon` 方向模型与提示条箭头；失败回退 gtlv 经典点选 | 较高（失败回退 gtlv） |
-| 九宫格 | `captcha_type=nine` / `pic_type=nine` | V3 | Playwright 判型 + 自建 CLIP ViT-B/32 ONNX 特征匹配 | 较高（受样本影响） |
+| 九宫格 | `captcha_type=nine` / `pic_type=nine` | V3 | Playwright 判型 + 自建 MobileCLIP-S0 ONNX 特征匹配 | 较高（受样本影响） |
 | 自动判型 | 无需传题型（V3 用 `version=3`；V4 `risk_type` 可省略） | V3 / V4 | V3 由 Playwright 在浏览器内判型；V4 按上游返回的 `captcha_type` 分发到对应求解器 | - |
 | 空间点选 | `captcha_type=space` / `pic_type=space` | V3 | 不支持，返回 `error_stage=unsupported` | 不支持 |
 | 滑块 | `risk_type=slide` | V4 | `wulu-geetest-bypass`（OpenCV 目标匹配 + 轨迹模拟） | 较高 |

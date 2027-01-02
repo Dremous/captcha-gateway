@@ -32,11 +32,11 @@ RUN apt-get update && \
 COPY main.py blocking.py config.py nine_solver.py gt_nine.py slide_browser.py icon_click_solver.py v4_solvers.py errors.py admin.py access.py public.py landing.py runtime_settings.py storage.py rate_limit.py request_utils.py labels.txt v4_phrase_lexicon.txt ./
 COPY --from=webui-build /webui/dist ./webui_dist
 
-# 构建阶段下载并校验九宫格 CLIP 模型（固定 HuggingFace 提交与 sha256），
+# 构建阶段下载并校验九宫格 MobileCLIP-S0 模型（固定 HuggingFace 提交与 sha256），
 # 同时预计算标签文本向量，运行时无需访问外网。
 RUN python nine_solver.py --prepare \
-      --model clip-vit-base-patch32 \
-      --model-dir /app/models/clip-vit-base-patch32
+      --model mobileclip-s0 \
+      --model-dir /app/models/mobileclip-s0
 
 # 入口脚本放在模型层之后，避免普通代码改动导致九宫格模型大层失效重传
 COPY docker-entrypoint.sh ./
@@ -50,7 +50,7 @@ ENV V3_WORKERS=1 \
     RETRY_AFTER=5 \
     RATE_LIMIT_RPM=0 \
     NINE_SOLVER_ENABLED=1 \
-    NINE_MODEL_DIR=/app/models/clip-vit-base-patch32 \
+    NINE_MODEL_DIR=/app/models/mobileclip-s0 \
     WEBUI_DIST=/app/webui_dist \
     DATA_DIR=/app/data \
     ADMIN_USERNAME=admin \
