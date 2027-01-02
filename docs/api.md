@@ -63,7 +63,7 @@ X-API-Key: <你的Key>
   | 字段 | 说明 |
   | --- | --- |
   | `error_stage` | `load` 取图/初始化、`recognize` 本地识别、`verify` 向极验提交校验、`timeout` 总超时、`unsupported` 不支持的题型、`unknown` 未知 |
-  | `captcha_type` | `click` 点选、`nine` 九宫格、`slide` 滑块、`v4` 极验四代、`space` 3D 空间点选等 |
+  | `captcha_type` | 实际识别题型：V3 如 `success`、`slide`、`click`、`nine`、`space`；V4 通常为 `v4`，超时等已探测场景可能返回上游题型（如 `canvas`、`svg_icon` 等） |
   | `challenge_expired` | 本次失败是否可能已消耗 challenge，`true` 时客户端必须重新获取验证码 |
   | `solver` | 本次使用的求解器：`playwright`（v3）、`wulu`（v4）、`none`（不支持的题型）或 `mock`（模拟模式） |
 

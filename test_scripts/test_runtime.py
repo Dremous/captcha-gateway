@@ -1816,11 +1816,22 @@ def test_restart_flushes_logs_and_shutdown_cleanup():
     orig_v4_pool = blocking._v4_pool
 
     class FakePool:
-        def __init__(self):
+        def __init__(self, *, fail=False):
             self.wait_calls = []
+            self.idle_calls = []
+            self.fail = fail
 
         def shutdown(self, wait=False):
             self.wait_calls.append(wait)
+            if self.fail:
+                raise RuntimeError("pool shutdown failure")
+
+        def wait_idle(self, timeout=None):
+            self.idle_calls.append(timeout)
+            return True
+
+        def active_count(self):
+            return 0
 
     fake_default = FakePool()
     fake_v4 = FakePool()
@@ -1830,19 +1841,144 @@ def test_restart_flushes_logs_and_shutdown_cleanup():
         blocking.shutdown_pools(wait=False)
         check(
             "shutdown_pools 同时关闭 v3 与 v4 阻塞任务池",
-            fake_default.wait_calls == [False] and fake_v4.wait_calls == [False],
+            fake_default.wait_calls == [False]
+            and fake_v4.wait_calls == [False]
+            and fake_default.idle_calls == []
+            and fake_v4.idle_calls == [],
             f"v3={fake_default.wait_calls} v4={fake_v4.wait_calls}",
+        )
+
+        failing_default = FakePool(fail=True)
+        normal_v4 = FakePool()
+        blocking._default_pool = failing_default
+        blocking._v4_pool = normal_v4
+        blocking.shutdown_pools(wait=False)
+        check(
+            "一个阻塞任务池关闭异常时仍关闭另一个任务池",
+            failing_default.wait_calls == [False]
+            and normal_v4.wait_calls == [False],
+            f"v3={failing_default.wait_calls} v4={normal_v4.wait_calls}",
+        )
+
+        timed_default = FakePool()
+        timed_v4 = FakePool()
+        blocking._default_pool = timed_default
+        blocking._v4_pool = timed_v4
+        blocking.shutdown_pools(wait=False, timeout=0.5)
+        check(
+            "shutdown_pools 在 timeout 给定时等待运行中任务并有界返回",
+            len(timed_default.idle_calls) == 1
+            and len(timed_v4.idle_calls) == 1
+            and 0.0 <= timed_default.idle_calls[0] <= 0.5
+            and 0.0 <= timed_v4.idle_calls[0] <= 0.5,
+            f"v3={timed_default.idle_calls} v4={timed_v4.idle_calls}",
         )
     finally:
         blocking._default_pool = orig_default_pool
         blocking._v4_pool = orig_v4_pool
 
 
+async def test_blocking_pool_reset_after_shutdown():
+    orig_default_pool = blocking._default_pool
+    orig_v4_pool = blocking._v4_pool
+    temp_default = blocking.BlockingPool(1, thread_name_prefix="test-reset-v3")
+    temp_v4 = blocking.BlockingPool(1, thread_name_prefix="test-reset-v4")
+    new_default = None
+    new_v4 = None
+    blocking._default_pool = temp_default
+    blocking._v4_pool = temp_v4
+    try:
+        blocking.shutdown_pools(wait=False)
+        closed_before = temp_default.is_closed() and temp_v4.is_closed()
+        rejected = False
+        try:
+            await blocking.run_blocking(lambda: 1)
+        except RuntimeError:
+            rejected = True
+        blocking.reset_pools()
+        new_default = blocking._default_pool
+        new_v4 = blocking._v4_pool
+        first = await blocking.run_blocking(lambda: 7)
+        second = await blocking.run_v4_blocking(lambda: 8)
+        blocking.reset_pools()
+        check(
+            "阻塞任务池关闭后可通过 reset_pools 重建并恢复任务",
+            closed_before
+            and rejected
+            and new_default is not temp_default
+            and new_v4 is not temp_v4
+            and first == 7
+            and second == 8
+            and blocking._default_pool is new_default
+            and blocking._v4_pool is new_v4,
+            f"closed={closed_before} rejected={rejected} first={first} second={second}",
+        )
+    finally:
+        for pool in (temp_default, temp_v4, new_default, new_v4):
+            if pool is not None:
+                try:
+                    pool.shutdown(wait=True)
+                except Exception:
+                    pass
+        blocking._default_pool = orig_default_pool
+        blocking._v4_pool = orig_v4_pool
+
+
+async def test_blocking_pool_shutdown_timeout_and_wait_idle():
+    pool = blocking.BlockingPool(1, thread_name_prefix="test-wait-idle")
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow():
+        started.set()
+        release.wait(2.0)
+        return "done"
+
+    runner = asyncio.create_task(pool.run(slow))
+    try:
+        for _ in range(100):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        runner.cancel()
+        try:
+            await runner
+        except asyncio.CancelledError:
+            pass
+        t0 = time.monotonic()
+        drained_early = pool.wait_idle(0.05)
+        elapsed = time.monotonic() - t0
+        active_during = pool.active_count()
+        release.set()
+        drained_late = pool.wait_idle(1.0)
+        check(
+            "运行中的阻塞任务等待有界返回，结束后可被 wait_idle 等待",
+            started.is_set()
+            and drained_early is False
+            and elapsed < 0.5
+            and active_during == 1
+            and drained_late is True,
+            f"started={started.is_set()} early={drained_early} "
+            f"elapsed={elapsed:.3f} active={active_during} late={drained_late}",
+        )
+    finally:
+        release.set()
+        if not runner.done():
+            runner.cancel()
+            try:
+                await runner
+            except asyncio.CancelledError:
+                pass
+        pool.shutdown(wait=True)
+
+
 async def test_lifespan_cleanup():
     orig_shutdown_pools = m.shutdown_pools
+    orig_reset_pools = m.reset_pools
     orig_storage_shutdown = storage.shutdown
     orig_sb_shutdown = slide_browser.shutdown_browser_worker
     events = []
+    reset_calls = []
     cancelled = asyncio.Event()
 
     async def pending_task():
@@ -1858,7 +1994,10 @@ async def test_lifespan_cleanup():
     def fake_sb_shutdown(*, wait=True, timeout=5.0):
         events.append(("browser", wait, timeout))
 
-    m.shutdown_pools = lambda wait=False: events.append(("pools", wait))
+    m.reset_pools = lambda: reset_calls.append(True)
+    m.shutdown_pools = lambda wait=False, timeout=None: events.append(
+        ("pools", wait, timeout)
+    )
     storage.shutdown = fake_storage_shutdown
     slide_browser.shutdown_browser_worker = fake_sb_shutdown
     try:
@@ -1867,12 +2006,14 @@ async def test_lifespan_cleanup():
             m._track_background_task(task)
             await asyncio.sleep(0)
         check(
-            "lifespan 退出时取消后台求解任务并清理线程池、浏览器与日志",
-            cancelled.is_set()
+            "lifespan 启动时恢复任务池，退出时取消后台求解任务并清理线程池、浏览器与日志",
+            reset_calls == [True]
+            and cancelled.is_set()
             and task.done()
             and task not in m._background_solve_tasks
-            and events == [("pools", False), ("browser", True, 3.0), ("storage", 3.0)],
-            f"cancelled={cancelled.is_set()} events={events}",
+            and events
+            == [("pools", False, 3.0), ("browser", True, 3.0), ("storage", 3.0)],
+            f"reset={reset_calls} cancelled={cancelled.is_set()} events={events}",
         )
     finally:
         if "task" in locals() and not task.done():
@@ -1883,6 +2024,7 @@ async def test_lifespan_cleanup():
                 pass
         m._background_solve_tasks.discard(locals().get("task"))
         m.shutdown_pools = orig_shutdown_pools
+        m.reset_pools = orig_reset_pools
         storage.shutdown = orig_storage_shutdown
         slide_browser.shutdown_browser_worker = orig_sb_shutdown
 
@@ -2318,6 +2460,8 @@ async def run():
     test_async_logging()
     test_log_queue_full_drops()
     test_restart_flushes_logs_and_shutdown_cleanup()
+    await test_blocking_pool_reset_after_shutdown()
+    await test_blocking_pool_shutdown_timeout_and_wait_idle()
     await test_lifespan_cleanup()
     await test_blocking_pool()
     await test_admin_db_offload()

@@ -16,13 +16,16 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextvars
+import logging
 import threading
+import time
 import weakref
 from typing import Any, Callable, TypeVar
 
 from config import V3_WORKERS, V4_MAX_CONCURRENCY
 
 T = TypeVar("T")
+log = logging.getLogger("captcha-server")
 
 
 class BlockingPool:
@@ -44,6 +47,15 @@ class BlockingPool:
         ] = weakref.WeakKeyDictionary()
         self._guard = threading.Lock()
         self._closed = False
+        self._active: set[concurrent.futures.Future] = set()
+
+    def is_closed(self) -> bool:
+        with self._guard:
+            return self._closed
+
+    def active_count(self) -> int:
+        with self._guard:
+            return sum(1 for future in self._active if not future.done())
 
     def _semaphore_for(self, loop: asyncio.AbstractEventLoop) -> asyncio.Semaphore:
         with self._guard:
@@ -54,19 +66,25 @@ class BlockingPool:
             return semaphore
 
     async def run(self, func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-        if self._closed:
+        if self.is_closed():
             raise RuntimeError("blocking pool is shut down")
         loop = asyncio.get_running_loop()
         semaphore = self._semaphore_for(loop)
         await semaphore.acquire()
         ctx = contextvars.copy_context()
         try:
-            future = self._executor.submit(ctx.run, func, *args, **kwargs)
+            with self._guard:
+                if self._closed:
+                    raise RuntimeError("blocking pool is shut down")
+                future = self._executor.submit(ctx.run, func, *args, **kwargs)
+                self._active.add(future)
         except Exception:
             semaphore.release()
             raise
 
         def _release(_done: concurrent.futures.Future) -> None:
+            with self._guard:
+                self._active.discard(_done)
             try:
                 loop.call_soon_threadsafe(semaphore.release)
             except RuntimeError:
@@ -76,13 +94,29 @@ class BlockingPool:
         future.add_done_callback(_release)
         return await asyncio.wrap_future(future, loop=loop)
 
+    def wait_idle(self, timeout: float | None = None) -> bool:
+        """等待已提交任务结束；超时返回 False，未运行完的任务仍会继续执行。"""
+        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        while True:
+            with self._guard:
+                pending = [future for future in self._active if not future.done()]
+            if not pending:
+                return True
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+            _, not_done = concurrent.futures.wait(pending, timeout=remaining)
+            if not_done:
+                return False
+
     def shutdown(self, wait: bool = False) -> None:
-        self._closed = True
-        self._executor.shutdown(wait=wait, cancel_futures=True)
+        with self._guard:
+            self._closed = True
+            executor = self._executor
+        executor.shutdown(wait=wait, cancel_futures=True)
 
 
 _default_pool = BlockingPool(V3_WORKERS, thread_name_prefix="captcha-v3-blocking")
 _v4_pool = BlockingPool(V4_MAX_CONCURRENCY, thread_name_prefix="captcha-v4-blocking")
+_pools_lock = threading.Lock()
 
 
 async def run_blocking(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
@@ -95,7 +129,40 @@ async def run_v4_blocking(func: Callable[..., T], *args: Any, **kwargs: Any) -> 
     return await _v4_pool.run(func, *args, **kwargs)
 
 
-def shutdown_pools(wait: bool = False) -> None:
-    """关闭 v3/v4 阻塞任务池；应用退出时调用。"""
-    _default_pool.shutdown(wait=wait)
-    _v4_pool.shutdown(wait=wait)
+def reset_pools() -> None:
+    """若阻塞任务池已关闭则重建，供同一进程重新进入 lifespan 时恢复使用。"""
+    global _default_pool, _v4_pool
+    with _pools_lock:
+        if getattr(_default_pool, "is_closed", lambda: False)():
+            _default_pool = BlockingPool(V3_WORKERS, thread_name_prefix="captcha-v3-blocking")
+        if getattr(_v4_pool, "is_closed", lambda: False)():
+            _v4_pool = BlockingPool(V4_MAX_CONCURRENCY, thread_name_prefix="captcha-v4-blocking")
+
+
+def shutdown_pools(wait: bool = False, timeout: float | None = None) -> None:
+    """关闭 v3/v4 阻塞任务池；timeout 给定时在期限内等待运行中的任务结束。"""
+    pools = (("v3", _default_pool), ("v4", _v4_pool))
+    for name, pool in pools:
+        try:
+            pool.shutdown(wait=wait)
+        except Exception:
+            log.exception("关闭 %s 阻塞任务池失败", name)
+    if wait or timeout is None:
+        return
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    for name, pool in pools:
+        waiter = getattr(pool, "wait_idle", None)
+        if not callable(waiter):
+            continue
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            drained = bool(waiter(remaining))
+        except Exception:
+            log.exception("等待 %s 阻塞任务池结束失败", name)
+            continue
+        if not drained:
+            try:
+                active = int(pool.active_count())
+            except Exception:
+                active = -1
+            log.warning("关闭 %s 阻塞任务池超时，仍有 %s 个任务运行中", name, active)

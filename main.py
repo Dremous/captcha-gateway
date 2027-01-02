@@ -36,7 +36,7 @@ import runtime_settings
 runtime_settings.apply_startup_overrides()
 
 from admin import router as admin_router  # noqa: E402
-from blocking import run_blocking, run_v4_blocking, shutdown_pools  # noqa: E402
+from blocking import run_blocking, run_v4_blocking, shutdown_pools, reset_pools  # noqa: E402
 from public import router as public_router  # noqa: E402
 from landing import render_landing  # noqa: E402
 from errors import SolveFailure  # noqa: E402
@@ -111,7 +111,7 @@ _install_access_200_filter()
 def _shutdown_runtime_resources() -> None:
     """关闭进程内资源并刷新请求日志；应用退出时在独立线程中调用。"""
     try:
-        shutdown_pools(wait=False)
+        shutdown_pools(wait=False, timeout=3.0)
     except Exception:
         log.exception("关闭阻塞任务池失败")
     try:
@@ -148,6 +148,8 @@ async def _cleanup_runtime_resources() -> None:
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    # 同一进程重新进入 lifespan 时恢复已关闭的阻塞任务池。
+    reset_pools()
     # uvicorn 可能在导入应用后重新应用 logging 配置，启动时再挂一次过滤。
     _install_access_200_filter()
     try:
