@@ -1865,6 +1865,7 @@ async def test_lifespan_cleanup():
         async with m._lifespan(m.app):
             task = asyncio.create_task(pending_task())
             m._track_background_task(task)
+            await asyncio.sleep(0)
         check(
             "lifespan 退出时取消后台求解任务并清理线程池、浏览器与日志",
             cancelled.is_set()
