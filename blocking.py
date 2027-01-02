@@ -38,6 +38,7 @@ class BlockingPool:
         thread_name_prefix: str = "captcha-blocking",
     ):
         self.max_workers = max(1, int(max_workers))
+        self._thread_name_prefix = thread_name_prefix
         self._executor = concurrent.futures.ThreadPoolExecutor(
             max_workers=self.max_workers,
             thread_name_prefix=thread_name_prefix,
@@ -107,6 +108,18 @@ class BlockingPool:
             if not_done:
                 return False
 
+    def reopen(self) -> bool:
+        """为已关闭的池创建新执行器；保留旧活动任务与信号量配额。"""
+        with self._guard:
+            if not self._closed:
+                return False
+            self._executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=self.max_workers,
+                thread_name_prefix=self._thread_name_prefix,
+            )
+            self._closed = False
+        return True
+
     def shutdown(self, wait: bool = False) -> None:
         with self._guard:
             self._closed = True
@@ -130,13 +143,22 @@ async def run_v4_blocking(func: Callable[..., T], *args: Any, **kwargs: Any) -> 
 
 
 def reset_pools() -> None:
-    """若阻塞任务池已关闭则重建，供同一进程重新进入 lifespan 时恢复使用。"""
-    global _default_pool, _v4_pool
+    """重新打开已关闭的阻塞任务池；旧活动任务继续被跟踪。"""
     with _pools_lock:
-        if getattr(_default_pool, "is_closed", lambda: False)():
-            _default_pool = BlockingPool(V3_WORKERS, thread_name_prefix="captcha-v3-blocking")
-        if getattr(_v4_pool, "is_closed", lambda: False)():
-            _v4_pool = BlockingPool(V4_MAX_CONCURRENCY, thread_name_prefix="captcha-v4-blocking")
+        for name, pool in (("v3", _default_pool), ("v4", _v4_pool)):
+            is_closed = getattr(pool, "is_closed", None)
+            reopen = getattr(pool, "reopen", None)
+            if not callable(is_closed) or not is_closed() or not callable(reopen):
+                continue
+            active_getter = getattr(pool, "active_count", None)
+            try:
+                active = int(active_getter()) if callable(active_getter) else 0
+            except Exception:
+                active = 0
+            if reopen() and active:
+                log.warning(
+                    "重新打开 %s 阻塞任务池时仍有 %d 个旧任务运行中", name, active
+                )
 
 
 def shutdown_pools(wait: bool = False, timeout: float | None = None) -> None:

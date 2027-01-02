@@ -1883,8 +1883,6 @@ async def test_blocking_pool_reset_after_shutdown():
     orig_v4_pool = blocking._v4_pool
     temp_default = blocking.BlockingPool(1, thread_name_prefix="test-reset-v3")
     temp_v4 = blocking.BlockingPool(1, thread_name_prefix="test-reset-v4")
-    new_default = None
-    new_v4 = None
     blocking._default_pool = temp_default
     blocking._v4_pool = temp_v4
     try:
@@ -1896,32 +1894,89 @@ async def test_blocking_pool_reset_after_shutdown():
         except RuntimeError:
             rejected = True
         blocking.reset_pools()
-        new_default = blocking._default_pool
-        new_v4 = blocking._v4_pool
+        reopened_same = (
+            blocking._default_pool is temp_default
+            and blocking._v4_pool is temp_v4
+            and not temp_default.is_closed()
+            and not temp_v4.is_closed()
+        )
         first = await blocking.run_blocking(lambda: 7)
         second = await blocking.run_v4_blocking(lambda: 8)
-        blocking.reset_pools()
         check(
-            "阻塞任务池关闭后可通过 reset_pools 重建并恢复任务",
-            closed_before
-            and rejected
-            and new_default is not temp_default
-            and new_v4 is not temp_v4
-            and first == 7
-            and second == 8
-            and blocking._default_pool is new_default
-            and blocking._v4_pool is new_v4,
-            f"closed={closed_before} rejected={rejected} first={first} second={second}",
+            "阻塞任务池关闭后可通过 reset_pools 原地重开并恢复任务",
+            closed_before and rejected and reopened_same and first == 7 and second == 8,
+            f"closed={closed_before} rejected={rejected} "
+            f"same={reopened_same} first={first} second={second}",
         )
     finally:
-        for pool in (temp_default, temp_v4, new_default, new_v4):
-            if pool is not None:
-                try:
-                    pool.shutdown(wait=True)
-                except Exception:
-                    pass
+        for pool in (temp_default, temp_v4):
+            try:
+                pool.shutdown(wait=True)
+            except Exception:
+                pass
         blocking._default_pool = orig_default_pool
         blocking._v4_pool = orig_v4_pool
+
+
+async def test_blocking_pool_reopen_tracks_active_task():
+    pool = blocking.BlockingPool(1, thread_name_prefix="test-reopen-active")
+    started = threading.Event()
+    release = threading.Event()
+    new_started = threading.Event()
+    new_runner = None
+
+    def slow():
+        started.set()
+        release.wait(2.0)
+        return "done"
+
+    def quick():
+        new_started.set()
+        return "new"
+
+    runner = asyncio.create_task(pool.run(slow))
+    try:
+        for _ in range(100):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        runner.cancel()
+        try:
+            await runner
+        except asyncio.CancelledError:
+            pass
+        pool.shutdown(wait=False)
+        reopened = pool.reopen()
+        active_after_reopen = pool.active_count()
+        drained_early = pool.wait_idle(0.05)
+        new_runner = asyncio.create_task(pool.run(quick))
+        await asyncio.sleep(0.05)
+        new_blocked = not new_started.is_set()
+        release.set()
+        drained_late = pool.wait_idle(1.0)
+        new_result = await asyncio.wait_for(new_runner, timeout=1.0)
+        check(
+            "reopen 后旧活动任务仍计入 active_count 并受同一信号量约束",
+            reopened is True
+            and active_after_reopen == 1
+            and drained_early is False
+            and new_blocked is True
+            and drained_late is True
+            and new_result == "new",
+            f"reopened={reopened} active={active_after_reopen} "
+            f"early={drained_early} blocked={new_blocked} "
+            f"late={drained_late} new={new_result}",
+        )
+    finally:
+        release.set()
+        for task in (runner, new_runner):
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        pool.shutdown(wait=True)
 
 
 async def test_blocking_pool_shutdown_timeout_and_wait_idle():
@@ -2461,6 +2516,7 @@ async def run():
     test_log_queue_full_drops()
     test_restart_flushes_logs_and_shutdown_cleanup()
     await test_blocking_pool_reset_after_shutdown()
+    await test_blocking_pool_reopen_tracks_active_task()
     await test_blocking_pool_shutdown_timeout_and_wait_idle()
     await test_lifespan_cleanup()
     await test_blocking_pool()

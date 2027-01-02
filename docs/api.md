@@ -63,11 +63,11 @@ X-API-Key: <你的Key>
   | 字段 | 说明 |
   | --- | --- |
   | `error_stage` | `load` 取图/初始化、`recognize` 本地识别、`verify` 向极验提交校验、`timeout` 总超时、`unsupported` 不支持的题型、`unknown` 未知 |
-  | `captcha_type` | 实际识别题型：V3 如 `success`、`slide`、`click`、`nine`、`space`；V4 通常为 `v4`，超时等已探测场景可能返回上游题型（如 `canvas`、`svg_icon` 等） |
+  | `captcha_type` | 实际识别题型：V3 如 `success`、`slide`、`click`、`nine`、`space`；V4 失败响应保持通用 `v4`，超时响应返回已探测的上游题型，打码记录保存上游实际题型（如 `canvas`、`svg_icon` 等） |
   | `challenge_expired` | 本次失败是否可能已消耗 challenge，`true` 时客户端必须重新获取验证码 |
   | `solver` | 本次使用的求解器：`playwright`（v3）、`wulu`（v4）、`none`（不支持的题型）或 `mock`（模拟模式） |
 
-  这些字段同时写入打码记录，可在管理后台「打码记录」中查看。
+  这些字段同时写入打码记录；其中 V4 失败时打码记录的 `captcha_type` 为上游实际题型，响应仍返回通用 `v4` 以兼容既有客户端，V4 超时响应与记录一致。可在管理后台「打码记录」中查看。
 - 同一来源 IP 在时间窗内连续提交无效 API Key 超过阈值后，接口返回 `429 / 42901` 和 `Retry-After`；被前置限流的请求不再写入错误日志
 - 管理后台登录接口连续输错密码超过阈值后返回 `429` 和 `Retry-After`，按 IP 独立计数，登录成功后清空失败计数
 - 管理后台与 `/api/public/keys` 等 JSON 接口请求体上限为 64 KB，超限返回 HTTP 413 `{"ok": false, "error": "请求体过大"}`；`/solve` 使用 GET 查询参数，不读取请求体
