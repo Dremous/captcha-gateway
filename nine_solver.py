@@ -292,6 +292,14 @@ def _labels_file_ready(labels_path: str | Path | None = None) -> bool:
         return False
 
 
+MODEL_ID_FILENAME = ".nine-model-id"
+
+
+def model_id_for(model_name: str) -> str:
+    spec = MODEL_SPECS[model_name]
+    return f"{model_name}|{spec.get('revision', '')}"
+
+
 def solver_ready(
     model_dir: str | Path,
     *,
@@ -324,14 +332,6 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-MODEL_ID_FILENAME = ".nine-model-id"
-
-
-def model_id_for(model_name: str) -> str:
-    spec = MODEL_SPECS[model_name]
-    return f"{model_name}|{spec.get('revision', '')}"
 
 
 def write_model_id(model_name: str, model_dir: str | Path) -> Path:

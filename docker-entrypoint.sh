@@ -21,9 +21,16 @@ if [ "$TARGET_DIR" != "$SEED_DIR" ] && [ -f "$SEED_DIR/vision_model.onnx" ]; the
     fi
 fi
 
+copy_seed_contents() {
+    for src in "$SEED_DIR"/* "$SEED_DIR"/.[!.]* "$SEED_DIR"/..?*; do
+        [ -e "$src" ] || continue
+        cp -a "$src" "$TARGET_DIR"/ || return 1
+    done
+}
+
 if [ "$needs_seed" -eq 1 ]; then
     echo "nine model: initializing $TARGET_DIR from baked seed $SEED_DIR" >&2
-    if mkdir -p "$TARGET_DIR" && cp -a "$SEED_DIR"/. "$TARGET_DIR"/; then
+    if mkdir -p "$TARGET_DIR" && copy_seed_contents; then
         echo "nine model: seeded $TARGET_DIR" >&2
     else
         echo "nine model: warning: failed to seed $TARGET_DIR; nine solver may fall back" >&2

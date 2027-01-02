@@ -223,6 +223,7 @@ jobs:
           set -e
           IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
           rm -rf /tmp/nine-model-ci && mkdir -p /tmp/nine-model-ci
+          dir_meta=$(stat -c '%u:%g %a' /tmp/nine-model-ci)
           printf 'stale-clip-model' > /tmp/nine-model-ci/vision_model.onnx
           : > /tmp/nine-model-ci/text_embeds_eb51c4f64efe.npz
           docker rm -f captcha-nine-ci || true
@@ -241,6 +242,7 @@ jobs:
           done
           test "$(cat /tmp/nine-model-ci/.nine-model-id)" = "mobileclip-s0|757d59c9c6870a76a4b0306f05f5061bca15c39f"
           test "$(stat -c%s /tmp/nine-model-ci/vision_model.onnx)" = "45543630"
+          test "$(stat -c '%u:%g %a' /tmp/nine-model-ci)" = "$dir_meta"
           docker rm -f captcha-nine-ci
           docker run -d --name captcha-nine-ci -p 8001:8000 -e MOCK_MODE=1 \
             -e NINE_MODEL_DIR=/app/nine-model \
@@ -256,9 +258,8 @@ jobs:
             exit 1
           fi
           docker rm -f captcha-nine-ci
-          docker run --rm --entrypoint sh \
-            -v /tmp/nine-model-ci:/app/nine-model "$IMAGE" \
-            -c 'echo "clip-vit-base-patch32|6b7c523703ae26e39be4b03774966f8571c7f523" > /app/nine-model/.nine-model-id'
+          rm -f /tmp/nine-model-ci/.nine-model-id
+          printf 'clip-vit-base-patch32|6b7c523703ae26e39be4b03774966f8571c7f523\n' > /tmp/nine-model-ci/.nine-model-id
           docker run -d --name captcha-nine-ci -p 8001:8000 -e MOCK_MODE=1 \
             -e NINE_MODEL_DIR=/app/nine-model \
             -v /tmp/nine-model-ci:/app/nine-model "$IMAGE"
