@@ -542,7 +542,7 @@ def test_env_startup_safety_and_nine_runtime_kwargs():
             "    'thread_fallback': nine_solver.parse_ort_threads('abc'),\n"
             "    'thread_zero': nine_solver.parse_ort_threads('0'),\n"
             "    'thread_valid': nine_solver.parse_ort_threads('3'),\n"
-            "}))\n"
+            "}, default=str))\n"
         )
         p = subprocess.run(
             [sys.executable, "-c", code],
