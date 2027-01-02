@@ -256,8 +256,9 @@ jobs:
             exit 1
           fi
           docker rm -f captcha-nine-ci
-          rm -f /tmp/nine-model-ci/.nine-model-id
-          printf 'clip-vit-base-patch32|6b7c523703ae26e39be4b03774966f8571c7f523\n' > /tmp/nine-model-ci/.nine-model-id
+          docker run --rm --entrypoint sh \
+            -v /tmp/nine-model-ci:/app/nine-model "$IMAGE" \
+            -c 'echo "clip-vit-base-patch32|6b7c523703ae26e39be4b03774966f8571c7f523" > /app/nine-model/.nine-model-id'
           docker run -d --name captcha-nine-ci -p 8001:8000 -e MOCK_MODE=1 \
             -e NINE_MODEL_DIR=/app/nine-model \
             -v /tmp/nine-model-ci:/app/nine-model "$IMAGE"
