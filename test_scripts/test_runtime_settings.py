@@ -450,9 +450,140 @@ def test_startup_invalid_overrides_and_concurrent_updates():
             )
 
 
+def test_env_startup_safety_and_nine_runtime_kwargs():
+    for raw, expected in (
+        (None, 1),
+        ("", 1),
+        ("abc", 1),
+        ("0", 1),
+        ("1001", 1),
+        ("7", 7),
+        (" 3 ", 3),
+    ):
+        check(
+            f"自助申请限额解析 {raw!r} -> {expected}",
+            public.parse_self_service_ip_daily_limit(raw) == expected,
+            repr(raw),
+        )
+
+    for raw_value in ("", "abc"):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["DATA_DIR"] = tmp
+            env["MOCK_MODE"] = "1"
+            env["API_KEY"] = ""
+            env["SELF_SERVICE_ENABLED"] = "0"
+            env["SELF_SERVICE_IP_DAILY_LIMIT"] = raw_value
+            code = (
+                "import json, main, public;"
+                "print(json.dumps({"
+                "'limit': public.SELF_SERVICE_IP_DAILY_LIMIT,"
+                "'enabled': public.SELF_SERVICE_ENABLED"
+                "}))"
+            )
+            p = subprocess.run(
+                [sys.executable, "-c", code],
+                cwd=str(_REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            data = (
+                json.loads(p.stdout.strip().splitlines()[-1])
+                if p.returncode == 0 and p.stdout.strip()
+                else {}
+            )
+            check(
+                f"自助申请限额环境变量 {raw_value!r} 不阻塞启动并回退默认值",
+                p.returncode == 0
+                and data == {"limit": 1, "enabled": False},
+                p.stderr or p.stdout,
+            )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        model_dir = Path(tmp) / "models"
+        model_dir.mkdir()
+        for name in ("vision_model.onnx", "text_model.onnx", "tokenizer.json"):
+            (model_dir / name).write_bytes(b"x")
+        env = os.environ.copy()
+        env.pop("NINE_SOLVER_ENABLED", None)
+        env.update(
+            DATA_DIR=tmp,
+            MOCK_MODE="1",
+            API_KEY="",
+            NINE_MODEL_DIR=str(model_dir),
+            NINE_SCORE_METHOD="invalid-method",
+            NINE_SCORE_TEMPERATURE="not-a-number",
+            NINE_SCORE_THRESHOLD="not-a-number",
+            NINE_SCORE_THRESHOLD_MODE="invalid-mode",
+            NINE_MAX_MATCHES="not-a-number",
+            NINE_ORT_THREADS="not-a-number",
+        )
+        code = (
+            "import json, os\n"
+            "import main as m\n"
+            "import nine_solver\n"
+            "captured = {}\n"
+            "class FakeNineSolver:\n"
+            "    def __init__(self, **kwargs):\n"
+            "        captured.update(kwargs)\n"
+            "m._NINE_SOLVER = None\n"
+            "orig_cls = nine_solver.NineSolver\n"
+            "nine_solver.NineSolver = FakeNineSolver\n"
+            "try:\n"
+            "    solver = m._get_nine_solver()\n"
+            "finally:\n"
+            "    nine_solver.NineSolver = orig_cls\n"
+            "print(json.dumps({\n"
+            "    'created': solver is not None,\n"
+            "    'captured': captured,\n"
+            "    'health_ready': m._nine_solver_ready(),\n"
+            "    'thread_fallback': nine_solver.parse_ort_threads('abc'),\n"
+            "    'thread_zero': nine_solver.parse_ort_threads('0'),\n"
+            "    'thread_valid': nine_solver.parse_ort_threads('3'),\n"
+            "}))\n"
+        )
+        p = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=str(_REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        data = (
+            json.loads(p.stdout.strip().splitlines()[-1])
+            if p.returncode == 0 and p.stdout.strip()
+            else {}
+        )
+        captured = data.get("captured") or {}
+        check(
+            "非法九宫格环境变量下使用 runtime_settings 校验后的默认参数初始化求解器",
+            p.returncode == 0
+            and data.get("created") is True
+            and captured.get("method") == "dot"
+            and captured.get("temperature") == 150.0
+            and captured.get("threshold") == 0.003
+            and captured.get("threshold_mode") == "absolute"
+            and captured.get("max_matches") == 5
+            and captured.get("ort_threads") == 2
+            and data.get("health_ready") is True,
+            p.stderr or p.stdout,
+        )
+        check(
+            "ONNX 线程数解析对非法值与合法值处理正确",
+            data.get("thread_fallback") == 2
+            and data.get("thread_zero") == 2
+            and data.get("thread_valid") == 3,
+            str(data),
+        )
+
+
 def main_entry():
     asyncio.run(run())
     test_startup_invalid_overrides_and_concurrent_updates()
+    test_env_startup_safety_and_nine_runtime_kwargs()
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")
     if FAIL:
         raise SystemExit(1)

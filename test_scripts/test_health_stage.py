@@ -473,6 +473,31 @@ async def test_health_nine_requires_all_model_files():
                 "模型目录不存在时 readiness 检查返回 false",
                 nine_solver.model_files_ready(str(Path(tmp) / "missing")) is False,
             )
+            check(
+                "模型文件完整且依赖可用时 solver_ready 返回 true",
+                nine_solver.solver_ready(tmp) is True,
+            )
+            check(
+                "标签词表缺失时 solver_ready 返回 false",
+                nine_solver.solver_ready(
+                    tmp, labels_path=Path(tmp) / "missing_labels.txt"
+                )
+                is False,
+            )
+            orig_find_spec = nine_solver.importlib.util.find_spec
+            try:
+                def fake_find_spec(name):
+                    if name == "onnxruntime":
+                        return None
+                    return orig_find_spec(name)
+
+                nine_solver.importlib.util.find_spec = fake_find_spec
+                check(
+                    "缺少 onnxruntime 依赖时 solver_ready 返回 false",
+                    nine_solver.solver_ready(tmp) is False,
+                )
+            finally:
+                nine_solver.importlib.util.find_spec = orig_find_spec
     finally:
         m.MOCK_MODE = orig_mock
         m.NINE_SOLVER_ENABLED = orig_enabled

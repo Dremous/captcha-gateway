@@ -68,7 +68,7 @@
 | `NINE_SCORE_THRESHOLD_MODE` | `absolute` | 选格阈值模式：`absolute`（绝对分数，默认校准值）或 `relative_max`（最高分相对比例） |
 | `NINE_SCORE_THRESHOLD` | `0.003` | 阈值（`0–1`）；`absolute` 下为绝对分数，`relative_max` 下为最高分比例 |
 | `NINE_MAX_MATCHES` | `5` | 单张九宫格最多点击格数（兼容最多 5 个正确答案）；阈值筛不出时至少点最高分 1 格 |
-| `NINE_ORT_THREADS` | `2` | ONNX Runtime 推理线程数 |
+| `NINE_ORT_THREADS` | `2` | ONNX Runtime 推理线程数（`1–256`） |
 
 </details>
 

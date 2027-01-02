@@ -93,3 +93,9 @@ async def run_blocking(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
 async def run_v4_blocking(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """在独立的有界 v4 阻塞任务池中执行同步函数。"""
     return await _v4_pool.run(func, *args, **kwargs)
+
+
+def shutdown_pools(wait: bool = False) -> None:
+    """关闭 v3/v4 阻塞任务池；应用退出时调用。"""
+    _default_pool.shutdown(wait=wait)
+    _v4_pool.shutdown(wait=wait)

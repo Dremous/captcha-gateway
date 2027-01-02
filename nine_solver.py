@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import logging
 import math
@@ -238,6 +239,30 @@ def model_files_ready(model_dir: str | Path) -> bool:
     return True
 
 
+def _labels_file_ready(labels_path: str | Path | None = None) -> bool:
+    path = Path(labels_path) if labels_path else Path(__file__).with_name("labels.txt")
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def solver_ready(
+    model_dir: str | Path,
+    *,
+    labels_path: str | Path | None = None,
+) -> bool:
+    """检查九宫格求解器轻量就绪条件：模型文件、标签词表与 ONNX Runtime。"""
+    if not model_files_ready(model_dir):
+        return False
+    if not _labels_file_ready(labels_path):
+        return False
+    try:
+        return importlib.util.find_spec("onnxruntime") is not None
+    except Exception:
+        return False
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -281,10 +306,30 @@ def _softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
     return e / np.sum(e, axis=axis, keepdims=True)
 
 
+def parse_ort_threads(raw: str | int | None = None) -> int:
+    """解析 ONNX Runtime 线程数；缺省或非法值回退默认值 2。"""
+    if raw is None:
+        raw = os.getenv("NINE_ORT_THREADS", "2")
+    try:
+        if isinstance(raw, bool):
+            raise ValueError
+        value = int(str(raw).strip())
+    except (TypeError, ValueError, OverflowError):
+        return 2
+    return value if 1 <= value <= 256 else 2
+
+
 class ClipBackbone:
     """CLIP 量化 ONNX 模型（vision + text），CPU 推理。"""
 
-    def __init__(self, model_name: str, model_dir: str | Path, *, auto_download: bool = False):
+    def __init__(
+        self,
+        model_name: str,
+        model_dir: str | Path,
+        *,
+        auto_download: bool = False,
+        ort_threads: int | None = None,
+    ):
         spec = MODEL_SPECS[model_name]
         self.spec = spec
         self.model_name = model_name
@@ -298,7 +343,7 @@ class ClipBackbone:
         import onnxruntime as ort
 
         self._ort = ort
-        self._ort_threads = int(os.getenv("NINE_ORT_THREADS", "2"))
+        self._ort_threads = parse_ort_threads(ort_threads)
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = self._ort_threads
         opts.inter_op_num_threads = 1
@@ -488,6 +533,7 @@ class NineSolver:
         threshold: float | None = None,
         threshold_mode: str | None = None,
         max_matches: int | None = None,
+        ort_threads: int | None = None,
     ):
         self.model_name = model_name or "clip-vit-base-patch32"
         if self.model_name not in MODEL_SPECS:
@@ -499,7 +545,12 @@ class NineSolver:
         if model_dir is None:
             model_dir = os.getenv("NINE_MODEL_DIR") or f"/app/models/{self.model_name}"
         self.model_dir = Path(model_dir)
-        self.backbone = ClipBackbone(self.model_name, self.model_dir, auto_download=auto_download)
+        self.backbone = ClipBackbone(
+            self.model_name,
+            self.model_dir,
+            auto_download=auto_download,
+            ort_threads=ort_threads,
+        )
         self.labels = self._load_labels(labels_path)
         self.method = method or os.getenv("NINE_SCORE_METHOD", spec["default_method"])
         if self.method not in ("hist", "dot", "direct"):

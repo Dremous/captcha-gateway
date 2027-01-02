@@ -36,7 +36,7 @@ import runtime_settings
 runtime_settings.apply_startup_overrides()
 
 from admin import router as admin_router  # noqa: E402
-from blocking import run_blocking, run_v4_blocking  # noqa: E402
+from blocking import run_blocking, run_v4_blocking, shutdown_pools  # noqa: E402
 from public import router as public_router  # noqa: E402
 from landing import render_landing  # noqa: E402
 from errors import SolveFailure  # noqa: E402
@@ -108,11 +108,52 @@ def _install_access_200_filter() -> None:
 _install_access_200_filter()
 
 
+def _shutdown_runtime_resources() -> None:
+    """关闭进程内资源并刷新请求日志；应用退出时在独立线程中调用。"""
+    try:
+        shutdown_pools(wait=False)
+    except Exception:
+        log.exception("关闭阻塞任务池失败")
+    try:
+        slide_browser = sys.modules.get("slide_browser")
+        if slide_browser is not None and hasattr(slide_browser, "shutdown_browser_worker"):
+            slide_browser.shutdown_browser_worker(wait=True, timeout=3.0)
+    except Exception:
+        log.exception("关闭浏览器 worker 失败")
+    try:
+        storage.shutdown(timeout=3.0)
+    except Exception:
+        log.exception("关闭日志写入线程失败")
+
+
+async def _cleanup_runtime_resources() -> None:
+    tasks = [task for task in list(_background_solve_tasks) if not task.done()]
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*tasks, return_exceptions=True),
+                timeout=3.0,
+            )
+        except asyncio.TimeoutError:
+            log.warning("等待后台求解任务取消超时，继续关闭服务")
+        except Exception:
+            log.exception("取消后台求解任务失败")
+    try:
+        await asyncio.to_thread(_shutdown_runtime_resources)
+    except Exception:
+        log.exception("关闭运行时资源失败")
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     # uvicorn 可能在导入应用后重新应用 logging 配置，启动时再挂一次过滤。
     _install_access_200_filter()
-    yield
+    try:
+        yield
+    finally:
+        await _cleanup_runtime_resources()
 
 
 app = FastAPI(title="captcha-gateway", lifespan=_lifespan)
@@ -415,7 +456,16 @@ def _get_nine_solver():
         try:
             from nine_solver import NineSolver
 
-            _NINE_SOLVER = NineSolver(model_name=NINE_MODEL_NAME, model_dir=model_dir)
+            _NINE_SOLVER = NineSolver(
+                model_name=NINE_MODEL_NAME,
+                model_dir=model_dir,
+                method=runtime_settings.get_str("NINE_SCORE_METHOD"),
+                temperature=runtime_settings.get_float("NINE_SCORE_TEMPERATURE"),
+                threshold=runtime_settings.get_float("NINE_SCORE_THRESHOLD"),
+                threshold_mode=runtime_settings.get_str("NINE_SCORE_THRESHOLD_MODE"),
+                max_matches=runtime_settings.get_int("NINE_MAX_MATCHES"),
+                ort_threads=runtime_settings.get_int("NINE_ORT_THREADS"),
+            )
             log.info(
                 "九宫格求解器已加载 model=%s dir=%s", NINE_MODEL_NAME, model_dir
             )
@@ -1117,6 +1167,17 @@ def _module_available(name: str) -> bool:
         return False
 
 
+def _nine_solver_ready() -> bool:
+    if not NINE_SOLVER_ENABLED:
+        return False
+    try:
+        from nine_solver import solver_ready
+
+        return bool(solver_ready(NINE_MODEL_DIR))
+    except Exception:
+        return False
+
+
 @app.get("/health")
 async def health():
     database_ok = True
@@ -1133,14 +1194,7 @@ async def health():
         v4_available = True
     else:
         v3_client = _module_available("gtlv")
-        try:
-            from nine_solver import model_files_ready
-
-            v3_nine = bool(
-                NINE_SOLVER_ENABLED and model_files_ready(NINE_MODEL_DIR)
-            )
-        except Exception:
-            v3_nine = False
+        v3_nine = bool(await asyncio.to_thread(_nine_solver_ready))
         v4_available = _module_available("wulu_geetest_bypass")
 
     playwright_package = False
@@ -1426,22 +1480,31 @@ async def solve(request: Request):
             data = await asyncio.wait_for(task(), timeout=SOLVE_TIMEOUT)
     except asyncio.TimeoutError:
         log.error("[%s] 识别超时", rid)
-        meta = {
-            "error_stage": "timeout",
-            "captcha_type": "v4" if version == "4" else "v3",
-            "challenge_expired": False,
-            "solver": "wulu" if version == "4" else "playwright",
-        }
-        record_meta = request_record_meta or None
         if version == "4":
+            resolved_type = request_record_meta.get("captcha_type") or "v4"
+            resolved_solver = request_record_meta.get("solver") or "wulu"
+            meta = {
+                "error_stage": "timeout",
+                "captcha_type": resolved_type,
+                "challenge_expired": False,
+                "solver": resolved_solver,
+            }
             record_meta = {
                 "error_stage": "timeout",
-                "captcha_type": request_record_meta.get("captcha_type") or "v4",
+                "captcha_type": resolved_type,
                 "challenge_expired": bool(
                     request_record_meta.get("challenge_expired", False)
                 ),
-                "solver": request_record_meta.get("solver") or "wulu",
+                "solver": resolved_solver,
             }
+        else:
+            meta = {
+                "error_stage": "timeout",
+                "captcha_type": "v3",
+                "challenge_expired": False,
+                "solver": "playwright",
+            }
+            record_meta = request_record_meta or None
         return finish(
             50001,
             "solve timeout",

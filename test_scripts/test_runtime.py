@@ -41,6 +41,7 @@ os.environ.update(
 import httpx  # noqa: E402
 import access  # noqa: E402
 import admin  # noqa: E402
+import blocking  # noqa: E402
 import nine_solver as gs  # noqa: E402
 import main as m  # noqa: E402
 import slide_browser  # noqa: E402
@@ -1776,6 +1777,115 @@ async def test_v4_failure_record_meta():
         storage.record_request = orig_record
 
 
+def test_restart_flushes_logs_and_shutdown_cleanup():
+    orig_exec = admin.os.execve
+    orig_flush = storage.flush_pending
+    orig_sb_shutdown = slide_browser.shutdown_browser_worker
+    orig_flag = admin._restart_scheduled
+    events = []
+
+    def fake_sb_shutdown(*, wait=True, timeout=5.0):
+        events.append(("browser", wait, timeout))
+
+    def fake_flush(timeout=10.0):
+        events.append(("flush", timeout))
+
+    def fake_exec(path, command, env):
+        events.append(("exec", path))
+        raise OSError("stop before exec")
+
+    admin.os.execve = fake_exec
+    storage.flush_pending = fake_flush
+    slide_browser.shutdown_browser_worker = fake_sb_shutdown
+    admin._restart_scheduled = True
+    try:
+        admin._perform_restart()
+        check(
+            "重启前关闭浏览器、刷新请求日志并按顺序执行 execve",
+            events == [("browser", True, 3.0), ("flush", 3.0), ("exec", sys.executable)]
+            and admin._restart_scheduled is False,
+            str(events),
+        )
+    finally:
+        admin.os.execve = orig_exec
+        storage.flush_pending = orig_flush
+        slide_browser.shutdown_browser_worker = orig_sb_shutdown
+        admin._restart_scheduled = orig_flag
+
+    orig_default_pool = blocking._default_pool
+    orig_v4_pool = blocking._v4_pool
+
+    class FakePool:
+        def __init__(self):
+            self.wait_calls = []
+
+        def shutdown(self, wait=False):
+            self.wait_calls.append(wait)
+
+    fake_default = FakePool()
+    fake_v4 = FakePool()
+    blocking._default_pool = fake_default
+    blocking._v4_pool = fake_v4
+    try:
+        blocking.shutdown_pools(wait=False)
+        check(
+            "shutdown_pools 同时关闭 v3 与 v4 阻塞任务池",
+            fake_default.wait_calls == [False] and fake_v4.wait_calls == [False],
+            f"v3={fake_default.wait_calls} v4={fake_v4.wait_calls}",
+        )
+    finally:
+        blocking._default_pool = orig_default_pool
+        blocking._v4_pool = orig_v4_pool
+
+
+async def test_lifespan_cleanup():
+    orig_shutdown_pools = m.shutdown_pools
+    orig_storage_shutdown = storage.shutdown
+    orig_sb_shutdown = slide_browser.shutdown_browser_worker
+    events = []
+    cancelled = asyncio.Event()
+
+    async def pending_task():
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    def fake_storage_shutdown(timeout=5.0):
+        events.append(("storage", timeout))
+
+    def fake_sb_shutdown(*, wait=True, timeout=5.0):
+        events.append(("browser", wait, timeout))
+
+    m.shutdown_pools = lambda wait=False: events.append(("pools", wait))
+    storage.shutdown = fake_storage_shutdown
+    slide_browser.shutdown_browser_worker = fake_sb_shutdown
+    try:
+        async with m._lifespan(m.app):
+            task = asyncio.create_task(pending_task())
+            m._track_background_task(task)
+        check(
+            "lifespan 退出时取消后台求解任务并清理线程池、浏览器与日志",
+            cancelled.is_set()
+            and task.done()
+            and task not in m._background_solve_tasks
+            and events == [("pools", False), ("browser", True, 3.0), ("storage", 3.0)],
+            f"cancelled={cancelled.is_set()} events={events}",
+        )
+    finally:
+        if "task" in locals() and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        m._background_solve_tasks.discard(locals().get("task"))
+        m.shutdown_pools = orig_shutdown_pools
+        storage.shutdown = orig_storage_shutdown
+        slide_browser.shutdown_browser_worker = orig_sb_shutdown
+
+
 async def test_v4_timeout_record_meta():
     headers = {"X-API-Key": "runtime-test-key"}
     orig_v4, orig_mock = m.solve_v4, m.MOCK_MODE
@@ -1789,10 +1899,13 @@ async def test_v4_timeout_record_meta():
         recorded.append(kwargs)
 
     async def slow_v4(captcha_id, risk_type, user_info, rid="", meta_out=None):
+        detected_type = "canvas"
+        if risk_type:
+            detected_type = risk_type.split("|", 1)[0].strip().lower() or "canvas"
         if meta_out is not None:
             meta_out.update(
                 {
-                    "captcha_type": "canvas",
+                    "captcha_type": detected_type,
                     "solver": "wulu",
                     "error_stage": None,
                     "challenge_expired": False,
@@ -1836,10 +1949,11 @@ async def test_v4_timeout_record_meta():
                 str(rec),
             )
             check(
-                "V4 超时响应仍保持通用 v4 字段兼容",
+                "V4 超时响应与落库记录使用已探测的实际题型",
                 r.status_code == 504
                 and j.get("code") == 50001
-                and j.get("captcha_type") == "v4"
+                and j.get("captcha_type") == "canvas"
+                and j.get("solver") == "wulu"
                 and j.get("error_stage") == "timeout",
                 r.text,
             )
@@ -1868,6 +1982,35 @@ async def test_v4_timeout_record_meta():
                 r3.status_code == 200 and r3.json().get("code") == 0,
                 r3.text,
             )
+
+            slow_mode["enabled"] = True
+            r4 = await caller.get(
+                "/solve",
+                params={
+                    "version": "4",
+                    "captcha_id": "cid-explicit",
+                    "risk_type": "svg_icon|1700000000|nonce|sig",
+                },
+                headers=headers,
+            )
+            j4 = r4.json()
+            rec4 = next(
+                (x for x in recorded if x.get("request_id") == j4.get("request_id")),
+                None,
+            )
+            check(
+                "V4 显式 risk_type 超时响应与记录保留基础题型",
+                r4.status_code == 504
+                and j4.get("captcha_type") == "svg_icon"
+                and j4.get("solver") == "wulu"
+                and j4.get("error_stage") == "timeout"
+                and rec4 is not None
+                and rec4.get("captcha_type") == "svg_icon"
+                and rec4.get("solver") == "wulu"
+                and rec4.get("error_stage") == "timeout",
+                f"response={r4.text} record={rec4}",
+            )
+            await asyncio.sleep(0.55)
     finally:
         slow_mode["enabled"] = False
         m.solve_v4, m.MOCK_MODE = orig_v4, orig_mock
@@ -2173,6 +2316,8 @@ async def run():
     test_browser_worker_pool()
     test_async_logging()
     test_log_queue_full_drops()
+    test_restart_flushes_logs_and_shutdown_cleanup()
+    await test_lifespan_cleanup()
     await test_blocking_pool()
     await test_admin_db_offload()
     await test_api_integration()

@@ -22,7 +22,21 @@ SELF_SERVICE_ENABLED = os.getenv("SELF_SERVICE_ENABLED", "0").strip().lower() in
     "yes",
     "on",
 )
-SELF_SERVICE_IP_DAILY_LIMIT = max(1, int(os.getenv("SELF_SERVICE_IP_DAILY_LIMIT", "1")))
+
+
+def parse_self_service_ip_daily_limit(raw: str | None) -> int:
+    """解析自助申请单 IP 限额；空值、非法值或越界值回退默认值 1。"""
+    text = "" if raw is None else str(raw).strip()
+    try:
+        value = int(text)
+    except (TypeError, ValueError, OverflowError):
+        return 1
+    return value if 1 <= value <= 1000 else 1
+
+
+SELF_SERVICE_IP_DAILY_LIMIT = parse_self_service_ip_daily_limit(
+    os.getenv("SELF_SERVICE_IP_DAILY_LIMIT")
+)
 
 router = APIRouter(prefix="/api/public")
 

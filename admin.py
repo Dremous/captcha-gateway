@@ -336,6 +336,10 @@ def _perform_restart() -> None:
     command = _restart_command()
     log.info("服务即将重启: %s", " ".join(command))
     try:
+        storage.flush_pending(timeout=3.0)
+    except Exception:
+        log.exception("重启前刷新请求日志失败，继续重启服务")
+    try:
         os.execve(sys.executable, command, runtime_settings.restart_environment())
     except Exception:
         log.exception("服务原地重启失败")

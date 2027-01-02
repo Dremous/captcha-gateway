@@ -103,10 +103,14 @@ async def run():
 
     Geetest._get_jsonp = fake_type_jsonp
     try:
+        listener_types = []
         k3 = Kernel(captcha_id="cid-auto")
+        k3._v4_type_listener = listener_types.append
         await k3.load()
         check("load 记录上游实际 captcha_type", k3.last_captcha_type == "svg_icon",
               repr(k3.last_captcha_type))
+        check("load 同步通知自动判型监听器", listener_types == ["svg_icon"],
+              repr(listener_types))
         reload_failed = False
         try:
             await k3.load()
