@@ -54,6 +54,12 @@ docker run -d --name captcha-gateway --restart unless-stopped \
 - 管理后台：`http://<服务器IP>:8000/admin`
 - 打码接口：`http://<服务器IP>:8000/solve`
 
+### 从旧版本升级（CLIP → MobileCLIP-S0）
+
+- 未设置 `NINE_MODEL_DIR` 时无需额外操作，升级后会自动使用镜像内置的 `/app/models/mobileclip-s0`。
+- 自定义了 `NINE_MODEL_DIR` 时，入口脚本会比较目录中的 `.nine-model-id` 与镜像种子模型：目录为空、缺少标识或仍为旧 CLIP 模型时会自动从镜像重新复制 MobileCLIP-S0 模型文件；若挂载目录只读，请改用可写目录或手动指向已准备好的 MobileCLIP-S0 模型目录（可用 `python nine_solver.py --prepare --model mobileclip-s0 --model-dir <目录>` 准备）。
+- 如果曾在 WebUI 保存过九宫格配置，或通过环境变量显式设置了 `NINE_SCORE_METHOD`、`NINE_SCORE_TEMPERATURE`、`NINE_SCORE_THRESHOLD` 等旧参数，这些覆盖仍优先于新的默认值；请在 WebUI 重置对应设置或删除环境变量后重启，以使用 MobileCLIP-S0 的默认 `direct` / 温度 `10` / 阈值 `0.493094`。
+
 ### 部署约束
 
 当前版本仅支持**单进程单副本**运行：不要为 uvicorn 添加 `--workers`，也不要直接部署多个容器副本。管理后台会话、限流器、Key/设置缓存、九宫格/v4 单例和 Playwright 浏览器会话都保存在进程内，SQLite 也不适合多进程并发写入；多进程会导致登录随机失效、限流不共享、后台配置在其他进程不生效。

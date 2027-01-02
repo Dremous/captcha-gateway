@@ -70,6 +70,8 @@
 | `NINE_MAX_MATCHES` | `5` | 单张九宫格最多点击格数（兼容最多 5 个正确答案）；阈值筛不出时至少点最高分 1 格 |
 | `NINE_ORT_THREADS` | `2` | ONNX Runtime 推理线程数（`1–256`） |
 
+> 升级提示：通过 WebUI 或环境变量显式保存的九宫格配置优先于默认值；从旧 CLIP 版本升级时，请重置旧的打分参数（如 `dot` / 温度 `150` / 阈值 `0.003`）以启用 MobileCLIP-S0 默认配置。
+
 </details>
 
 <details>
@@ -118,7 +120,7 @@
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `NINE_MODEL_DIR` | `/app/models/mobileclip-s0` | 九宫格 ONNX 模型与文本向量缓存目录；默认使用镜像内置模型，无需挂载或设置。仅手动覆盖该变量时才需确保目录可用，入口脚本会从镜像内置目录复制初始模型 |
+| `NINE_MODEL_DIR` | `/app/models/mobileclip-s0` | 九宫格 ONNX 模型与文本向量缓存目录；默认使用镜像内置模型，无需挂载或设置。仅手动覆盖该变量时才需确保目录可用，入口脚本会按模型标识从镜像内置目录复制或更新初始模型 |
 | `WULU_CACHE_DIR` | `/app/model-cache` | `wulu-geetest-bypass` 系列模型缓存目录（v3 图标方向，v4 `phrase`/`word`/`icon` 等共用）；镜像已预置公开模型到 `/app/model-cache`，运行时无需联网下载，也无需挂载缓存目录。手动覆盖时请填容器内绝对路径并确保目录可用 |
 | `WULU_NINE_MODEL_PATH` | 空 | 第三方合法获取的 v4 `nine.onnx` 本地路径；设置后 `wulu-geetest-bypass-nine` 直接使用该文件，不再联网下载 |
 | `HF_TOKEN` | 空 | 可选 HuggingFace 只读 Token；用于下载上游受权限保护的 v4 模型文件（如 `nine.onnx`） |

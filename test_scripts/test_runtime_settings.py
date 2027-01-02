@@ -506,6 +506,10 @@ def test_env_startup_safety_and_nine_runtime_kwargs():
         model_dir.mkdir()
         for name in ("vision_model.onnx", "text_model.onnx", "tokenizer.json"):
             (model_dir / name).write_bytes(b"x")
+        (model_dir / ".nine-model-id").write_text(
+            "mobileclip-s0|757d59c9c6870a76a4b0306f05f5061bca15c39f\n",
+            encoding="utf-8",
+        )
         env = os.environ.copy()
         env.pop("NINE_SOLVER_ENABLED", None)
         env.update(

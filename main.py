@@ -1175,7 +1175,7 @@ def _nine_solver_ready() -> bool:
     try:
         from nine_solver import solver_ready
 
-        return bool(solver_ready(NINE_MODEL_DIR))
+        return bool(solver_ready(NINE_MODEL_DIR, model_name=NINE_MODEL_NAME))
     except Exception:
         return False
 

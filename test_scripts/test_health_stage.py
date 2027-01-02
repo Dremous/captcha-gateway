@@ -465,7 +465,16 @@ async def test_health_nine_requires_all_model_files():
                 r = await c.get("/health")
                 j = r.json()
             check(
-                "vision/text/tokenizer 三件套均非空时 /health 报告 v3_nine 就绪",
+                "模型文件齐全但缺少模型标识时 /health 仍不宣称 v3_nine 就绪",
+                r.status_code == 200 and j.get("v3_nine") is False,
+                str(j)[:400],
+            )
+            nine_solver.write_model_id(m.NINE_MODEL_NAME, tmp)
+            async with client_for() as c:
+                r = await c.get("/health")
+                j = r.json()
+            check(
+                "vision/text/tokenizer 三件套与模型标识均匹配时 /health 报告 v3_nine 就绪",
                 r.status_code == 200 and j.get("v3_nine") is True,
                 str(j)[:400],
             )
@@ -476,6 +485,14 @@ async def test_health_nine_requires_all_model_files():
             check(
                 "模型文件完整且依赖可用时 solver_ready 返回 true",
                 nine_solver.solver_ready(tmp) is True,
+            )
+            check(
+                "模型标识与指定模型匹配时 solver_ready 返回 true",
+                nine_solver.solver_ready(tmp, model_name=m.NINE_MODEL_NAME) is True,
+            )
+            check(
+                "模型标识与指定模型不匹配时 solver_ready 返回 false",
+                nine_solver.solver_ready(tmp, model_name="clip-vit-base-patch32") is False,
             )
             check(
                 "标签词表缺失时 solver_ready 返回 false",

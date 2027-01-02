@@ -13,6 +13,7 @@ if str(_REPO_ROOT) not in sys.path:
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 os.environ.setdefault("MOCK_MODE", "1")
@@ -193,6 +194,42 @@ def test_nine_protocol():
     check("未知九宫格模型名明确报 ValueError", invalid_model_bad)
 
 
+def test_model_dir_validation():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name in gs.REQUIRED_MODEL_FILES:
+            (root / name).write_bytes(b"fake")
+        try:
+            gs.validate_model_dir("mobileclip-s0", root)
+            legacy_bad = False
+        except RuntimeError as exc:
+            legacy_bad = "不匹配" in str(exc)
+        check("无标识且文件与 MobileCLIP-S0 不匹配时拒绝加载", legacy_bad, str(root))
+        gs.write_model_id("mobileclip-s0", root)
+        expected_id = "mobileclip-s0|757d59c9c6870a76a4b0306f05f5061bca15c39f"
+        check(
+            "MobileCLIP-S0 模型标识内容正确",
+            gs.model_id_for("mobileclip-s0") == expected_id
+            and (root / gs.MODEL_ID_FILENAME).read_text(encoding="utf-8").strip() == expected_id,
+        )
+        try:
+            gs.validate_model_dir("mobileclip-s0", root)
+            matched_ok = True
+        except RuntimeError:
+            matched_ok = False
+        check("标识匹配时模型目录校验通过", matched_ok)
+        try:
+            gs.validate_model_dir("clip-vit-base-patch32", root)
+            mismatch_rejected = False
+        except RuntimeError as exc:
+            mismatch_rejected = "不匹配" in str(exc)
+        check("模型标识与当前模型不一致时拒绝加载", mismatch_rejected)
+        check(
+            "solver_ready 在模型标识不匹配时返回 false",
+            gs.solver_ready(root, model_name="clip-vit-base-patch32") is False,
+        )
+
+
 def test_main_builder_fallback():
     old_enabled = m.NINE_SOLVER_ENABLED
     m.NINE_SOLVER_ENABLED = False
@@ -208,6 +245,7 @@ if __name__ == "__main__":
     test_non_nine()
     test_select_matches()
     test_nine_protocol()
+    test_model_dir_validation()
     test_hybrid_fallback()
     test_main_builder_fallback()
     print(f"\n结果: {PASS} 通过, {FAIL} 失败")

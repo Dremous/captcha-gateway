@@ -296,10 +296,20 @@ def solver_ready(
     model_dir: str | Path,
     *,
     labels_path: str | Path | None = None,
+    model_name: str | None = None,
 ) -> bool:
-    """检查九宫格求解器轻量就绪条件：模型文件、标签词表与 ONNX Runtime。"""
+    """检查九宫格求解器轻量就绪条件：模型文件、模型标识、标签词表与 ONNX Runtime。"""
     if not model_files_ready(model_dir):
         return False
+    if model_name is not None:
+        try:
+            marker = Path(model_dir) / MODEL_ID_FILENAME
+            if not marker.is_file():
+                return False
+            if marker.read_text(encoding="utf-8").strip() != model_id_for(model_name):
+                return False
+        except (KeyError, OSError):
+            return False
     if not _labels_file_ready(labels_path):
         return False
     try:
@@ -316,6 +326,72 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+MODEL_ID_FILENAME = ".nine-model-id"
+
+
+def model_id_for(model_name: str) -> str:
+    spec = MODEL_SPECS[model_name]
+    return f"{model_name}|{spec.get('revision', '')}"
+
+
+def write_model_id(model_name: str, model_dir: str | Path) -> Path:
+    path = Path(model_dir) / MODEL_ID_FILENAME
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(model_id_for(model_name) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def validate_model_dir(
+    model_name: str,
+    model_dir: str | Path,
+    *,
+    write_marker: bool = True,
+) -> None:
+    """确认模型目录与指定模型的标识一致；无标识时按规格校验文件。"""
+    spec = MODEL_SPECS[model_name]
+    base = Path(model_dir)
+    if not model_files_ready(base):
+        raise RuntimeError(f"九宫格模型文件缺失或为空: {base}")
+    expected_id = model_id_for(model_name)
+    marker = base / MODEL_ID_FILENAME
+    if marker.is_file():
+        try:
+            actual_id = marker.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise RuntimeError(f"读取九宫格模型标识失败: {marker}: {exc}") from exc
+        if actual_id != expected_id:
+            raise RuntimeError(
+                f"九宫格模型目录不匹配: {base} 标识={actual_id or '空'} 期望={expected_id}；"
+                "请更新 NINE_MODEL_DIR 或使用 MobileCLIP-S0 模型目录"
+            )
+        return
+    # 兼容没有标识文件的旧目录或手动准备目录：按规格核对文件大小与 sha256。
+    for local_name, meta in spec["files"].items():
+        path = base / local_name
+        if not path.is_file():
+            if local_name in REQUIRED_MODEL_FILES:
+                raise RuntimeError(f"九宫格模型文件缺失: {path}")
+            continue
+        expected_sha = meta.get("sha256")
+        if expected_sha is not None:
+            if _sha256_file(path) != expected_sha:
+                raise RuntimeError(
+                    f"九宫格模型文件与 {model_name} 不匹配: {path}；"
+                    "请更新 NINE_MODEL_DIR 或使用 MobileCLIP-S0 模型目录"
+                )
+        elif meta.get("size") is not None and path.stat().st_size != int(meta["size"]):
+            raise RuntimeError(
+                f"九宫格模型文件大小与 {model_name} 不匹配: {path}；"
+                "请更新 NINE_MODEL_DIR 或使用 MobileCLIP-S0 模型目录"
+            )
+    if write_marker:
+        try:
+            write_model_id(model_name, base)
+        except OSError as exc:
+            log.warning("写入九宫格模型标识失败 %s: %s", marker, exc)
+
+
 def ensure_model_files(model_name: str, model_dir: str | Path) -> Path:
     """下载并校验固定版本的模型文件；已存在且校验通过则跳过。"""
     spec = MODEL_SPECS[model_name]
@@ -324,8 +400,13 @@ def ensure_model_files(model_name: str, model_dir: str | Path) -> Path:
     for local_name, meta in spec["files"].items():
         path = target / local_name
         expected = meta.get("sha256")
-        if path.exists() and (expected is None or _sha256_file(path) == expected):
-            continue
+        expected_size = meta.get("size")
+        if path.exists():
+            size_ok = expected_size is None or path.stat().st_size == int(expected_size)
+            if expected is None and size_ok:
+                continue
+            if expected is not None and size_ok and _sha256_file(path) == expected:
+                continue
         url = f"{HF_BASE}/{spec['repo']}/resolve/{spec['revision']}/{meta['remote']}"
         log.info("下载九宫格模型文件 %s -> %s", url, path)
         tmp = path.with_suffix(path.suffix + ".part")
@@ -336,10 +417,14 @@ def ensure_model_files(model_name: str, model_dir: str | Path) -> Path:
                 if not chunk:
                     break
                 out.write(chunk)
+        if expected_size is not None and tmp.stat().st_size != int(expected_size):
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"模型文件大小校验失败: {local_name}")
         if expected is not None and _sha256_file(tmp) != expected:
             tmp.unlink(missing_ok=True)
             raise RuntimeError(f"模型文件 sha256 校验失败: {local_name}")
         tmp.replace(path)
+    write_model_id(model_name, target)
     return target
 
 
@@ -407,7 +492,6 @@ class ClipBackbone:
         self._resample = Image.Resampling(int(spec.get("resample", 3)))
         self._pad_to_square = bool(spec.get("pad_to_square", True))
         self._output_keyword = str(spec.get("output_keyword", "embed"))
-        self._embed_dim = int(spec.get("embed_dim", 512))
 
     def _ensure_text(self):
         """按需加载视觉-文本模型的文本 ONNX 会话与 tokenizer（双检锁保证线程安全）。"""
@@ -602,10 +686,13 @@ class NineSolver:
         if model_dir is None:
             model_dir = os.getenv("NINE_MODEL_DIR") or f"/app/models/{self.model_name}"
         self.model_dir = Path(model_dir)
+        if auto_download:
+            ensure_model_files(self.model_name, self.model_dir)
+        validate_model_dir(self.model_name, self.model_dir)
         self.backbone = ClipBackbone(
             self.model_name,
             self.model_dir,
-            auto_download=auto_download,
+            auto_download=False,
             ort_threads=ort_threads,
         )
         self.labels = self._load_labels(labels_path)

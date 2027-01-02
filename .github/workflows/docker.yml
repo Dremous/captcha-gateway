@@ -223,6 +223,8 @@ jobs:
           set -e
           IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
           rm -rf /tmp/nine-model-ci && mkdir -p /tmp/nine-model-ci
+          printf 'stale-clip-model' > /tmp/nine-model-ci/vision_model.onnx
+          : > /tmp/nine-model-ci/text_embeds_eb51c4f64efe.npz
           docker rm -f captcha-nine-ci || true
           docker run -d --name captcha-nine-ci -p 8001:8000 -e MOCK_MODE=1 \
             -e NINE_MODEL_DIR=/app/nine-model \
@@ -234,9 +236,11 @@ jobs:
           curl -sf "http://127.0.0.1:8001/health" >/dev/null
           docker logs captcha-nine-ci 2>&1 | tee /tmp/nine-model-seed-1.log
           grep -q "nine model: seeded /app/nine-model" /tmp/nine-model-seed-1.log
-          for f in preprocessor_config.json text_embeds_dc2794f62b87.npz text_model.onnx tokenizer.json vision_model.onnx; do
-            test -f "/tmp/nine-model-ci/$f"
+          for f in .nine-model-id preprocessor_config.json text_embeds_dc2794f62b87.npz text_model.onnx tokenizer.json vision_model.onnx; do
+            test -s "/tmp/nine-model-ci/$f"
           done
+          test "$(cat /tmp/nine-model-ci/.nine-model-id)" = "mobileclip-s0|757d59c9c6870a76a4b0306f05f5061bca15c39f"
+          test "$(stat -c%s /tmp/nine-model-ci/vision_model.onnx)" = "45543630"
           docker rm -f captcha-nine-ci
           docker run -d --name captcha-nine-ci -p 8001:8000 -e MOCK_MODE=1 \
             -e NINE_MODEL_DIR=/app/nine-model \
@@ -251,5 +255,18 @@ jobs:
             echo "unexpected nine model reseed"
             exit 1
           fi
+          docker rm -f captcha-nine-ci
+          printf 'clip-vit-base-patch32|6b7c523703ae26e39be4b03774966f8571c7f523\n' > /tmp/nine-model-ci/.nine-model-id
+          docker run -d --name captcha-nine-ci -p 8001:8000 -e MOCK_MODE=1 \
+            -e NINE_MODEL_DIR=/app/nine-model \
+            -v /tmp/nine-model-ci:/app/nine-model "$IMAGE"
+          for i in $(seq 1 90); do
+            if curl -sf "http://127.0.0.1:8001/health" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf "http://127.0.0.1:8001/health" >/dev/null
+          docker logs captcha-nine-ci 2>&1 | tee /tmp/nine-model-seed-3.log
+          grep -q "nine model: seeded /app/nine-model" /tmp/nine-model-seed-3.log
+          test "$(cat /tmp/nine-model-ci/.nine-model-id)" = "mobileclip-s0|757d59c9c6870a76a4b0306f05f5061bca15c39f"
           docker rm -f captcha-nine-ci
           echo "nine model persistence check: OK"
